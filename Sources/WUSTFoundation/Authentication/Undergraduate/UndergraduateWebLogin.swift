@@ -4,6 +4,7 @@ import WebKit
 
 @MainActor
 public enum UndergraduateWebLogin {
+    public static let entryURL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
     public static let url = URL(string: "https://auth.wust.edu.cn/authserver/login?service=https%3A%2F%2Fbkjx.wust.edu.cn%2Fjsxsd%2F")!
 
     public static func makeWebView() -> WKWebView {

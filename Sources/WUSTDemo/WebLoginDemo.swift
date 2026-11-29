@@ -54,11 +54,7 @@ final class WebLoginDemo: NSObject, NSWindowDelegate {
 
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
-            var components = URLComponents(url: UndergraduateWebLogin.url, resolvingAgainstBaseURL: false)!
-            if smsLogin {
-                components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "type", value: "dynamicLogin")]
-            }
-            webView.load(URLRequest(url: components.url!))
+            webView.load(URLRequest(url: UndergraduateWebLogin.entryURL))
             window.center()
             window.makeKeyAndOrderFront(nil)
             app.activate()
