@@ -1,0 +1,88 @@
+import Foundation
+import SwiftSoup
+
+// Recognizes a small static subset; never executes JavaScript or follows captured tickets.
+enum AuthServerNavigation {
+    struct Target {
+        let host: String
+        let path: String
+        var requiresGatewayVerification: Bool {
+            host == "atrust.wust.edu.cn" && path == "/controller/v1/public/verify"
+        }
+    }
+
+    static func targets(in data: Data, relativeTo base: URL?) -> [Target] {
+        guard data.count <= 12_000_000, let html = String(data: data, encoding: .utf8),
+              let document = try? SwiftSoup.parse(html), let scripts = try? document.select("script") else { return [] }
+        var result: [Target] = []
+        for element in scripts {
+            let source = element.data()
+            // Preserve strings while removing comments, so commented-out navigation is ignored.
+            let tokens = matches(#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|/\*[\s\S]*?\*/|//[^\r\n]*"#, in: source)
+            var script = source
+            for token in tokens.reversed() {
+                guard let range = Range(token.range, in: source) else { continue }
+                if source[range].hasPrefix("//") || source[range].hasPrefix("/*") {
+                    script.replaceSubrange(range, with: " ")
+                }
+            }
+            let quoted = matches(#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#, in: script).map(\.range)
+            func insideString(_ position: Int) -> Bool {
+                quoted.contains { NSLocationInRange(position, $0) }
+            }
+            let navigation = #"(?:^|[;{}\r\n])\s*(?:(?:window|document)\.)?location(?:\.href)?\s*=\s*([^;\r\n}]+)\s*(?=[;\r\n}]|$)|(?:^|[;{}\r\n])\s*(?:(?:window|document)\.)?location\.(?:replace|assign)\(\s*([^\r\n]+?)\s*\)\s*(?=[;\r\n}]|$)"#
+            for match in matches(navigation, in: script) {
+                guard !insideString(match.range.location) else { continue }
+                let index = match.range(at: 1).location == NSNotFound ? 2 : 1
+                guard let range = Range(match.range(at: index), in: script) else { continue }
+                let expression = String(script[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                var literal = stringLiteral(expression)
+                if literal == nil, expression.range(of: #"\A[A-Za-z_$][A-Za-z0-9_$]*\z"#, options: .regularExpression) != nil {
+                    let name = NSRegularExpression.escapedPattern(for: expression)
+                    let assignments = matches("(?<![A-Za-z0-9_$.])" + name + #"\s*(?:=(?!=)|\+=|\+\+|-=|--)"#, in: script)
+                    let declarations = matches(#"\b(?:var|let|const)\s+"# + name + #"\s*=\s*([^;\r\n]+)\s*(?=[;\r\n]|$)"#, in: script)
+                    if assignments.count == 1, declarations.count == 1,
+                       let declaration = declarations.first, !insideString(declaration.range.location),
+                       NSMaxRange(declaration.range) <= match.range.location,
+                       let valueRange = Range(declaration.range(at: 1), in: script) {
+                        literal = stringLiteral(String(script[valueRange]).trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                }
+                guard let literal, let url = URL(string: literal, relativeTo: base)?.absoluteURL,
+                      url.scheme == "https", url.user == nil, url.password == nil,
+                      url.port == nil || url.port == 443,
+                      let host = url.host, ["auth.wust.edu.cn", "bkjx.wust.edu.cn", "atrust.wust.edu.cn"].contains(host),
+                      let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath else { continue }
+                result.append(Target(host: host, path: path))
+            }
+        }
+        return result
+    }
+
+    private static func stringLiteral(_ expression: String) -> String? {
+        guard let first = expression.first, first == "\"" || first == "'", expression.last == first else { return nil }
+        let value = String(expression.dropFirst().dropLast())
+        guard !value.contains(first), !value.contains("\\"), !value.contains("\n"), !value.contains("\r") else { return nil }
+        return value
+    }
+
+    private static func matches(_ pattern: String, in text: String) -> [NSTextCheckingResult] {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
+    }
+
+    static func checkGateway(data: Data, url: URL?) throws {
+        if (url?.scheme == "https" && url?.host == "atrust.wust.edu.cn" && url?.path == "/controller/v1/public/verify" &&
+            url?.user == nil && url?.password == nil && (url?.port == nil || url?.port == 443)) ||
+            targets(in: data, relativeTo: url).contains(where: \.requiresGatewayVerification) {
+            throw AuthServerLoginError.gatewayVerificationRequired
+        }
+    }
+
+    static func checkServiceLanding(data: Data, url: URL) throws {
+        try checkGateway(data: data, url: url)
+        if targets(in: data, relativeTo: url).contains(where: { $0.host == "auth.wust.edu.cn" }) {
+            throw AuthServerLoginError.teachingSessionNotEstablished
+        }
+    }
+}

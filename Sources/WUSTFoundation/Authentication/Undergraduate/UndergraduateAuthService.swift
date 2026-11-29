@@ -1,6 +1,6 @@
 import Foundation
 
-public enum UndergraduateAuthServiceError: Error, Equatable {
+public enum UndergraduateAuthServiceError: Error, Equatable, Sendable, LocalizedError {
     case invalidURL
     case invalidResponse
     case unexpectedStatusCode(Int)
@@ -10,6 +10,33 @@ public enum UndergraduateAuthServiceError: Error, Equatable {
     case systemUnavailable //"禁用"
     case studentRecordNotFound //"不存在"
     case remoteSystemError //"500"
+    case cookieStorageUnavailable
+    case teachingCookieNotReceived
+    case teachingCookieScopeMismatch
+    case cookieCopyFailed
+    case cookieLostDuringValidation
+    case sessionRedirected
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidURL: "教务请求地址无效。"
+        case .invalidResponse: "教务会话校验收到无法识别的响应。"
+        case .unexpectedStatusCode(let status): "教务会话校验返回 HTTP \(status)。"
+        case .cookieMissing: "校验前没有适用于学生信息页的教务 Cookie。"
+        case .invalidEncoding: "教务会话响应无法按 UTF-8 解码。"
+        case .invalidSession: "教务会话校验未通过，需要重新登录。"
+        case .systemUnavailable: "教务系统提示服务被禁用。"
+        case .studentRecordNotFound: "教务系统提示学生记录不存在。"
+        case .remoteSystemError: "教务系统返回服务异常页面。"
+        case .cookieStorageUnavailable: "当前会话没有可用的 Cookie 容器。"
+        case .teachingCookieNotReceived: "导入来源中没有教务域 Cookie，无法确认教务会话已建立。"
+        case .teachingCookieScopeMismatch: "收到的教务 Cookie 已过期或路径不适用于学生信息页。"
+        case .cookieCopyFailed: "来源中存在可用教务 Cookie，但复制后的会话中没有。"
+        case .cookieLostDuringValidation: "教务 Cookie 在会话校验后已不可用。"
+        case .sessionRedirected: "教务会话校验跳离预期页面，需要重新登录。"
+        }
+    }
+
 }
 
 public struct UndergraduateAuthService {
@@ -27,7 +54,7 @@ public struct UndergraduateAuthService {
 
         LoginSessionDiagnostic.record(.sessionCheckRequest, using: session, url: url, diagnostics: diagnostics)
         let (data, response) = try await session.data(for: request)
-        LoginSessionDiagnostic.record(.sessionCheckResponse, using: session, response: response, diagnostics: diagnostics)
+        LoginSessionDiagnostic.record(.sessionCheckResponse, using: session, response: response, body: data, diagnostics: diagnostics)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw UndergraduateAuthServiceError.invalidResponse
@@ -36,11 +63,12 @@ public struct UndergraduateAuthService {
             throw UndergraduateAuthServiceError.unexpectedStatusCode(httpResponse.statusCode)
         }
 
+        try AuthServerNavigation.checkGateway(data: data, url: httpResponse.url)
         guard let finalURL = httpResponse.url,
               finalURL.scheme == url.scheme,
               finalURL.host == url.host,
               finalURL.path == url.path else {
-            throw UndergraduateAuthServiceError.invalidSession
+            throw UndergraduateAuthServiceError.sessionRedirected
         }
 
         guard let html = String(data: data, encoding: .utf8) else {
@@ -61,9 +89,10 @@ public struct UndergraduateAuthService {
             throw UndergraduateAuthServiceError.invalidURL
         }
 
-        guard let studentInfoCookies = session.configuration.httpCookieStorage?.cookies(
-            for: studentInfoURL
-        ), !studentInfoCookies.isEmpty else {
+        guard let storage = session.configuration.httpCookieStorage else {
+            throw UndergraduateAuthServiceError.cookieStorageUnavailable
+        }
+        guard let studentInfoCookies = storage.cookies(for: studentInfoURL), !studentInfoCookies.isEmpty else {
             throw UndergraduateAuthServiceError.cookieMissing
         }
 
@@ -82,6 +111,9 @@ public struct UndergraduateAuthService {
         _ = try readCookie(using: session)
         try await validateSession(using: session, diagnostics: diagnostics)
         LoginSessionDiagnostic.record(.cookieReadAfterValidation, using: session, diagnostics: diagnostics)
-        return try readCookie(using: session)
+        do { return try readCookie(using: session) }
+        catch UndergraduateAuthServiceError.cookieMissing {
+            throw UndergraduateAuthServiceError.cookieLostDuringValidation
+        }
     }
 }

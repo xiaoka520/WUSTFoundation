@@ -45,7 +45,7 @@ struct WUSTDemo {
                 let safeCode = code.range(of: #"\A[A-Za-z0-9_]{1,32}\z"#, options: .regularExpression) != nil ? code : "UNKNOWN"
                 log("学校未确认短信发送（业务码 \(safeCode)），请稍后再试或使用网页登录。")
             } else {
-                log("新版认证登录未完成：\(error)。若学校要求其他验证，可使用网页登录入口。")
+                log(error.localizedDescription)
             }
             exit(EXIT_FAILURE)
         } catch let error as SliderCaptchaError {
@@ -55,7 +55,7 @@ struct WUSTDemo {
             log("登录流程未完成：\(error)。")
             exit(EXIT_FAILURE)
         } catch let error as UndergraduateAuthServiceError {
-            log("教务会话处理失败：\(error)。")
+            log(error.localizedDescription)
             exit(EXIT_FAILURE)
         } catch let error as TimetablePageCapture.CaptureError {
             log("课表入口采集未完成：\(error)。")
