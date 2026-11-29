@@ -6,6 +6,40 @@ import Testing
 struct WUSTLoginClientTests {
     init() { LoginTestServer.shared.reset() }
 
+    @Test func publicSuffixCookieIsNeverApplicableToStudentInfo() async throws {
+        let recorder = SessionDiagnosticRecorder()
+        let cookie = try #require(HTTPCookie(properties: [
+            .domain: ".edu.cn", .path: "/", .name: "synthetic", .value: "not-a-valid-school-cookie"
+        ]))
+        LoginSessionDiagnostic.record(.receivedCookies, cookies: [cookie], diagnostics: { recorder.record($0) })
+        let received = try #require(recorder.snapshot().last)
+        #expect(received.studentInfoCookieCount == 0)
+        #expect(received.storedCookieScopes.first?.domainPermittedForStudentInfo == false)
+        #expect(received.storedCookieScopes.first?.appliesToStudentInfo == false)
+        #expect(!LoginSessionDiagnostic.isUndergraduateDomain(cookie))
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let response = try #require(HTTPURLResponse(url: URL(string: "https://auth.wust.edu.cn/authserver/login")!,
+            statusCode: 302, httpVersion: nil,
+            headerFields: ["Set-Cookie": "synthetic=value; Domain=.edu.cn; Path=/"]))
+        LoginSessionDiagnostic.record(.authenticationRedirect, using: session, response: response,
+                                      diagnostics: { recorder.record($0) })
+        let event = try #require(recorder.snapshot().last)
+        #expect(event.responseCookieScopes.count == 1)
+        #expect(event.responseCookieScopes.first?.domainPermittedForStudentInfo == false)
+        #expect(event.responseCookieScopes.first?.appliesToStudentInfo == false)
+        #expect(event.studentInfoCookieCount == 0)
+        let script = Data(#"<script>window.location.href='https://auth.wust.edu.cn/lyuapServer/login?service=private';</script>"#.utf8)
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: script,
+                                      diagnostics: { recorder.record($0) })
+        let page = try #require(recorder.snapshot().last)
+        #expect(page.scriptNavigationHost == "auth.wust.edu.cn")
+        #expect(page.scriptNavigationPath == "/lyuapServer/login")
+        #expect(page.containsScriptNavigation == true)
+        #expect(!String(reflecting: page).contains("private"))
+    }
+
+
     @Test func universityParentCookieCanEstablishUndergraduateSession() async throws {
         let cookie = try #require(HTTPCookie(properties: [
             .domain: ".wust.edu.cn", .path: "/", .name: "JSESSIONID", .value: "synthetic-parent", .secure: "TRUE"
