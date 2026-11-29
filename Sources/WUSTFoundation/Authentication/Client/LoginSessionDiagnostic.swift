@@ -38,6 +38,10 @@ public struct LoginSessionDiagnostic: Sendable {
     public let scriptNavigationHost: String?
     public let scriptNavigationPath: String?
     public let containsScriptNavigation: Bool?
+    /// First bytes of the response body, captured only when the body looks like a navigation
+    /// page that the structured fields failed to describe (for example a script target outside
+    /// the known hosts). Used to identify interception pages that mimic the teaching system.
+    public let bodyPreview: String?
     public let cookieCount: Int
     public let studentInfoCookieCount: Int
     public var hasStudentInfoCookie: Bool { studentInfoCookieCount > 0 }
@@ -103,6 +107,14 @@ public struct LoginSessionDiagnostic: Sendable {
             return html.contains("<script") && (html.contains("location.href") || html.contains("location.replace") || html.contains("window.location"))
         }
         let scriptTarget = scriptNavigationTarget(body: body, relativeTo: url)
+        let bodyPreview: String?
+        if let navigation, navigation, scriptTarget == nil,
+           let body, body.count <= 12_000_000, let html = String(data: body, encoding: .utf8) {
+            // 只在有脚本导航但解析不出已知目标时，才截取正文前 300 字节，避免泄漏常规页面内容。
+            bodyPreview = String(html.prefix(300))
+        } else {
+            bodyPreview = nil
+        }
         diagnostics(LoginSessionDiagnostic(stage: stage, statusCode: response?.statusCode ?? status,
             host: url?.host, path: url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
             storedCookieScopes: cookies.map(scope), responseCookieScopes: responseCookies.map(scope),
@@ -112,7 +124,9 @@ public struct LoginSessionDiagnostic: Sendable {
             redirectPath: redirectURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
             scriptNavigationHost: scriptTarget?.host,
             scriptNavigationPath: scriptTarget.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
-            containsScriptNavigation: navigation, cookieCount: cookies.count, studentInfoCookieCount: applicableCount))
+            containsScriptNavigation: navigation,
+            bodyPreview: bodyPreview,
+            cookieCount: cookies.count, studentInfoCookieCount: applicableCount))
     }
 
     private static func scriptNavigationTarget(body: Data?, relativeTo base: URL?) -> URL? {
