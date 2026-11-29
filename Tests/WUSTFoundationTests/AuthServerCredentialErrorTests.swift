@@ -48,15 +48,14 @@ struct AuthServerCredentialErrorTests {
     }
 }
 
-/// A refused ticket is not a missing cookie: the authentication step succeeded, but the teaching
-/// system answered with its anonymous landing page instead of establishing a session.
-struct AuthServerRefusedTicketTests {
+/// An anonymous landing page cannot establish that authentication completed.
+struct AuthServerUnestablishedSessionTests {
     private let loginURL = URL(string: "https://auth.wust.edu.cn/authserver/login?service=https%3A%2F%2Fbkjx.wust.edu.cn%2Fjsxsd%2F")!
     private let service = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
     private func response(_ url: URL, status: Int = 200) -> HTTPURLResponse {
         HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
     }
-    /// The exact body the live server returns when it does not honour the ticket.
+    /// The anonymous teaching entry navigates back to authentication.
     private let landing = Data("""
     <script languge='javascript'>window.location.href='https://auth.wust.edu.cn/lyuapServer/login?service=https%3A%2F%2Fbkjx.wust.edu.cn%2Fjsxsd%2F'</script>
     """.utf8)
@@ -71,7 +70,7 @@ struct AuthServerRefusedTicketTests {
 
     @Test func locationReplaceToAuthenticationHostAlsoCounts() {
         let html = Data("<html><script>location.replace('https://auth.wust.edu.cn/lyuapServer/login')</script></html>".utf8)
-        #expect(AuthServerPasswordResponse.rejectsTicket(html: html, relativeTo: service))
+        #expect(AuthServerNavigation.targets(in: html, relativeTo: service).contains { $0.host == "auth.wust.edu.cn" })
     }
 
     @Test(arguments: [
@@ -84,6 +83,6 @@ struct AuthServerRefusedTicketTests {
         "<html><script>location.href='https://evil.example/x'</script></html>",
     ])
     func genuineTeachingPagesAreNotRejected(_ html: String) {
-        #expect(!AuthServerPasswordResponse.rejectsTicket(html: Data(html.utf8), relativeTo: service))
+        #expect(!AuthServerNavigation.targets(in: Data(html.utf8), relativeTo: service).contains { $0.host == "auth.wust.edu.cn" })
     }
 }

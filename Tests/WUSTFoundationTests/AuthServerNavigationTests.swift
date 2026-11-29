@@ -26,7 +26,6 @@ struct AuthServerNavigationTests {
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data) { event in
             #expect(event.scriptNavigationHost == "atrust.wust.edu.cn")
             #expect(event.scriptNavigationPath == "/controller/v1/public/verify")
-            #expect(event.bodyPreview == nil)
             #expect(!String(reflecting: event).contains("SYNTHETIC_SECRET"))
             #expect(!String(reflecting: event).contains("ticket="))
         }
@@ -51,7 +50,6 @@ struct AuthServerNavigationTests {
         defer { session.invalidateAndCancel() }
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, url: service, body: data) { event in
             #expect(event.scriptNavigationHost == nil)
-            #expect(event.bodyPreview == nil)
             #expect(!String(reflecting: event).contains("SYNTHETIC_SECRET"))
         }
     }

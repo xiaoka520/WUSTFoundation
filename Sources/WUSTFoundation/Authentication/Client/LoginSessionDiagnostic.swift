@@ -38,8 +38,6 @@ public struct LoginSessionDiagnostic: Sendable {
     public let scriptNavigationHost: String?
     public let scriptNavigationPath: String?
     public let containsScriptNavigation: Bool?
-    /// Compatibility accessor. Response bodies are never exposed by diagnostics.
-    public var bodyPreview: String? { nil }
     public let cookieCount: Int
     public let studentInfoCookieCount: Int
     public var hasStudentInfoCookie: Bool { studentInfoCookieCount > 0 }
