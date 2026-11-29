@@ -333,3 +333,39 @@ App 捕获 `gatewayVerificationRequired` 后，应显示用户可见的 `Undergr
 `bodyPreview` 仅为源码兼容保留，始终返回 `nil`，事件不保存任何正文。已识别目标也不保存查询参数、片段或凭据。诊断仍不放宽 Cookie 域、TLS 或会话校验策略。
 
 已有真机反馈中的 VPN/蜂窝与原生/网页入口同时变化，不能确认网络切换是根因，需同一入口做单变量对照。合成测试通过也不等于真机原生登录已经修复。
+
+### IPv4 / IPv6 与传输诊断
+
+`sessionDiagnostics` 现在可收到 `.transportMetrics` 事件，其 `transport` 为 `LoginTransportMetrics`。不需要额外开启全局网络日志。覆盖密码/手动/短信提交及其 HTTP 重定向事务、教务 `blankPage.jsp` 校验和学生信息读取；不覆盖 WKWebView 自身网络、表单预取或所有业务接口。
+
+```swift
+let client = try WUSTLoginClient(username: account) { event in
+    guard let transport = event.transport else { return }
+    print(transport.requestKind.rawValue, transport.requestID, transport.transactionIndex,
+          event.host ?? "unknown", event.path ?? "unknown", event.statusCode ?? 0,
+          transport.addressFamily.rawValue, transport.isProxyConnection,
+          transport.isReusedConnection)
+}
+```
+
+指标含义：
+
+- `requestID` 是本地随机标识，将一次任务的各次 HTTP 重定向事务分组；`transactionIndex` 从 0 起，不能假设跨任务回调严格按业务事件排序。
+- `addressFamily` 是系统连接指标中的远端地址族，仅有 `ipv4` / `ipv6` / `unknown`，不暴露地址。代理场景可能是代理地址，NAT64/TUN 等也可能影响观察值，不能将它等同于源站实际接收的地址族。
+- `isProxyConnection` 是 URLSession 的代理标记，`false` 不等于没有 VPN/TUN，也不能证明流量直达源站。库不探测设备是否安装或开启 VPN。
+- `isReusedConnection` 表示连接复用。DNS、连接、TLS、请求、响应与总耗时均为可选毫秒值；复用/缓存/失败时缺失值保持 `nil`，不填成 0。连接耗时可能包含 TLS，不能把各项相加当总耗时。
+- 事件只保留 HTTPS 学校域名、路径、HTTP 状态与安全指标；不保存原始 request/response/metrics、远端或本地 IP/端口、查询参数、正文、Cookie 值或密码。
+- 指标回调时的 Cookie 字段是当时容器快照，不代表该历史事务发起时的 Cookie 状态。Cookie 排查仍看原有 received/copied/request/response 阶段。
+
+已有同机热点对照报告：匿名 IPv6 教务请求进入官方 aTrust 验证，匿名 IPv4 请求走教务匿名入口；TUN 全局 DIRECT 与 IPv4 样本相似。该报告支持“地址族/访问路径差异”线索，但原生登录失败样本尚未同时采集连接指标，因此不能据此认定学校所有 IPv6 用户都会失败，也未区分 IPv6 入口部署与动态访问策略。
+
+对照时保留同一台设备、同一入口、同一网络条件，用新的正常登录流程分别采集失败和成功样本。不要复用日志中的票据。不要通过固定生产 IP、关闭全局 IPv6、修改 Host/SNI 或降低证书检查来处理。用户可通过可见官方网页登录完成学校要求的流程；若原生仍被要求网关验证，使用前述 `gatewayVerificationRequired` 兜底。
+
+可选匿名验证（不读取凭据、不提交密码，普通回归默认跳过）：
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+WUST_ANONYMOUS_TRANSPORT_PROBE=1 swift test --filter LoginTransportMetricsTests
+```
+
+当前 Mac 匿名探测已验证能收集实际指标；这不等于 iPhone 原生登录验收。App 需要将新字段写入现有脱敏诊断后，在真实失败链路复测。
