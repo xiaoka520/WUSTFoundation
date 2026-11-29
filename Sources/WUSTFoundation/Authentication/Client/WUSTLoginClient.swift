@@ -1,6 +1,7 @@
 import Foundation
 
 public actor WUSTLoginClient {
+    private let sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
     private let username: String
     private let configuration: URLSessionConfiguration
     private var session: URLSession
@@ -20,10 +21,12 @@ public actor WUSTLoginClient {
         let task: Task<AuthServerLoginPreparation, Error>
     }
 
-    public init(username: String, sessionConfiguration: URLSessionConfiguration = .ephemeral) throws {
+    public init(username: String, sessionConfiguration: URLSessionConfiguration = .ephemeral,
+                sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) throws {
         guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw WUSTLoginClientError.invalidConfiguration
         }
+        self.sessionDiagnostics = sessionDiagnostics
         self.username = username
         self.configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
         self.session = Self.makeSession(configuration: sessionConfiguration)
@@ -110,7 +113,7 @@ public actor WUSTLoginClient {
             if pendingManualLogin?.id == verification.id { pendingManualLogin = nil }
             verification.cancel()
         }
-        let cookies = try await verification.complete(username: username, password: password)
+        let cookies = try await verification.complete(username: username, password: password, sessionDiagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
         return try await validateUndergraduateWebSession(cookies)
     }
@@ -146,7 +149,7 @@ public actor WUSTLoginClient {
         else { preparation = try await service.prepare(using: candidate, diagnostics: diagnostics) }
         try checkActive(expectedVersion)
         try await service.login(username: username, password: password, preparation: preparation, using: candidate,
-                                maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics)
+                                maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics, sessionDiagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
         let cookies = candidate.configuration.httpCookieStorage?.cookies ?? []
         return try await validateUndergraduateWebSession(cookies)
@@ -191,7 +194,7 @@ public actor WUSTLoginClient {
     private func performSMSLogin(code: String) async throws -> WUSTLoginResult {
         guard let pendingSMSLogin else { throw WUSTLoginClientError.verificationNotPending }
         let expectedVersion = version
-        let result = try await AuthServerSMSLoginService().login(code: code, context: pendingSMSLogin.context, using: pendingSMSLogin.session)
+        let result = try await AuthServerSMSLoginService().login(code: code, context: pendingSMSLogin.context, using: pendingSMSLogin.session, sessionDiagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
         if case .loginNotCompleted(let refreshed) = result {
             self.pendingSMSLogin = (refreshed, pendingSMSLogin.session)
@@ -223,6 +226,7 @@ public actor WUSTLoginClient {
 
     private func validateUndergraduateWebSession(_ cookies: [HTTPCookie]) async throws -> WUSTLoginResult {
         let expectedVersion = version
+        LoginSessionDiagnostic.record(.receivedCookies, cookies: cookies, diagnostics: sessionDiagnostics)
         let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/grxx/xsxx")!
         let candidate = Self.makeSession(configuration: configuration)
         var accepted = false
@@ -243,9 +247,10 @@ public actor WUSTLoginClient {
             }
         }
 
-        let cookie = try await UndergraduateAuthService().currentSessionCookie(using: candidate)
+        LoginSessionDiagnostic.record(.copiedCookies, using: candidate, diagnostics: sessionDiagnostics)
+        let cookie = try await UndergraduateAuthService().currentSessionCookie(using: candidate, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
-        _ = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: candidate)
+        _ = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: candidate, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
 
         version += 1
@@ -262,8 +267,9 @@ public actor WUSTLoginClient {
 
     public func fetchStudentInfo() async throws -> StudentInfo {
         let expectedVersion = version
+        let diagnostics = sessionDiagnostics
         let info = try await withUndergraduateSession { cookie, session in
-            try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session)
+            try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session, diagnostics: diagnostics)
         }
         try checkActive(expectedVersion)
         return info
@@ -363,7 +369,7 @@ public actor WUSTLoginClient {
         let expectedVersion = version
         guard !sessionInvalidated else { return .loginRequired }
         do {
-            let cookie = try await UndergraduateAuthService().currentSessionCookie(using: session)
+            let cookie = try await UndergraduateAuthService().currentSessionCookie(using: session, diagnostics: sessionDiagnostics)
             try checkActive(expectedVersion)
             return .authenticated(cookie: cookie)
         } catch UndergraduateAuthServiceError.cookieMissing {

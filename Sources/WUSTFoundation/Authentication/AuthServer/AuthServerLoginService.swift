@@ -79,7 +79,8 @@ public struct AuthServerLoginService: Sendable {
 
     func login(username: String, password: String, preparation: AuthServerLoginPreparation,
                using session: URLSession, maxSliderAttempts: Int,
-               diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws {
+               diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?,
+               sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws {
         guard (1...5).contains(maxSliderAttempts) else { throw SliderCaptchaError.invalidAttempts }
         guard !username.isEmpty, !password.isEmpty else { throw AuthServerLoginError.invalidInput }
         try Task.checkCancellation()
@@ -96,6 +97,7 @@ public struct AuthServerLoginService: Sendable {
         let (data, completedResponse) = try await session.data(
             for: submission, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
         )
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completedResponse, diagnostics: sessionDiagnostics)
         try AuthServerPasswordResponse.validate(data: data, response: completedResponse, loginURL: value.loginURL, service: value.service)
     }
 
@@ -124,13 +126,15 @@ public struct AuthServerLoginService: Sendable {
     /// Called only by a manual session after its real user gesture was accepted by the server.
     func submitManuallyVerifiedLogin(username: String, password: String,
                                      preparation: ManualAuthServerLoginPreparation,
-                                     using session: URLSession) async throws {
+                                     using session: URLSession,
+                                     sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws {
         guard !username.isEmpty, !password.isEmpty else { throw AuthServerLoginError.invalidInput }
         try Task.checkCancellation()
         guard let html = preparation.html else { return }
         let request = try Self.submission(html: html, loginURL: preparation.loginURL, username: username, password: password)
         let (data, response) = try await session.data(for: request,
             delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn"))
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, diagnostics: sessionDiagnostics)
         try AuthServerPasswordResponse.validate(data: data, response: response, loginURL: preparation.loginURL, service: preparation.service)
     }
 
