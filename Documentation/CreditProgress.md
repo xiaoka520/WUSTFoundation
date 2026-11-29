@@ -7,6 +7,9 @@ let progress = try await client.fetchCreditProgress()
 for category in progress.courseCategories {
     print(category.name, category.remainingCredits as Any)
 }
+
+// 包含要求学分与已获学分均为 0 的通选课分类。
+let allProgress = try await client.fetchCreditProgress(includeAllGeneralElectives: true)
 ```
 
 沿用 [登录接入](Login.md) 中的账号客户端。App 已自行管理教务会话时，可使用 `CreditProgressService().fetchCreditProgress(cookie:using:)`。明确的认证失效由账号客户端返回需要重新登录，不再使用旧版换票恢复。
@@ -14,11 +17,13 @@ for category in progress.courseCategories {
 | 返回属性 | 对应内容 |
 | --- | --- |
 | `courseCategories` | 学分类别进度，按课程性质与属性保留每一行 |
-| `generalElectives` | 通识选修学分进度，按通识类别保留每一行 |
+| `generalElectives` | 通识选修学分进度，默认过滤要求学分与已获学分均为 0 的分类；传入 `includeAllGeneralElectives: true` 保留全部分类 |
 | `pastSemesterStatistics` | 学期数、已修、未选、不及格及必修未获学分等历史统计 |
 | `courses` | 培养方案课程修读明细，含学期、课程编号、名称、学分、性质、属性及原始状态文字 |
 
 学分使用 `Decimal`，门数使用 `Int`。网页空白字段为 `nil`，明确的零仍为零。两项学分均已知时，`remainingCredits` 为 `max(0, requiredCredits - earnedCredits)`。通识选修分类可能和课程类别有交叉，App 展示时应分别使用两组数据。这里的差额不等于学校最终毕业审核结果。
+
+只有通选课分类的 `0/0` 项目默认隐藏；`0/2`、`2/0` 及含空白学分字段的项目仍保留，其他课程分类不受影响。`CreditProgressService.fetchCreditProgress` 和 `CreditProgressParser.parse` 同样支持 `includeAllGeneralElectives` 参数，默认均为 `false`。
 
 以下为虚构的分类条目 JSON 示例，`remainingCredits` 是计算属性，不重复编码：
 
