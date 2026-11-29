@@ -243,3 +243,14 @@ let timetable = try await service.fetchTimetable(
 用户已运行新版 Demo：恢复登录和学生信息读取成功；当前学期解析得到 19 条安排；第 1 周周一返回空数组、周日返回 1 条安排；程序正常退出。该日志证明当前学期的读取和上述筛选路径已运行，不代表每条课程都已逐项人工核对，也不代表其他学期、自动恢复重试、iPhone 或 Watch 已验证。下一学期查询的表单错误仍待解决，自动化回归尚未运行。
 
 教学周日期也已完成正常流程验收；课程解析、请求和日期边界的三组回归用例已写入但尚未运行。已通过项与保留边界见 [第一版验收记录](TimetableAcceptance.md)。
+
+## 教室编号双向转换
+
+```swift
+ClassroomConverter.name(fromCode: "12206")    // "教一楼二区206"
+ClassroomConverter.name(fromCode: "11C107")   // "教十一楼C区107"
+ClassroomConverter.code(fromName: "教一楼二区206")  // "12206"
+ClassroomConverter.code(fromName: "教十一楼C区107") // "11C107"
+```
+
+按提供的编号规则拆分教学楼、分区及三位教室号，保留教室号前导零。楼号支持 1～99，分区支持一位数字或字母，字母统一大写；中文名称使用中文楼号与数字分区。可保留尾部校区括号，例如 `11B203(黄家湖)`。转换仅处理格式，不验证该教学楼/教室实际存在。不含分区的名称、运动场、线上教室等返回 nil，不猜测编码；下游可使用 `ClassroomConverter.name(fromCode: location) ?? location` 保留原文。课表原始 location 不会被自动修改。
