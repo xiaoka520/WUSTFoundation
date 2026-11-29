@@ -217,16 +217,11 @@ public struct AuthServerLoginService: Sendable {
 
 /// CAS redirects normally turn the form POST into a GET. Never forward credentials on a foreign POST.
 final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
-    private let requestID = UUID().uuidString
     let authenticationHost: String
     private let diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
     init(authenticationHost: String, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) {
         self.authenticationHost = authenticationHost
         self.diagnostics = diagnostics
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        LoginSessionDiagnostic.record(metrics, requestID: requestID, kind: .authentication, using: session, diagnostics: diagnostics)
     }
 
     func permits(_ request: URLRequest) -> Bool {

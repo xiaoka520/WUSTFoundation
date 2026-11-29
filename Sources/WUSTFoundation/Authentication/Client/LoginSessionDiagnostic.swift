@@ -2,7 +2,6 @@ import Foundation
 
 public struct LoginSessionDiagnostic: Sendable {
     public enum Stage: String, Sendable {
-        case transportMetrics
         case authenticationRedirect
         case authenticationResponse
         case receivedCookies
@@ -15,7 +14,6 @@ public struct LoginSessionDiagnostic: Sendable {
         case studentInfoResponse
     }
 
-    public let transport: LoginTransportMetrics?
     public let stage: Stage
     public let statusCode: Int?
     public let host: String?
@@ -90,27 +88,10 @@ public struct LoginSessionDiagnostic: Sendable {
              url: url, response: nil, status: status, diagnostics: diagnostics)
     }
 
-    static func record(_ metrics: URLSessionTaskMetrics, requestID: String, kind: LoginTransportMetrics.RequestKind,
-                       using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?) {
-        guard let diagnostics else { return }
-        for (index, transaction) in metrics.transactionMetrics.enumerated() {
-            let url = transaction.request.url
-            guard url?.scheme == "https", url?.user == nil, url?.password == nil,
-                  ["auth.wust.edu.cn", "bkjx.wust.edu.cn", "atrust.wust.edu.cn"].contains(url?.host ?? "") else { continue }
-            let storage = session.configuration.httpCookieStorage
-            emit(.transportMetrics, cookies: storage?.cookies ?? [],
-                 applicableCount: storage?.cookies(for: studentInfoURL)?.count ?? 0,
-                 url: url, response: transaction.response as? HTTPURLResponse,
-                 transport: LoginTransportMetrics(transaction, requestID: requestID, requestKind: kind, transactionIndex: index),
-                 diagnostics: diagnostics)
-        }
-    }
-
     private static func emit(_ stage: Stage, cookies: [HTTPCookie], applicableCount: Int,
                              url: URL?, response: HTTPURLResponse?, status: Int? = nil,
                              redirectURL: URL? = nil, body: Data? = nil, policy: String? = nil,
                              storagePolicy: UInt? = nil, shouldSetCookies: Bool? = nil,
-                             transport: LoginTransportMetrics? = nil,
                              diagnostics: @Sendable (LoginSessionDiagnostic) -> Void) {
         var headers: [String: String] = [:]
         for (key, value) in response?.allHeaderFields ?? [:] {
@@ -124,7 +105,7 @@ public struct LoginSessionDiagnostic: Sendable {
             return html.contains("<script") && (html.contains("location.href") || html.contains("location.replace") || html.contains("window.location"))
         }
         let scriptTarget = body.flatMap { AuthServerNavigation.targets(in: $0, relativeTo: url).first }
-        diagnostics(LoginSessionDiagnostic(transport: transport, stage: stage, statusCode: response?.statusCode ?? status,
+        diagnostics(LoginSessionDiagnostic(stage: stage, statusCode: response?.statusCode ?? status,
             host: url?.host, path: url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
             storedCookieScopes: cookies.map(scope), responseCookieScopes: responseCookies.map(scope),
             setCookieHeaderPresent: headers.keys.contains { $0.lowercased() == "set-cookie" },
