@@ -34,6 +34,9 @@ final class LoginTestServer: @unchecked Sendable {
         var finalURL = url
         let text: String
         switch (url.host, url.path) {
+        case ("auth.wust.edu.cn", "/authserver/login"):
+            text = "<form id='pwdFromId'></form>"
+
         case ("bkjx.wust.edu.cn", "/jsxsd/framework/blankPage.jsp"):
             if scenario.blankPageRedirect { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
             text = scenario.blankPageBody

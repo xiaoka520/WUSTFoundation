@@ -5,6 +5,7 @@ public enum LibraryError: Error, Equatable, Sendable {
     case invalidResponse
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
+    case casServiceNotRegistered
     case authenticationRequired
     case invalidEncoding
     case invalidPayload

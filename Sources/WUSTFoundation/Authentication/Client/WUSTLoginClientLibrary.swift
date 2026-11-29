@@ -1,6 +1,10 @@
 import Foundation
 
 extension WUSTLoginClient {
+    public func ensureLibrarySession() async throws -> LibraryStatistics {
+        try await fetchLibraryStatistics()
+    }
+
     public func fetchLibraryDashboard(pageSize: Int = 100) async throws -> LibraryDashboard {
         try await withAuthenticatedSession { session in
             try await LibraryService(pageSize: pageSize).fetchDashboard(
