@@ -95,9 +95,9 @@ public struct AuthServerLoginService: Sendable {
         )
         try Task.checkCancellation()
         let (data, completedResponse) = try await session.data(
-            for: submission, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
+            for: submission, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
         )
-        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completedResponse, diagnostics: sessionDiagnostics)
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completedResponse, body: data, diagnostics: sessionDiagnostics)
         try AuthServerPasswordResponse.validate(data: data, response: completedResponse, loginURL: value.loginURL, service: value.service)
     }
 
@@ -133,8 +133,8 @@ public struct AuthServerLoginService: Sendable {
         guard let html = preparation.html else { return }
         let request = try Self.submission(html: html, loginURL: preparation.loginURL, username: username, password: password)
         let (data, response) = try await session.data(for: request,
-            delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn"))
-        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, diagnostics: sessionDiagnostics)
+            delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics))
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         try AuthServerPasswordResponse.validate(data: data, response: response, loginURL: preparation.loginURL, service: preparation.service)
     }
 
@@ -196,7 +196,11 @@ public struct AuthServerLoginService: Sendable {
 /// CAS redirects normally turn the form POST into a GET. Never forward credentials on a foreign POST.
 final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     let authenticationHost: String
-    init(authenticationHost: String) { self.authenticationHost = authenticationHost }
+    private let diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
+    init(authenticationHost: String, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) {
+        self.authenticationHost = authenticationHost
+        self.diagnostics = diagnostics
+    }
 
     func permits(_ request: URLRequest) -> Bool {
         guard let url = request.url, url.scheme == "https", url.user == nil, url.password == nil else { return false }
@@ -210,6 +214,8 @@ final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        LoginSessionDiagnostic.record(.authenticationRedirect, using: session, response: response,
+                                      redirectURL: request.url, diagnostics: diagnostics)
         completionHandler(permits(request) ? request : nil)
     }
 }

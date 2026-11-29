@@ -62,9 +62,9 @@ public struct AuthServerSMSLoginService: Sendable {
     ) async throws -> AuthServerSMSLoginResult {
         let request = try Self.submission(code: code, context: context)
         let (data, response) = try await session.data(
-            for: request, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
+            for: request, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
         )
-        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, diagnostics: sessionDiagnostics)
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         let http = try AuthServerLoginService.http(response)
         if http.url?.scheme == context.service.scheme, http.url?.host == context.service.host,
            (http.url?.port ?? 443) == (context.service.port ?? 443) {
