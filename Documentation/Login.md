@@ -160,7 +160,7 @@ App 可以保留官方 WebKit 登录入口，让用户在学校页面完成账�
 
 ```swift
 let webView = UndergraduateWebLogin.makeWebView()
-webView.load(URLRequest(url: UndergraduateWebLogin.url))
+webView.load(URLRequest(url: UndergraduateWebLogin.entryURL))
 // 用户进入教务页面后，由 App 的按钮或页面状态处理调用：
 let result = try await UndergraduateWebLogin.complete(in: webView, using: client)
 ```
@@ -285,3 +285,17 @@ let client = try WUSTLoginClient(username: account, sessionDiagnostics: { event 
 session 事件的 studentInfoCookieCount 直接读取真实 Cookie 容器的 cookies(for:)；receivedCookies 是数组快照，使用域名、路径边界与过期规则计算适用数量。copiedCookies 后仍保留 cookieReadBeforeValidation 和实际服务端校验。若没有可用 Cookie，新版也会先发出 copiedCookies 再在读取阶段抛错。
 
 出现 applicable 响应 Cookie 而下一步 storedCookieScopes 没有对应域名与路径时，应查接收策略、失效清除及后续重定向。若整个响应链均未下发相关 Cookie，只能说明这次链路未建立相应会话，不推断密码错误或网络切换。父域筛选缺陷已用合成场景复现并修正；这不能证明真机 4/0 就是同一根因。
+
+
+### 教务脚本导航与完整官方网页登录
+
+公开教务入口 `https://bkjx.wust.edu.cn/jsxsd/` 在匿名访问时可以返回 HTTP 200 和指向旧 `/lyuapServer/login` 的脚本导航；该旧入口目前又通过 HTTP 重定向到新版认证页。这只说明完整浏览器登录包含脚本步骤，不能推断某次原生登录失败就是脚本导致。不要执行从响应任意提取的脚本，也不要将 .edu.cn Cookie 写入容器。
+
+使用 `UndergraduateWebLogin.entryURL` 在用户可见的 `makeWebView()` 中从教务入口开始，用户完成学校要求的账号/短信及验证码操作，进入实际教务页面后调用 `complete(in:using:)`。库会导出该临时 WebView 的 Cookie，并再次校验教务会话及学生信息页面。此方式不会自动填密码或替用户完成人机验证。原有 `url` 常量保留给直接打开统一认证页的旧调用方，推荐改用 entryURL。Demo 菜单 2 现从 entryURL 开始完整网页登录，短信回退同样由用户在官网选择短信入口。
+
+新 CookieScope.domainPermittedForStudentInfo 仅认可 bkjx.wust.edu.cn 与合法学校父域 wust.edu.cn。responseCookieScopes 中的 .edu.cn 代表服务端发出了该 Cookie 标头，不代表浏览器允许接收。此时 domainPermittedForStudentInfo 和 appliesToStudentInfo 都为 false。该判断是目标学校域的范围限制，并非通用公共后缀列表实现；真实容器适用数量依然直接使用 cookies(for:)。
+
+App 原生链出现 cookieMissing 后可展示完整官方网页登录入口，不在库内偷偷创建隐藏 WebView 或重复提交凭据。完整 WebView 的 iPhone 登录结果仍需真机验收。现有数据不足以证明原生认证服务器发放的票据已被教务接受。
+
+
+scriptNavigationHost/scriptNavigationPath 可记录最终响应中静态 location.href 赋值或 location.replace 字面量指向的学校地址，仅输出域名和路径。它们不包含查询参数，不执行脚本，不自动跳转，也不能证明浏览器必然执行了该导航。请 FiveEggs 将这两个字段和 domainPermittedForStudentInfo 一并加入脱敏日志，以核对真机返回的具体导航目标。

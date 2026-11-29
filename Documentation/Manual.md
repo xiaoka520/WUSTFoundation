@@ -240,7 +240,7 @@ import WebKit
 func setupWebView(client: WUSTLoginClient) -> WKWebView {
     let webView = UndergraduateWebLogin.makeWebView()
     // 加载官方统一认证教务重定向入口
-    webView.load(URLRequest(url: UndergraduateWebLogin.url))
+    webView.load(URLRequest(url: UndergraduateWebLogin.entryURL))
     return webView
 }
 

@@ -23,6 +23,7 @@ public struct LoginSessionDiagnostic: Sendable {
         public let path: String
         public let secure: Bool
         public let expired: Bool
+        public let domainPermittedForStudentInfo: Bool
         public let appliesToStudentInfo: Bool
     }
 
@@ -34,6 +35,8 @@ public struct LoginSessionDiagnostic: Sendable {
     public let httpShouldSetCookies: Bool?
     public let redirectHost: String?
     public let redirectPath: String?
+    public let scriptNavigationHost: String?
+    public let scriptNavigationPath: String?
     public let containsScriptNavigation: Bool?
     public let cookieCount: Int
     public let studentInfoCookieCount: Int
@@ -49,13 +52,13 @@ public struct LoginSessionDiagnostic: Sendable {
     private static func scope(_ cookie: HTTPCookie) -> CookieScope {
         let host = studentInfoURL.host!
         let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-        let domainMatches = host == domain || host.hasSuffix("." + domain)
+        let domainMatches = isUndergraduateDomain(cookie) && (host == domain || host.hasSuffix("." + domain))
         let path = cookie.path
         let targetPath = studentInfoURL.path
         let pathMatches = targetPath == path || (targetPath.hasPrefix(path) && (path.hasSuffix("/") || targetPath.dropFirst(path.count).first == "/"))
         let expired = cookie.expiresDate.map { $0 <= Date() } ?? false
         return CookieScope(domain: cookie.domain, path: path, secure: cookie.isSecure, expired: expired,
-                           appliesToStudentInfo: domainMatches && pathMatches && !expired)
+                           domainPermittedForStudentInfo: domainMatches, appliesToStudentInfo: domainMatches && pathMatches && !expired)
     }
 
     static func record(_ stage: Stage, using session: URLSession, url: URL? = nil,
@@ -99,6 +102,7 @@ public struct LoginSessionDiagnostic: Sendable {
             guard data.count <= 12_000_000, let html = String(data: data, encoding: .utf8)?.lowercased() else { return false }
             return html.contains("<script") && (html.contains("location.href") || html.contains("location.replace") || html.contains("window.location"))
         }
+        let scriptTarget = scriptNavigationTarget(body: body, relativeTo: url)
         diagnostics(LoginSessionDiagnostic(stage: stage, statusCode: response?.statusCode ?? status,
             host: url?.host, path: url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
             storedCookieScopes: cookies.map(scope), responseCookieScopes: responseCookies.map(scope),
@@ -106,6 +110,22 @@ public struct LoginSessionDiagnostic: Sendable {
             cookieAcceptPolicy: policy, storageAcceptPolicy: storagePolicy, httpShouldSetCookies: shouldSetCookies,
             redirectHost: redirectURL?.host,
             redirectPath: redirectURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
+            scriptNavigationHost: scriptTarget?.host,
+            scriptNavigationPath: scriptTarget.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
             containsScriptNavigation: navigation, cookieCount: cookies.count, studentInfoCookieCount: applicableCount))
     }
+
+    private static func scriptNavigationTarget(body: Data?, relativeTo base: URL?) -> URL? {
+        guard let body, body.count <= 12_000_000, let html = String(data: body, encoding: .utf8),
+              let regex = try? NSRegularExpression(pattern: #"location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.replace\(\s*["']([^"']+)["']"#),
+              let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..<html.endIndex, in: html)) else { return nil }
+        let capture = match.range(at: 1).location == NSNotFound ? 2 : 1
+        guard let range = Range(match.range(at: capture), in: html),
+              let url = URL(string: String(html[range]), relativeTo: base)?.absoluteURL,
+              url.scheme == "https", url.user == nil, url.password == nil,
+              ["auth.wust.edu.cn", "bkjx.wust.edu.cn"].contains(url.host ?? ""),
+              url.port == nil || url.port == 443 else { return nil }
+        return url
+    }
+
 }
