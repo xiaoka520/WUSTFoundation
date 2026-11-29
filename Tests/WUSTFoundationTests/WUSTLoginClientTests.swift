@@ -6,6 +6,40 @@ import Testing
 struct WUSTLoginClientTests {
     init() { LoginTestServer.shared.reset() }
 
+    @Test func universityParentCookieCanEstablishUndergraduateSession() async throws {
+        let cookie = try #require(HTTPCookie(properties: [
+            .domain: ".wust.edu.cn", .path: "/", .name: "JSESSIONID", .value: "synthetic-parent", .secure: "TRUE"
+        ]))
+        let client = try testClient()
+        #expect(isAuthenticated(try await client.adoptUndergraduateWebSession([cookie])))
+        #expect(isAuthenticated(try await client.ensureSession()))
+    }
+
+    @Test func responseCookieScopesDistinguishIssuanceFromStorageWithoutValues() throws {
+        let recorder = SessionDiagnosticRecorder()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let response = try #require(HTTPURLResponse(
+            url: URL(string: "https://bkjx.wust.edu.cn/jsxsd/?ticket=synthetic-secret")!,
+            statusCode: 302, httpVersion: nil,
+            headerFields: ["Set-Cookie": "JSESSIONID=synthetic-cookie; Domain=bkjx.wust.edu.cn; Path=/jsxsd; Secure"]))
+        LoginSessionDiagnostic.record(.authenticationRedirect, using: session, response: response,
+            redirectURL: URL(string: "https://bkjx.wust.edu.cn/jsxsd/?ticket=synthetic-next"),
+            diagnostics: { recorder.record($0) })
+        let event = try #require(recorder.snapshot().last)
+        #expect(event.setCookieHeaderPresent)
+        #expect(event.responseCookieScopes.count == 1)
+        #expect(event.responseCookieScopes.first?.appliesToStudentInfo == true)
+        #expect(event.storedCookieScopes.isEmpty)
+        #expect(event.studentInfoCookieCount == 0)
+        #expect(event.redirectPath == "/jsxsd/")
+        #expect(event.cookieAcceptPolicy != nil)
+        #expect(event.httpShouldSetCookies == true)
+        #expect(!String(reflecting: event).contains("synthetic-secret"))
+        #expect(!String(reflecting: event).contains("synthetic-cookie"))
+    }
+
+
     @Test func sessionDiagnosticsLocateCopyAndValidationWithoutSecrets() async throws {
         let recorder = SessionDiagnosticRecorder()
         let config = URLSessionConfiguration.ephemeral
@@ -32,7 +66,7 @@ struct WUSTLoginClientTests {
         await #expect(throws: UndergraduateAuthServiceError.cookieMissing) {
             try await client.adoptUndergraduateWebSession([])
         }
-        #expect(recorder.snapshot().last?.stage == .receivedCookies)
+        #expect(recorder.snapshot().last?.stage == .cookieReadBeforeValidation)
         #expect(recorder.snapshot().last?.hasStudentInfoCookie == false)
         let response = HTTPURLResponse(url: URL(string: "https://bkjx.wust.edu.cn/jsxsd/?ticket=secret")!,
                                        statusCode: 200, httpVersion: nil, headerFields: nil)!
