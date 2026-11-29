@@ -624,7 +624,9 @@ do {
 | `WUSTLoginClientError.notAuthenticated` | 当前请求缺少有效 Session 或服务端 Session 已失效 | 弹窗展示登录视图引导用户重新登录 |
 | `WUSTLoginClientError.operationInProgress` | 同一 Client 正在执行登录/短信流程 | 禁用登录按钮多次重复点击 |
 | `WUSTLoginClientError.studentIDMismatch` | 兼容旧调用保留，当前客户端不再抛出 | 无需为新版登录处理学号比对 |
-| `AuthServerLoginError` | 表单参数解析异常、账号密码错误或短信校验失败 | 提示用户核对凭据输入 |
+| `AuthServerCredentialError.invalidCredentials` | 学校明确拒绝账号或密码 | 提示核对输入 |
+| `AuthServerLoginError` | 表单、HTTP、额外认证或教务会话未建立 | 按类型处理；`gatewayVerificationRequired` 展示官方网页登录，见 [登录错误分类](Login.md#登录失败分类与官方网页兜底) |
+| `UndergraduateAuthServiceError` | Cookie 来源、作用域、复制或会话校验异常 | 按阶段排查，不能全部视为密码错误；详见登录错误分类 |
 | `SliderCaptchaError` | 滑块识别置信度不足或被服务端风控拦截 | 适当重试，或走 `UndergraduateWebLogin` 网页备选链路 |
 | `LaundryAuthError.loginRequired` | 胖乖 Token 过期失效 | 引导用户重新输入手机号获取短信验证码 |
 

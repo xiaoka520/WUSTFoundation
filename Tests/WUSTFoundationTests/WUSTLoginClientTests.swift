@@ -92,12 +92,12 @@ struct WUSTLoginClientTests {
         let wrongPathCookie = try #require(HTTPCookie(properties: [
             .domain: "bkjx.wust.edu.cn", .path: "/unrelated/", .name: "JSESSIONID", .value: "synthetic"
         ]))
-        await #expect(throws: UndergraduateAuthServiceError.cookieMissing) {
+        await #expect(throws: UndergraduateAuthServiceError.teachingCookieScopeMismatch) {
             try await client.adoptUndergraduateWebSession([wrongPathCookie])
         }
         #expect(recorder.snapshot().last?.stage == .cookieReadBeforeValidation)
         #expect(recorder.snapshot().last?.hasStudentInfoCookie == false)
-        await #expect(throws: UndergraduateAuthServiceError.cookieMissing) {
+        await #expect(throws: UndergraduateAuthServiceError.teachingCookieNotReceived) {
             try await client.adoptUndergraduateWebSession([])
         }
         #expect(recorder.snapshot().last?.stage == .cookieReadBeforeValidation)
@@ -112,6 +112,27 @@ struct WUSTLoginClientTests {
         #expect(recorder.snapshot().last?.host == "bkjx.wust.edu.cn")
     }
 
+
+    @Test func gatewayDuringSessionValidationIsNotAMissingCookie() async throws {
+        LoginTestServer.shared.update {
+            $0.blankPageBody = "<script>var locationUrl='https://atrust.wust.edu.cn/controller/v1/public/verify?ticket=synthetic';window.location.href=locationUrl;</script>"
+        }
+        let client = try testClient()
+        await #expect(throws: AuthServerLoginError.gatewayVerificationRequired) {
+            try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        }
+        #expect(LoginTestServer.shared.count("/jsxsd/grxx/xsxx") == 0)
+        #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.host == "bkjx.wust.edu.cn" })
+    }
+
+    @Test func redirectedSessionValidationHasItsOwnFailure() async throws {
+        LoginTestServer.shared.update { $0.blankPageRedirect = true }
+        let client = try testClient()
+        await #expect(throws: UndergraduateAuthServiceError.sessionRedirected) {
+            try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        }
+        #expect(LoginTestServer.shared.count("/jsxsd/grxx/xsxx") == 0)
+    }
 
     @Test func academicTermsUseRealStudentIDWhenLoginUsesPhone() async throws {
         LoginTestServer.shared.update { $0.studentID = "202600000001" }

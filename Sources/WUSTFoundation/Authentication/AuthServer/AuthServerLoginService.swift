@@ -1,19 +1,32 @@
 import Foundation
 import SwiftSoup
 
-public enum AuthServerLoginError: Error, Sendable, Equatable {
+public enum AuthServerLoginError: Error, Sendable, Equatable, LocalizedError {
     case invalidInput
     case invalidForm
     case invalidResponse
     case unexpectedStatusCode(Int)
     /// The server returned to its authentication UI (rejected credentials or another verification step).
     case loginNotCompleted
-    /// Authentication itself succeeded, but the teaching system refused the resulting ticket and
-    /// answered with its anonymous landing page instead of establishing a session. Distinct from
-    /// `loginNotCompleted` (credentials were fine) and from `cookieMissing` (no cookies were ever
-    /// issued, because no session exists).
+    /// The service returned a navigation to authentication; ticket acceptance is unconfirmed.
     case teachingSessionNotEstablished
+    /// The response requests the official aTrust verification step. Offer visible official web login.
+    case gatewayVerificationRequired
     case smsCodeRejected(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidInput: "登录参数无效。"
+        case .invalidForm: "学校登录表单不符合预期，请使用官方网页登录。"
+        case .invalidResponse: "学校认证返回无法识别的响应。"
+        case .unexpectedStatusCode(let status): "学校认证返回 HTTP \(status)。"
+        case .loginNotCompleted: "学校认证尚未完成，可能需要额外验证。"
+        case .teachingSessionNotEstablished: "教务页面要求返回认证，尚未确认教务会话已建立。"
+        case .gatewayVerificationRequired: "学校要求完成 aTrust 验证，请使用官方网页登录。"
+        case .smsCodeRejected: "学校未确认短信发送，请稍后重试或使用官方网页登录。"
+        }
+    }
+
 }
 
 /// Internal, single-use through WUSTLoginClient; no password is kept during preparation.
@@ -67,7 +80,9 @@ public struct AuthServerLoginService: Sendable {
         diagnostics?(.httpResponse(endpoint: "login", status: initial.statusCode,
                                    expectedHost: initial.url?.host == loginURL.host,
                                    cookieCount: session.configuration.httpCookieStorage?.cookies?.count ?? 0))
+        try AuthServerNavigation.checkGateway(data: data, url: initial.url)
         if initial.url?.host == service.host {
+            try AuthServerNavigation.checkServiceLanding(data: data, url: initial.url!)
             return AuthServerLoginPreparation(loginURL: loginURL, service: service,
                                                html: nil, captcha: nil, createdAt: createdAt)
         }
@@ -116,7 +131,9 @@ public struct AuthServerLoginService: Sendable {
         AuthServerRequestHeaders.apply(to: &initialRequest, ajax: false)
         let (data, response) = try await session.data(for: initialRequest)
         let initial = try Self.http(response)
+        try AuthServerNavigation.checkGateway(data: data, url: initial.url)
         if initial.url?.host == service.host {
+            try AuthServerNavigation.checkServiceLanding(data: data, url: initial.url!)
             return ManualAuthServerLoginPreparation(loginURL: loginURL, service: service,
                                                html: nil)
         }

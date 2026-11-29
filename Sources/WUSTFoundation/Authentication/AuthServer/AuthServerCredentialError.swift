@@ -13,15 +13,9 @@ enum AuthServerPasswordResponse {
     static func validate(data: Data, response: URLResponse, loginURL: URL, service: URL) throws {
         let response = try AuthServerLoginService.http(response)
         guard let url = response.url, url.scheme == "https" else { throw AuthServerLoginError.invalidResponse }
-        if url.host == service.host {
-            // Landing on the service host is necessary but not sufficient: the CAS ticket can be
-            // refused after a successful authentication, and the teaching system then answers with
-            // its anonymous landing page (HTTP 200) that navigates back to the authentication host.
-            // Accepting that page as a completed login only defers the failure to the cookie read,
-            // where it surfaces as `cookieMissing` and hides the real cause.
-            if rejectsTicket(html: data, relativeTo: url) {
-                throw AuthServerLoginError.teachingSessionNotEstablished
-            }
+        try AuthServerNavigation.checkGateway(data: data, url: url)
+        if url.host == service.host, (url.port ?? 443) == (service.port ?? 443) {
+            try AuthServerNavigation.checkServiceLanding(data: data, url: url)
             return
         }
         guard url.host == loginURL.host, url.port == loginURL.port, url.path == loginURL.path else {
@@ -34,36 +28,8 @@ enum AuthServerPasswordResponse {
         throw AuthServerLoginError.loginNotCompleted
     }
 
-    /// Detects the teaching system's "no session" landing page. Measured against the live server,
-    /// an accepted ticket lands on a 302 toward the teaching home page, while a session-less
-    /// response is HTTP 200 whose body navigates back to the authentication host.
-    ///
-    /// The check deliberately only trusts a navigation target that is the authentication host
-    /// over https. A device-side measurement showed a refused login can also yield a 200 body
-    /// whose navigation target lies *outside* both known hosts (and no Set-Cookie at all), which
-    /// is an interception page rather than the teaching system — such bodies are surfaced via the
-    /// `bodyPreview` diagnostic instead of being guessed at here.
-    /// - Parameters:
-    ///   - html: the response body.
-    ///   - url: the final response URL, used to resolve a relative navigation target.
-    /// - Returns: true when the body navigates back to the authentication host.
     static func rejectsTicket(html data: Data, relativeTo url: URL) -> Bool {
-        guard data.count < 12_000_000, let html = String(data: data, encoding: .utf8) else { return false }
-        let pattern = #"location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.replace\(\s*["']([^"']+)["']"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return false }
-        let full = NSRange(html.startIndex..<html.endIndex, in: html)
-        for match in regex.matches(in: html, range: full) {
-            let capture = match.range(at: 1).location == NSNotFound ? 2 : 1
-            guard capture <= match.numberOfRanges - 1,
-                  let range = Range(match.range(at: capture), in: html) else { continue }
-            let target = String(html[range])
-            guard let resolved = URL(string: target, relativeTo: url)?.absoluteURL,
-                  resolved.scheme == "https" else { continue }
-            // Only the authentication host counts. A navigation to the teaching host itself is the
-            // normal "old UI" hop, not a refused ticket.
-            if resolved.host == "auth.wust.edu.cn" { return true }
-        }
-        return false
+        AuthServerNavigation.targets(in: data, relativeTo: url).contains { $0.host == "auth.wust.edu.cn" }
     }
 
     static func explicitlyRejectsCredentials(_ html: String) throws -> Bool {

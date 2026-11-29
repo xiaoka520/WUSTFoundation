@@ -234,7 +234,7 @@ public actor WUSTLoginClient {
 
         let undergraduateCookies = cookies.filter(LoginSessionDiagnostic.isUndergraduateDomain)
         guard let storage = candidate.configuration.httpCookieStorage else {
-            throw UndergraduateAuthServiceError.cookieMissing
+            throw UndergraduateAuthServiceError.cookieStorageUnavailable
         }
         storage.setCookies(undergraduateCookies, for: url, mainDocumentURL: url)
         for cookie in cookies {
@@ -245,6 +245,14 @@ public actor WUSTLoginClient {
         }
 
         LoginSessionDiagnostic.record(.copiedCookies, using: candidate, diagnostics: sessionDiagnostics)
+        if storage.cookies(for: url)?.isEmpty != false {
+            LoginSessionDiagnostic.record(.cookieReadBeforeValidation, using: candidate, diagnostics: sessionDiagnostics)
+            if undergraduateCookies.isEmpty { throw UndergraduateAuthServiceError.teachingCookieNotReceived }
+            if !undergraduateCookies.contains(where: { LoginSessionDiagnostic.scope($0).appliesToStudentInfo }) {
+                throw UndergraduateAuthServiceError.teachingCookieScopeMismatch
+            }
+            throw UndergraduateAuthServiceError.cookieCopyFailed
+        }
         let cookie = try await UndergraduateAuthService().currentSessionCookie(using: candidate, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
         _ = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: candidate, diagnostics: sessionDiagnostics)
@@ -371,6 +379,14 @@ public actor WUSTLoginClient {
             return .authenticated(cookie: cookie)
         } catch UndergraduateAuthServiceError.cookieMissing {
             try checkActive(expectedVersion)
+            return .loginRequired
+        } catch UndergraduateAuthServiceError.cookieLostDuringValidation {
+            try checkActive(expectedVersion)
+            sessionInvalidated = true
+            return .loginRequired
+        } catch UndergraduateAuthServiceError.sessionRedirected {
+            try checkActive(expectedVersion)
+            sessionInvalidated = true
             return .loginRequired
         } catch UndergraduateAuthServiceError.invalidSession {
             try checkActive(expectedVersion)
