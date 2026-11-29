@@ -70,6 +70,7 @@ enum LibraryDemo {
         case .invalidResponse: return "图书馆返回了无效响应。"
         case .unexpectedStatusCode(let code): return "图书馆请求失败（HTTP \(code)）。"
         case .unexpectedRedirect: return "图书馆请求跳转到非预期地址。"
+        case .casServiceNotRegistered: return "图书馆 CAS 服务地址未注册，请更新登录配置。"
         case .authenticationRequired: return "图书馆会话未建立或已失效。"
         case .invalidEncoding: return "图书馆响应编码无效。"
         case .invalidPayload: return "图书馆响应结构无法识别。"
