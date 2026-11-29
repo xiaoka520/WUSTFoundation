@@ -1,6 +1,12 @@
 # 图书馆只读接口接入
 
-图书馆查询使用已有图书馆 Cookie 和 URLSession。旧 TGT 自动换票已移除；当前新版教务登录尚未接入图书馆自动登录。App 已有图书馆会话时，使用低层 `LibraryService` 的 `cookie:using:` 接口，或 `fetchDashboard(using:)`。保留的 client 查询入口要求其会话中已有图书馆 Cookie，否则抛 `LibraryError.authenticationRequired`。
+图书馆查询现在优先复用当前 Client 的统一认证会话。缺少图书馆 Cookie 或业务响应未认证时，库通过官方 CAS 登录入口为精确的 `https://libsys.wust.edu.cn:443/meta-local/opac/cas/rosetta` service 请求票据、跟随正常 HTTPS 重定向，在同一 URLSession 中建立图书馆 Cookie，并用 `/meta-local/opac/users/stats` 验证，之后重试原查询一次。不保存密码、不恢复旧 TGT 接口、不在后台循环保活。
+
+FiveEggs 可先调用 `try await client.ensureLibrarySession()` 获取经验证的 `LibraryStatistics`，也可直接使用下方原有查询 API，它们都按需恢复。`LibraryError.authenticationRequired` 表示静默认证无法完成，需要用户在官方 `LibraryAuthentication.loginURL` 完成验证；`casServiceNotRegistered` 表示 CAS 返回“应用未注册”，应更新 service 配置，不应提示账号密码错误。新增错误枚举项需补齐下游 exhaustive switch。显式传 Cookie 的低层查询不自动代替调用者重新认证。
+
+匿名实测：图书馆首页返回 HTTP 403；完整 CAS 回调入口跳转认证中心，学校生成的 service 保留 `:443`。直接访问 CAS 时，精确 service 返回登录表单；省略 `:443` 或用首页作 service 返回“应用未注册”（HTTP 200）；统计接口匿名返回 401。因此首页 403 与错误 service 是两种不同现象，不能仅凭旧 403 判定是 CAS 拒绝。成功判定只使用统计业务响应，并要求合法的非负 `loanCount`，不以 HTML 200 或仅收到 Cookie 为准。
+
+已覆盖合成 SSO、会话失效恢复一次、交互登录、统计拒绝及服务未注册；实际已登录账号静默换票和真实借阅数据尚未验收。所有跳转只接受 auth/libsys/atrust 的 HTTPS GET/HEAD，不记录票据、Cookie 值或 URL 查询参数。
 
 | 卡片 | 统计字段 | 明细方法 |
 | --- | --- | --- |

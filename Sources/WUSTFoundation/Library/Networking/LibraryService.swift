@@ -25,7 +25,9 @@ public struct LibraryService: Sendable {
     public func fetchStatistics(cookie: String, using session: URLSession) async throws -> LibraryStatistics {
         let request = try LibraryRequestFactory().makeStatisticsRequest(cookie: cookie)
         let payload = try await fetchPayload(request, using: session)
-        return try LibraryStatistics(fields: record(from: payload))
+        let fields = try record(from: payload)
+        guard let loans = fields["loanCount"]?.integerValue, loans >= 0 else { throw LibraryError.invalidPayload }
+        return LibraryStatistics(fields: fields)
     }
 
     public func fetchCurrentLoans(
@@ -98,10 +100,16 @@ public struct LibraryService: Sendable {
     ) async throws -> Value {
         let factory = LibraryRequestFactory()
         let url = try factory.statisticsURL()
-        guard let cookie = readCookie(for: url, using: session) else {
-            throw LibraryError.authenticationRequired
+        do {
+            guard let cookie = readCookie(for: url, using: session) else { throw LibraryError.authenticationRequired }
+            return try await query(cookie)
+        } catch LibraryError.authenticationRequired {
+            try Task.checkCancellation()
+            try await LibraryAuthentication.establish(using: session)
+            guard let cookie = readCookie(for: url, using: session) else { throw LibraryError.authenticationRequired }
+            _ = try await fetchStatistics(cookie: cookie, using: session)
+            return try await query(cookie)
         }
-        return try await query(cookie)
     }
 
     private func fetchRecords(
@@ -168,6 +176,7 @@ public struct LibraryService: Sendable {
         guard case .object(let root) = json else { return json }
         if let value = root["code"] {
             guard let code = value.integerValue else { throw LibraryError.invalidPayload }
+            if code == 401 || code == 302 { throw LibraryError.authenticationRequired }
             guard code == 0 || code == 200 else { throw LibraryError.serviceRejected(code) }
             guard let payload = root["data"] else { throw LibraryError.invalidPayload }
             return payload

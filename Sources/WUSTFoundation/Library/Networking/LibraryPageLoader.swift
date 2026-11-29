@@ -12,7 +12,7 @@ struct LibraryPageLoader: Sendable {
             throw LibraryError.invalidResponse
         }
         if httpResponse.statusCode == 401 ||
-            (!followsRedirects && httpResponse.statusCode == 302) ||
+            (!followsRedirects && (300..<400).contains(httpResponse.statusCode)) ||
             finalURL.host == "auth.wust.edu.cn" {
             throw LibraryError.authenticationRequired
         }
@@ -24,6 +24,7 @@ struct LibraryPageLoader: Sendable {
               (finalURL.port ?? 443) == (requestedURL.port ?? 443) else {
             throw LibraryError.unexpectedRedirect
         }
+        if httpResponse.mimeType == "text/html" { throw LibraryError.authenticationRequired }
         return data
     }
 }

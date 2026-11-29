@@ -302,11 +302,12 @@ struct WUSTLoginClientTests {
         #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.host == "bkjx.wust.edu.cn" })
     }
 
-    @Test func libraryNeedsItsOwnSessionAndDoesNotMintOldTickets() async throws {
+    @Test func libraryUsesCASAndReportsInteractionWhenAuthenticationExpired() async throws {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
         await #expect(throws: LibraryError.authenticationRequired) { try await client.fetchLibraryDashboard() }
-        #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.host == "bkjx.wust.edu.cn" })
+        #expect(LoginTestServer.shared.count("/authserver/login") == 1)
+        #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.path.contains("/v1/tickets") != true })
     }
 
     @Test func aNewClientDoesNotInheritAnotherClientsSession() async throws {
