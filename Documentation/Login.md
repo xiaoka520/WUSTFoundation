@@ -260,7 +260,7 @@ let client = try WUSTLoginClient(username: account, sessionDiagnostics: { event 
 回调只携带阶段、HTTP 状态码、域名、路径、Cookie 总数与适用于学生信息地址的 Cookie 数量。状态码和地址在没有 HTTP 响应的阶段为 nil。回调不包含 Cookie 名称或值、账号、图片、HTML、URL 查询参数，也不自动打印日志。闭包可能在后台执行，App 更新界面时自行切回 MainActor。
 
 - `authenticationResponse` 在原生认证提交的最终响应收到后发出，包含重定向后的状态码、域名和路径。完整网页登录接入不能从 WKWebView Cookie 接口取得 HTTP 状态码，以后续阶段诊断为准。
-- `receivedCookies` 是认证完成交给 client 的 Cookie 快照。此阶段之后立即抛 cookieMissing，表示复制前没有找到符合当前教务域过滤条件的 Cookie。
+- `receivedCookies` 是认证完成交给 client 的 Cookie 快照。包接受教务域及合法学校父域 Cookie，写入新容器后再按学生信息页的实际作用域校验。
 - `copiedCookies` 表示新会话的 Cookie 已写入。比较它与上一个阶段的学生信息 Cookie 数量，可定位复制或作用域问题。
 - `cookieReadBeforeValidation` 在读取 Cookie 的 guard 之前发出。随后发生 cookieMissing，表示没有适用于学生信息地址的 Cookie，尚未发送 blankPage 校验请求。
 - `sessionCheckRequest`、`sessionCheckResponse` 记录 blankPage 校验前后的 Cookie 状态和最终响应。
@@ -268,3 +268,20 @@ let client = try WUSTLoginClient(username: account, sessionDiagnostics: { event 
 - `studentInfoRequest`、`studentInfoResponse` 记录学生信息请求前后状态。
 
 只有请求前事件而没有对应响应事件时，请结合调用方捕获的网络错误类型判断，不能据此推断网络切换。相同 client 多次检查会重复出现对应阶段，分析时按一次登录操作收集日志。新增接口需更新包版本后由 App 接入，锁定在 2357fca 的 App 无法调用此回调。
+
+
+### 42783d5 之后的响应与作用域诊断
+
+真机报告的最终 200 和 receivedCookies 的 4/0，已说明失败发生在复制和后续校验之前，尚不能判断 Cookie 未下发或未被接收。学校未登录首页也可能返回 200 加 JavaScript 导航；只有后续教务会话及学生信息校验通过，client 才返回 authenticated。
+
+新诊断沿用 sessionDiagnostics 回调，增加以下字段，App 必须显式记录它们：
+
+- `authenticationRedirect` 记录每个原生认证提交的 HTTP 重定向。`host/path/statusCode` 属于重定向响应，`redirectHost/redirectPath` 是下一跳，两个地址均不包含查询参数。
+- `setCookieHeaderPresent` 表示响应含 Set-Cookie 标头；`responseCookieScopes` 仅包含 Foundation 能从该响应解析的 Cookie 作用域，空数组也可能代表标头格式无法解析。
+- `storedCookieScopes` 为当前 Cookie 容器的作用域快照。每项只有 domain、path、secure、expired、appliesToStudentInfo，不含名称、值或过期时间。
+- `cookieAcceptPolicy` 是 URLSessionConfiguration 的策略标签；`storageAcceptPolicy` 是 Cookie 容器的原始枚举数值，0/1/2 分别为 always/never/onlyFromMainDocumentDomain；`httpShouldSetCookies` 表示配置是否自动处理 Cookie。诊断不修改这些策略。
+- `containsScriptNavigation` 是最终认证响应是否包含脚本导航特征的布尔值，仅供诊断，不能单独判定登录成败，响应正文不会进入事件。
+
+session 事件的 studentInfoCookieCount 直接读取真实 Cookie 容器的 cookies(for:)；receivedCookies 是数组快照，使用域名、路径边界与过期规则计算适用数量。copiedCookies 后仍保留 cookieReadBeforeValidation 和实际服务端校验。若没有可用 Cookie，新版也会先发出 copiedCookies 再在读取阶段抛错。
+
+出现 applicable 响应 Cookie 而下一步 storedCookieScopes 没有对应域名与路径时，应查接收策略、失效清除及后续重定向。若整个响应链均未下发相关 Cookie，只能说明这次链路未建立相应会话，不推断密码错误或网络切换。父域筛选缺陷已用合成场景复现并修正；这不能证明真机 4/0 就是同一根因。

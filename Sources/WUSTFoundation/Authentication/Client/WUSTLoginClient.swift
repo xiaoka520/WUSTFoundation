@@ -232,11 +232,8 @@ public actor WUSTLoginClient {
         var accepted = false
         defer { if !accepted { candidate.invalidateAndCancel() } }
 
-        let undergraduateCookies = cookies.filter {
-            let domain = $0.domain.hasPrefix(".") ? String($0.domain.dropFirst()) : $0.domain
-            return domain.lowercased() == url.host
-        }
-        guard !undergraduateCookies.isEmpty, let storage = candidate.configuration.httpCookieStorage else {
+        let undergraduateCookies = cookies.filter(LoginSessionDiagnostic.isUndergraduateDomain)
+        guard let storage = candidate.configuration.httpCookieStorage else {
             throw UndergraduateAuthServiceError.cookieMissing
         }
         storage.setCookies(undergraduateCookies, for: url, mainDocumentURL: url)
