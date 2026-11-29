@@ -47,3 +47,43 @@ struct AuthServerCredentialErrorTests {
         try AuthServerPasswordResponse.validate(data: page("密码错误"), response: response(service), loginURL: loginURL, service: service)
     }
 }
+
+/// A refused ticket is not a missing cookie: the authentication step succeeded, but the teaching
+/// system answered with its anonymous landing page instead of establishing a session.
+struct AuthServerRefusedTicketTests {
+    private let loginURL = URL(string: "https://auth.wust.edu.cn/authserver/login?service=https%3A%2F%2Fbkjx.wust.edu.cn%2Fjsxsd%2F")!
+    private let service = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
+    private func response(_ url: URL, status: Int = 200) -> HTTPURLResponse {
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    }
+    /// The exact body the live server returns when it does not honour the ticket.
+    private let landing = Data("""
+    <script languge='javascript'>window.location.href='https://auth.wust.edu.cn/lyuapServer/login?service=https%3A%2F%2Fbkjx.wust.edu.cn%2Fjsxsd%2F'</script>
+    """.utf8)
+
+    @Test func anonymousLandingPageIsNotReportedAsSuccess() {
+        #expect {
+            try AuthServerPasswordResponse.validate(data: landing, response: response(service), loginURL: loginURL, service: service)
+        } throws: { error in
+            error as? AuthServerLoginError == .teachingSessionNotEstablished
+        }
+    }
+
+    @Test func locationReplaceToAuthenticationHostAlsoCounts() {
+        let html = Data("<html><script>location.replace('https://auth.wust.edu.cn/lyuapServer/login')</script></html>".utf8)
+        #expect(AuthServerPasswordResponse.rejectsTicket(html: html, relativeTo: service))
+    }
+
+    @Test(arguments: [
+        // A normal teaching page that navigates within the teaching host is a real login.
+        "<html><script>location.href='/jsxsd/framework/xsMain_old.jsp'</script></html>",
+        // Plain scripts never count.
+        "<html><script>var a = 1;</script></html>",
+        // A non-TLS or foreign target is not the school's authentication host.
+        "<html><script>location.href='http://auth.wust.edu.cn/x'</script></html>",
+        "<html><script>location.href='https://evil.example/x'</script></html>",
+    ])
+    func genuineTeachingPagesAreNotRejected(_ html: String) {
+        #expect(!AuthServerPasswordResponse.rejectsTicket(html: Data(html.utf8), relativeTo: service))
+    }
+}

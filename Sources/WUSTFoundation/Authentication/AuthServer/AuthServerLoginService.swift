@@ -8,6 +8,11 @@ public enum AuthServerLoginError: Error, Sendable, Equatable {
     case unexpectedStatusCode(Int)
     /// The server returned to its authentication UI (rejected credentials or another verification step).
     case loginNotCompleted
+    /// Authentication itself succeeded, but the teaching system refused the resulting ticket and
+    /// answered with its anonymous landing page instead of establishing a session. Distinct from
+    /// `loginNotCompleted` (credentials were fine) and from `cookieMissing` (no cookies were ever
+    /// issued, because no session exists).
+    case teachingSessionNotEstablished
     case smsCodeRejected(String)
 }
 
