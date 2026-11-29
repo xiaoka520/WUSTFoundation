@@ -7,6 +7,7 @@
 
 - App 接入与登录状态处理：[登录文档](Documentation/Login.md)
 - 物联网设备处理 [文档](Documentation/LaundryLogin.md)
+- 设备扫码、模式选择与支付启动接入：[扫码设备接入](Documentation/LaundryDeviceStart.md)
 - 课表接入与查询流程：[课表接入](Documentation/Timetable.md)
 - 教学周与日期范围：[教学周接入](Documentation/TeachingCalendar.md)
 - 图书馆只读接入：[图书馆接入](Documentation/Library.md)
@@ -39,5 +40,6 @@ App 负责界面和凭据存储策略；包负责认证协议、会话复用与�
 - [ ] 学校日历解析
 - [x] 空闲洗衣机获取
 - [x] 使用中洗衣机剩余时间查询（订单分页、预计结束时间和倒计时快照）
+- [x] 设备二维码解析、模式查询与下单预支付（协议和 Demo 已接入；真实支付、设备运行待验收）
 - [ ] 洗衣机解析
 - [ ] 饮水机解析

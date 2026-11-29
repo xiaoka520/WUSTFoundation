@@ -70,28 +70,27 @@ public struct AuthServerCaptchaService: Sendable {
     /// Unreliable images refresh independently; maxAttempts bounds verification submissions.
     public func solveAndVerify(using session: URLSession, maxAttempts: Int = 3,
                                diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> SliderCaptchaSolution {
+        try await solveAndVerify(using: session, maxAttempts: maxAttempts, prepared: nil, diagnostics: diagnostics)
+    }
+
+    // The prepared value is only reused for the first submission, never after a rejection.
+    func solveAndVerify(using session: URLSession, maxAttempts: Int,
+                        prepared: PreparedSliderCaptcha?,
+                        diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws -> SliderCaptchaSolution {
         guard (1...5).contains(maxAttempts) else { throw SliderCaptchaError.invalidAttempts }
         var lastError: SliderCaptchaError = .noReliableMatch
         for attempt in 0..<maxAttempts {
             try Task.checkCancellation()
             do {
-                let (challenge, solution) = try await reliableChallenge(using: session, diagnostics: diagnostics)
-                diagnostics?(.match(pixelOffset: solution.pixelOffset, moveLength: solution.moveLength,
-                                    confidence: solution.confidence))
-                diagnostics?(.phase(.preparing))
-                let payload = SliderVerificationPayload(solution: solution)
-                let milliseconds = payload.durationMilliseconds
-                diagnostics?(.trajectory(points: payload.tracks.count, durationMilliseconds: milliseconds,
-                                         verticalMin: payload.tracks.map(\.b).min() ?? 0,
-                                         verticalMax: payload.tracks.map(\.b).max() ?? 0))
-                diagnostics?(.trajectoryPoints(SliderCaptchaTrace(canvasLength: payload.canvasLength,
-                    moveLength: payload.moveLength,
-                    tracks: payload.tracks.map { .init(a: $0.a, b: $0.b, c: $0.c) })))
+                let value: PreparedSliderCaptcha
+                if attempt == 0, let prepared { value = prepared }
+                else { value = try await prepare(using: session, diagnostics: diagnostics) }
                 diagnostics?(.phase(.waiting))
-                // Keep elapsed challenge time consistent with the programmatic movement samples.
-                try await Task.sleep(nanoseconds: UInt64(milliseconds) * 1_000_000)
-                try await verify(challenge, payload: payload, using: session, diagnostics: diagnostics)
-                return solution
+                let remaining = value.remainingWaitNanoseconds()
+                if remaining > 0 { try await Task.sleep(nanoseconds: remaining) }
+                try Task.checkCancellation()
+                try await verify(value.challenge, payload: value.payload, using: session, diagnostics: diagnostics)
+                return value.solution
             } catch {
                 let kind: String
                 if let slider = error as? SliderCaptchaError { kind = "SliderCaptchaError.\(slider)" }
@@ -108,6 +107,23 @@ public struct AuthServerCaptchaService: Sendable {
             }
         }
         throw lastError
+    }
+
+    func prepare(using session: URLSession,
+                 diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws -> PreparedSliderCaptcha {
+        let (challenge, solution) = try await reliableChallenge(using: session, diagnostics: diagnostics)
+        diagnostics?(.match(pixelOffset: solution.pixelOffset, moveLength: solution.moveLength,
+                            confidence: solution.confidence))
+        diagnostics?(.phase(.preparing))
+        let payload = SliderVerificationPayload(solution: solution)
+        let value = PreparedSliderCaptcha(challenge: challenge, solution: solution, payload: payload)
+        diagnostics?(.trajectory(points: payload.tracks.count, durationMilliseconds: payload.durationMilliseconds,
+                                 verticalMin: payload.tracks.map(\.b).min() ?? 0,
+                                 verticalMax: payload.tracks.map(\.b).max() ?? 0))
+        diagnostics?(.trajectoryPoints(SliderCaptchaTrace(canvasLength: payload.canvasLength,
+            moveLength: payload.moveLength,
+            tracks: payload.tracks.map { .init(a: $0.a, b: $0.b, c: $0.c) })))
+        return value
     }
 
     private func reliableChallenge(using session: URLSession,
@@ -151,8 +167,29 @@ public struct AuthServerCaptchaService: Sendable {
     }
 }
 
-struct SliderVerificationPayload: Encodable {
-    struct Point: Encodable { let a: Double; let b: Double; let c: Int }
+struct PreparedSliderCaptcha: Sendable {
+    let challenge: SliderCaptcha
+    let solution: SliderCaptchaSolution
+    let payload: SliderVerificationPayload
+    let startedAtNanoseconds: UInt64
+
+    init(challenge: SliderCaptcha, solution: SliderCaptchaSolution, payload: SliderVerificationPayload,
+         startedAtNanoseconds: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        self.challenge = challenge
+        self.solution = solution
+        self.payload = payload
+        self.startedAtNanoseconds = startedAtNanoseconds
+    }
+
+    func remainingWaitNanoseconds(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> UInt64 {
+        let duration = UInt64(payload.durationMilliseconds) * 1_000_000
+        let elapsed = now >= startedAtNanoseconds ? now - startedAtNanoseconds : 0
+        return elapsed >= duration ? 0 : duration - elapsed
+    }
+}
+
+struct SliderVerificationPayload: Encodable, Sendable {
+    struct Point: Encodable, Sendable { let a: Double; let b: Double; let c: Int }
     let canvasLength: Int
     let moveLength: Double
     let tracks: [Point]
@@ -166,36 +203,74 @@ struct SliderVerificationPayload: Encodable {
         canvasLength = solution.canvasLength
         moveLength = solution.moveLength
         let duration = 1_400
-        // Sixty movement intervals plus the starting point, totaling 1.4 seconds.
-        let steps = 60
-        let originalDuration = (1...steps).reduce(0) { $0 + 24 + $1 % 5 }
+        // Frame-based observations, including dropped frames, totaling 1.4 seconds.
         var points = [Point(a: 0, b: 0, c: 0)]
-        var originalElapsed = 0
-        var scaledElapsed = 0
+        var elapsed = 0
         let direction = Bool.random(using: &random) ? 1.0 : -1.0
-        let drift = Double.random(in: 6...12, using: &random)
+        // Component-coordinate pixels; scale down the drift for short drags.
+        let drift = Double.random(in: 20...40, using: &random) * min(1, solution.moveLength / 160)
+        // Retain the old correlated noise and millesimal fluctuations spatially.
+        // Local smoothing removes sharp joins without flattening the entire path.
+        let spatialSteps = 24
+        let noiseScale = 1.2 * min(1, solution.moveLength / 40)
         var noise = 0.0
-        for step in 1...steps {
-            originalElapsed += 24 + step % 5
-            // Scale cumulative timestamps to preserve the exact total after rounding.
-            let timestamp = originalElapsed * duration / originalDuration
-            let progress = Double(step) / Double(steps)
-            // One-sided drift with small correlated noise, rather than large up/down jumps.
+        var offsets = [0.0]
+        for _ in 1..<spatialSteps {
             noise = max(-0.8, min(0.8, noise * 0.6 + Double.random(in: -0.45...0.45, using: &random)))
-            let vertical = direction * max(0, min(drift + 1, drift * progress + noise)).rounded()
-            let verticalOffset: Double
-            if step < steps {
-                let magnitude = Double(Int.random(in: 1...99, using: &random)) / 1_000
-                let sign = Bool.random(using: &random) ? 1.0 : -1.0
-                // Keep samples at the baseline on the chosen side of the trajectory.
-                verticalOffset = magnitude * (vertical == 0 ? direction : sign)
-            } else {
-                verticalOffset = 0
+            let magnitude = Double(Int.random(in: 1...99, using: &random)) / 1_000
+            let fine = Bool.random(using: &random) ? magnitude : -magnitude
+            offsets.append(noise + fine)
+        }
+        offsets.append(0)
+        let smoothed = (0...spatialSteps).map { index in
+            let previous = offsets[max(0, index - 1)]
+            let next = offsets[min(spatialSteps, index + 1)]
+            let local = (previous + 2 * offsets[index] + next) / 4
+            return local * sin(.pi * Double(index) / Double(spatialSteps)) * noiseScale
+        }
+        let controls = [0.0, 0] + smoothed + [0.0, 0]
+        let spans = controls.count - 3
+        var path: [(a: Double, b: Double, length: Double)] = [(0, 0, 0)]
+        for sample in 1...600 {
+            let position = Double(sample) / 600
+            let scaled = position * Double(spans)
+            let index = min(spans - 1, Int(scaled))
+            let u = scaled - Double(index)
+            let u2 = u * u, u3 = u2 * u, remaining = 1 - u
+            let offset = (remaining * remaining * remaining * controls[index]
+                + (3 * u3 - 6 * u2 + 4) * controls[index + 1]
+                + (-3 * u3 + 3 * u2 + 3 * u + 1) * controls[index + 2]
+                + u3 * controls[index + 3]) / 6
+            let a = solution.moveLength * position
+            let b = direction * (drift * position + offset)
+            let previous = path[path.count - 1]
+            path.append((a, b, previous.length + hypot(a - previous.a, b - previous.b)))
+        }
+        let totalLength = path[path.count - 1].length
+        var segment = 0
+        let timing = SliderMovementTiming(durationMilliseconds: duration, using: &random)
+        let sampling = SliderSamplingClock(durationMilliseconds: duration, using: &random)
+        let steps = sampling.frameCounts.count
+        let fineJitter = SliderFineJitter(durationMilliseconds: duration, using: &random)
+        for step in 1...steps {
+            let timestamp = sampling.timestamps[step]
+            // Local fast/slow variation is integrated from a continuous speed profile.
+            let progress = timing.progress(at: timestamp)
+            // Apply the speed profile to distance along the curved path, not to both axes.
+            let targetLength = totalLength * progress
+            while segment + 1 < path.count - 1, path[segment + 1].length < targetLength {
+                segment += 1
             }
-            points.append(Point(a: solution.moveLength * progress,
-                                b: vertical + verticalOffset,
-                                c: timestamp - scaledElapsed))
-            scaledElapsed = timestamp
+            let first = path[segment], last = path[segment + 1]
+            let fraction = (targetLength - first.length) / (last.length - first.length)
+            let baseY = first.b + (last.b - first.b) * fraction
+            // Fine temporal jitter is separate from the smoothed spatial path so it
+            // survives in the submitted points and permits small local reversals.
+            let fineY = fineJitter.value(at: timestamp) * min(1, solution.moveLength / 40)
+            points.append(Point(a: step == steps ? solution.moveLength : first.a + (last.a - first.a) * fraction,
+                                b: step == steps ? direction * drift : baseY + direction * fineY,
+                                c: timestamp - elapsed))
+            elapsed = timestamp
         }
         tracks = points
     }

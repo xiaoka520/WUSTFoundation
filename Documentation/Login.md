@@ -27,6 +27,35 @@ let result = try await client.loginWithAuthServer(
 
 密码由调用方提供，库不保存密码，不自动重试账号密码登录。App 自行决定密码输入与安全存储策略。
 
+### 在输入密码期间预热
+
+登录组件出现时，从界面任务调用：
+
+```swift
+// 放在 SwiftUI 的 .task 或由页面持有的异步 Task 中，保持界面可输入。
+try await client.prepareAuthServerLogin()
+```
+
+这个方法先读取动态登录表单、获取并定位验证码、按刷新帧及丢帧生成一份轨迹，然后返回。它不需要密码，不提交滑块验证，也不提交登录表单。用户输入密码的同时，轨迹的 1400 毫秒准备时间继续累计。点数随 60/120Hz 节拍及丢帧量变化，不固定为 61 点。
+
+用户点击登录后仍调用原接口：
+
+```swift
+let result = try await client.loginWithAuthServer(password: password)
+```
+
+提交会消费同一个 client 内保存的临时会话、表单、验证码和轨迹。若轨迹已准备满 1400 毫秒，直接发起滑块校验；未满时只等待剩余时间。确认滑块业务码为成功后，才提交密码，最后检查教务会话并读取学生信息。没有调用预热时，原入口仍能完整执行登录。
+
+库对预热结果采用 **30 秒的本地缓存上限**，从开始读取表单计时；这不是学校公布的验证码有效期。超过上限时，提交前会重新读取表单、取图并生成轨迹。服务端提前拒绝验证码时，按 `maxSliderAttempts` 换图重试，新的挑战有独立等待时间；不会因为预热而增加重试额度，也不会自动重复提交密码。失败的预热会被清除，App 可显示错误并让用户重试。
+
+同一 client 的并发预热会共享同一任务；取消其中的预热任务会取消这份共享准备。切换账号应使用对应账号的 client。页面退出或切换登录方式时，取消页面任务并丢弃尚未使用的结果：
+
+```swift
+await client.cancelAuthServerLoginPreparation()
+```
+
+此取消方法不取消已经开始的登录；退出整个 client 使用 `logout()`。退出、接入另一份已验证会话、开始短信登录，也会清理尚未消费的密码预热。结果消费一次后即移除，不能跨次或跨会话复用。App 若记录诊断，预热与提交传入同一回调即可将取图、轨迹生成和实际提交串在同一份日志中。
+
 ## 独立手动滑块组件
 
 `ManualSliderCaptchaView` 是 SwiftUI 包装的 WKWebView 组件，显示学校网页原生滑块验证区域和取消、重新加载按钮。可用于 iOS 15+、macOS 15+、visionOS 1+ 的下游 App；由 App 自行选择 sheet、popover 或窗口，建议宽 340～400 点，最小宽 300 点。
@@ -177,7 +206,7 @@ case .loginRequired:
 try await client.logout()
 ```
 
-退出会取消当前认证或检查操作、清理待提交的短信上下文，替换内存 Cookie 容器。已退出操作的响应不能恢复旧账号会话。本地退出不会退出 Safari、其他 client 或其他设备。
+退出会取消当前认证或检查操作、清理密码预热和待提交的短信上下文，替换内存 Cookie 容器。已退出操作的响应不能恢复旧账号会话。本地退出不会退出 Safari、其他 client 或其他设备。
 
 登录和发送、提交短信互斥；重复操作抛 `.operationInProgress`。App 应禁用重复点击。一次界面等待取消不会直接取消其他调用者共享的检查；退出会取消该 client 的共享操作。
 
@@ -199,9 +228,11 @@ try await client.logout()
 
 ## Demo 与验证范围
 
-运行 `swift run WUSTDemo`：菜单 1 检查当前会话，2 官方网页登录，3 清除当前会话，4 新版自动密码登录，5 新版短信登录，6 独立手动滑块登录。`--native-login`、`--sms-login`、`--manual-slider-login` 可直接选择对应流程；`--manual-slider-preview` 无账号预览滑块组件。菜单中的全新 client 测试现在明确要求重新登录。
+运行 `swift run WUSTDemo`：菜单 1 检查当前会话，2 官方网页登录，3 清除当前会话，4 新版自动密码登录，5 新版短信登录，6 官方网页滑块组件登录。`--native-login`、`--sms-login`、`--manual-slider-login` 可直接选择对应流程；`--manual-slider-preview` 无账号预览网页滑块。菜单中的全新 client 测试现在明确要求重新登录。
 
 密码 Demo 的本地加密账密文件与 Keychain 密钥仍保留，用于反复测试新版入口；库本身不保存密码。旧 TGT 的 Keychain 适配代码已删除，既有系统钥匙串条目不由这次代码清理自动删除，也不会再读取。
+
+菜单 4 / `--native-login` 在展示密码输入时即启动预热，输入完成后复用结果。已有本地密码时没有人工输入时间可以重叠，因此仍可能等待完整轨迹时长。测试输入期间预热时，使用 `swift run WUSTDemo --native-login --prompt-password`，或在 Xcode 的 Scheme 运行参数中加入 `--native-login` 和 `--prompt-password`；账号仍可从本地文件读取，密码会重新输入并按 Demo 原规则保存。预热及提交阶段继续写入同一份诊断文件；本地合成测试验证提前准备、剩余等待、表单刷新和取消，尚未验证预热后的线上通过率及完整登录耗时。
 
 短信自动滑块失败时，macOS Demo 会打开官方短信页面继续。诊断日志保存在仓库外，不包含账号密码、Cookie 值或短信码。
 
