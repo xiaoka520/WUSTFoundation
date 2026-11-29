@@ -11,6 +11,21 @@ public enum AuthServerLoginError: Error, Sendable, Equatable {
     case smsCodeRejected(String)
 }
 
+/// Internal, single-use through WUSTLoginClient; no password is kept during preparation.
+struct AuthServerLoginPreparation: Sendable {
+    let loginURL: URL
+    let service: URL
+    let html: String?
+    let captcha: PreparedSliderCaptcha?
+    let createdAt: Date
+
+    // A local cache policy, not a claim about the server's challenge lifetime.
+    func isFresh(now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince(createdAt)
+        return age >= 0 && age < 30
+    }
+}
+
 /// Password login for the new CAS form, including native slider verification.
 /// Successful submission is still followed by business-session and account validation in WUSTLoginClient.
 public struct AuthServerLoginService: Sendable {
@@ -23,6 +38,17 @@ public struct AuthServerLoginService: Sendable {
         guard (1...5).contains(maxSliderAttempts) else { throw SliderCaptchaError.invalidAttempts }
         guard !username.isEmpty, !password.isEmpty,
               service.scheme == "https", service.host != nil else { throw AuthServerLoginError.invalidInput }
+        let preparation = try await prepare(service: service, using: session, diagnostics: diagnostics)
+        try await login(username: username, password: password, preparation: preparation,
+                        using: session, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics)
+    }
+
+    func prepare(service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
+                 using session: URLSession,
+                 prepareAutomaticCaptcha: Bool = true,
+                 diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws -> AuthServerLoginPreparation {
+        guard service.scheme == "https", service.host != nil else { throw AuthServerLoginError.invalidInput }
+        let createdAt = Date()
         var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
         components.queryItems = [URLQueryItem(name: "service", value: service.absoluteString)]
         guard let loginURL = components.url else { throw AuthServerLoginError.invalidInput }
@@ -36,18 +62,41 @@ public struct AuthServerLoginService: Sendable {
         diagnostics?(.httpResponse(endpoint: "login", status: initial.statusCode,
                                    expectedHost: initial.url?.host == loginURL.host,
                                    cookieCount: session.configuration.httpCookieStorage?.cookies?.count ?? 0))
-        if initial.url?.host == service.host { return }
+        if initial.url?.host == service.host {
+            return AuthServerLoginPreparation(loginURL: loginURL, service: service,
+                                               html: nil, captcha: nil, createdAt: createdAt)
+        }
         guard initial.url?.host == loginURL.host,
               data.count < 12_000_000, let html = String(data: data, encoding: .utf8) else {
             throw AuthServerLoginError.invalidResponse
         }
-        let submission = try Self.submission(html: html, loginURL: loginURL,
+        _ = try Self.passwordForm(html: html, loginURL: loginURL)
+        let captcha = prepareAutomaticCaptcha
+            ? try await AuthServerCaptchaService(referer: loginURL).prepare(using: session, diagnostics: diagnostics) : nil
+        return AuthServerLoginPreparation(loginURL: loginURL, service: service,
+                                           html: html, captcha: captcha, createdAt: createdAt)
+    }
+
+    func login(username: String, password: String, preparation: AuthServerLoginPreparation,
+               using session: URLSession, maxSliderAttempts: Int,
+               diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws {
+        guard (1...5).contains(maxSliderAttempts) else { throw SliderCaptchaError.invalidAttempts }
+        guard !username.isEmpty, !password.isEmpty else { throw AuthServerLoginError.invalidInput }
+        try Task.checkCancellation()
+        let value: AuthServerLoginPreparation
+        if preparation.isFresh() { value = preparation }
+        else { value = try await prepare(service: preparation.service, using: session, diagnostics: diagnostics) }
+        guard let html = value.html else { return }
+        let submission = try Self.submission(html: html, loginURL: value.loginURL,
                                              username: username, password: password)
-        _ = try await AuthServerCaptchaService(referer: loginURL).solveAndVerify(using: session, maxAttempts: maxSliderAttempts, diagnostics: diagnostics)
-        let (completedData, completedResponse) = try await session.data(
+        _ = try await AuthServerCaptchaService(referer: value.loginURL).solveAndVerify(
+            using: session, maxAttempts: maxSliderAttempts, prepared: value.captcha, diagnostics: diagnostics
+        )
+        try Task.checkCancellation()
+        let (data, completedResponse) = try await session.data(
             for: submission, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
         )
-        try AuthServerPasswordResponse.validate(data: completedData, response: completedResponse, loginURL: loginURL, service: service)
+        try AuthServerPasswordResponse.validate(data: data, response: completedResponse, loginURL: value.loginURL, service: value.service)
     }
 
     func prepareManualLogin(service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,

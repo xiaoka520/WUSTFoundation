@@ -5,6 +5,7 @@ public actor WUSTLoginClient {
     private let configuration: URLSessionConfiguration
     private var session: URLSession
     private var pendingSMSLogin: (context: AuthServerSMSLoginContext, session: URLSession)?
+    private var pendingPasswordPreparation: PasswordPreparation?
     private var pendingManualLogin: ManualSliderCaptchaSession?
     private var version = 0
     private var sessionInvalidated = false
@@ -12,6 +13,12 @@ public actor WUSTLoginClient {
     private var operation: (id: UUID, kind: OperationKind, task: Task<WUSTLoginResult, Error>)?
 
     private enum OperationKind { case check, login }
+
+    private struct PasswordPreparation: Sendable {
+        let id: UUID
+        let session: URLSession
+        let task: Task<AuthServerLoginPreparation, Error>
+    }
 
     public init(username: String, sessionConfiguration: URLSessionConfiguration = .ephemeral) throws {
         guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -25,6 +32,8 @@ public actor WUSTLoginClient {
     deinit {
         session.invalidateAndCancel()
         pendingSMSLogin?.session.invalidateAndCancel()
+        pendingPasswordPreparation?.task.cancel()
+        pendingPasswordPreparation?.session.invalidateAndCancel()
         pendingManualLogin?.cancel()
     }
 
@@ -32,10 +41,48 @@ public actor WUSTLoginClient {
         try await run(kind: .check) { try await self.checkSession() }
     }
 
-    /// Creates a user-operated CAPTCHA session. The login form stays native; its view loads only the official CAPTCHA.
+    /// Fetches the form and prepares one trajectory without submitting a CAPTCHA or password.
+    /// Start from the login view's task; loginWithAuthServer consumes the same session once.
+    public func prepareAuthServerLogin(
+        diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
+    ) async throws {
+        guard !loggingOut, operation == nil else { throw WUSTLoginClientError.operationInProgress }
+        try Task.checkCancellation()
+        clearPendingManualLogin()
+        let expectedVersion = version
+        let pending: PasswordPreparation
+        if let existing = pendingPasswordPreparation { pending = existing }
+        else {
+            clearPendingSMSLogin()
+            let candidate = Self.makeSession(configuration: configuration)
+            let task = Task { try await AuthServerLoginService().prepare(using: candidate, diagnostics: diagnostics) }
+            pending = PasswordPreparation(id: UUID(), session: candidate, task: task)
+            pendingPasswordPreparation = pending
+        }
+        do {
+            _ = try await withTaskCancellationHandler {
+                try await pending.task.value
+            } onCancel: {
+                pending.task.cancel()
+                pending.session.invalidateAndCancel()
+            }
+            try checkActive(expectedVersion)
+        } catch {
+            if pendingPasswordPreparation?.id == pending.id { clearPendingPasswordPreparation() }
+            throw error
+        }
+    }
+
+    /// Discards unused preparation when the login view closes or switches methods.
+    public func cancelAuthServerLoginPreparation() {
+        clearPendingPasswordPreparation()
+    }
+
+    /// Creates a user-operated CAPTCHA session. Its view loads the form/challenge without a password.
     public func prepareManualAuthServerLogin() throws -> ManualSliderCaptchaSession {
         guard !loggingOut, operation == nil else { throw WUSTLoginClientError.operationInProgress }
         try Task.checkCancellation()
+        clearPendingPasswordPreparation()
         clearPendingSMSLogin()
         clearPendingManualLogin()
         let value = ManualSliderCaptchaSession(using: Self.makeSession(configuration: configuration))
@@ -77,13 +124,29 @@ public actor WUSTLoginClient {
 
     private func performAuthServerLogin(password: String, maxSliderAttempts: Int,
                                         diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws -> WUSTLoginResult {
+        guard !password.isEmpty else { throw AuthServerLoginError.invalidInput }
+        guard (1...5).contains(maxSliderAttempts) else { throw SliderCaptchaError.invalidAttempts }
         clearPendingManualLogin()
         clearPendingSMSLogin()
         let expectedVersion = version
-        let candidate = Self.makeSession(configuration: configuration)
+        let pending = pendingPasswordPreparation
+        pendingPasswordPreparation = nil
+        let candidate = pending?.session ?? Self.makeSession(configuration: configuration)
         defer { candidate.invalidateAndCancel() }
-        try await AuthServerLoginService().login(username: username, password: password, using: candidate,
-                                                maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics)
+        let service = AuthServerLoginService()
+        let preparation: AuthServerLoginPreparation
+        if let pending {
+            preparation = try await withTaskCancellationHandler {
+                try await pending.task.value
+            } onCancel: {
+                pending.task.cancel()
+                candidate.invalidateAndCancel()
+            }
+        }
+        else { preparation = try await service.prepare(using: candidate, diagnostics: diagnostics) }
+        try checkActive(expectedVersion)
+        try await service.login(username: username, password: password, preparation: preparation, using: candidate,
+                                maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics)
         try checkActive(expectedVersion)
         let cookies = candidate.configuration.httpCookieStorage?.cookies ?? []
         return try await validateUndergraduateWebSession(cookies)
@@ -110,6 +173,7 @@ public actor WUSTLoginClient {
         diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?
     ) async throws -> WUSTLoginResult {
         clearPendingManualLogin()
+        clearPendingPasswordPreparation()
         clearPendingSMSLogin()
         let expectedVersion = version
         let candidate = Self.makeSession(configuration: configuration)
@@ -137,14 +201,20 @@ public actor WUSTLoginClient {
         return try await validateUndergraduateWebSession(cookies)
     }
 
+    private func clearPendingSMSLogin() {
+        pendingSMSLogin?.session.invalidateAndCancel()
+        pendingSMSLogin = nil
+    }
+
     private func clearPendingManualLogin() {
         pendingManualLogin?.cancel()
         pendingManualLogin = nil
     }
 
-    private func clearPendingSMSLogin() {
-        pendingSMSLogin?.session.invalidateAndCancel()
-        pendingSMSLogin = nil
+    private func clearPendingPasswordPreparation() {
+        pendingPasswordPreparation?.task.cancel()
+        pendingPasswordPreparation?.session.invalidateAndCancel()
+        pendingPasswordPreparation = nil
     }
 
     func adoptUndergraduateWebSession(_ cookies: [HTTPCookie]) async throws -> WUSTLoginResult {
@@ -166,7 +236,6 @@ public actor WUSTLoginClient {
             throw UndergraduateAuthServiceError.cookieMissing
         }
         storage.setCookies(undergraduateCookies, for: url, mainDocumentURL: url)
-
         for cookie in cookies {
             let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
             if ["auth.wust.edu.cn", "wust.edu.cn"].contains(domain.lowercased()) {
@@ -181,6 +250,7 @@ public actor WUSTLoginClient {
 
         version += 1
         clearPendingManualLogin()
+        clearPendingPasswordPreparation()
         clearPendingSMSLogin()
         session.invalidateAndCancel()
         session = candidate
@@ -255,6 +325,7 @@ public actor WUSTLoginClient {
         defer { loggingOut = false }
         version += 1
         clearPendingManualLogin()
+        clearPendingPasswordPreparation()
         clearPendingSMSLogin()
         let task = operation?.task
         operation = nil

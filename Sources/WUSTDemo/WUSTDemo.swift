@@ -192,18 +192,29 @@ struct WUSTDemo {
             return
         }
         if choice == "4" {
-            let password: String
-            if let savedLogin {
-                password = savedLogin.password
-                log("已从本地账密文件读取密码。")
-            } else {
-                password = try await DemoPasswordInput.read(savingLocally: true)
-                try DemoLoginFile.save(.init(username: username, password: password))
-                log("已保存 Demo 本地账密文件：\(DemoLoginFile.fileURL.path)")
-            }
-            log("正在通过新版接口登录并自动校验滑块……")
+            var password = CommandLine.arguments.contains("--prompt-password") ? nil : savedLogin?.password
             let result = try await DemoCaptchaRetry.run(label: "新版自动登录") { diagnostics in
-                try await client.loginWithAuthServer(password: password, maxSliderAttempts: 1, diagnostics: diagnostics)
+                // A detached task also runs while Xcode's modal password dialog blocks the main actor.
+                let preparation = Task.detached {
+                    try await client.prepareAuthServerLogin(diagnostics: diagnostics)
+                }
+                do {
+                    if password == nil {
+                        password = try await DemoPasswordInput.read(savingLocally: true)
+                        if let password {
+                            try DemoLoginFile.save(.init(username: username, password: password))
+                            log("已保存 Demo 本地账密文件：\(DemoLoginFile.fileURL.path)")
+                        }
+                    }
+                    guard let password else { throw DemoError.missingInput }
+                    try await preparation.value
+                    log("正在通过新版接口登录，复用已准备的滑块……")
+                    return try await client.loginWithAuthServer(password: password, maxSliderAttempts: 1, diagnostics: diagnostics)
+                } catch {
+                    preparation.cancel()
+                    await client.cancelAuthServerLoginPreparation()
+                    throw error
+                }
             }
             guard describe(result) else { return }
             _ = try await client.fetchStudentInfo()

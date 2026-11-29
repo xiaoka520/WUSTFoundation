@@ -4,6 +4,7 @@ struct LaundryAPI: Sendable {
     enum Profile: Sendable {
         case iosApp
         case safari
+        case signedApp
     }
 
     private static let baseURL = URL(string: "https://userapi.qiekj.com/")!
@@ -48,6 +49,14 @@ struct LaundryAPI: Sendable {
         request.httpShouldHandleCookies = false
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         switch profile {
+        case .signedApp:
+            let milliseconds = Int64(Date().timeIntervalSince1970 * 1_000)
+            for (field, value) in LaundryAppSignature.headers(
+                token: fields["token"] ?? "", path: components.percentEncodedPath,
+                timestampMilliseconds: milliseconds
+            ) {
+                request.setValue(value, forHTTPHeaderField: field)
+            }
         case .iosApp:
             request.setValue("ios_app", forHTTPHeaderField: "channel")
             request.setValue("1.28.2", forHTTPHeaderField: "Version")
