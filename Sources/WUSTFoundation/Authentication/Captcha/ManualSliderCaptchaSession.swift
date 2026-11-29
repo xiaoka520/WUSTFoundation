@@ -73,7 +73,7 @@ public actor ManualSliderCaptchaSession: Identifiable {
         verifiedAt = now()
     }
 
-    func complete(username: String, password: String) async throws -> [HTTPCookie] {
+    func complete(username: String, password: String, sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> [HTTPCookie] {
         try checkActive()
         guard !busy else { throw ManualSliderCaptchaError.operationInProgress }
         guard let verifiedAt, let preparation else { throw ManualSliderCaptchaError.verificationRequired }
@@ -82,7 +82,7 @@ public actor ManualSliderCaptchaSession: Identifiable {
         consumed = true
         defer { lifetime.cancel() }
         try await AuthServerLoginService().submitManuallyVerifiedLogin(username: username, password: password,
-            preparation: preparation, using: transport)
+            preparation: preparation, using: transport, sessionDiagnostics: sessionDiagnostics)
         try Task.checkCancellation()
         guard !lifetime.isCancelled else { throw CancellationError() }
         return transport.configuration.httpCookieStorage?.cookies ?? []

@@ -16,7 +16,7 @@ public struct UndergraduateAuthService {
 
     public init() {}
 
-    private func validateSession(using session: URLSession) async throws {
+    private func validateSession(using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?) async throws {
         guard let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/framework/blankPage.jsp") else {
             throw UndergraduateAuthServiceError.invalidURL
         }
@@ -25,7 +25,9 @@ public struct UndergraduateAuthService {
         request.httpMethod = "GET"
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
+        LoginSessionDiagnostic.record(.sessionCheckRequest, using: session, url: url, diagnostics: diagnostics)
         let (data, response) = try await session.data(for: request)
+        LoginSessionDiagnostic.record(.sessionCheckResponse, using: session, response: response, diagnostics: diagnostics)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw UndergraduateAuthServiceError.invalidResponse
@@ -73,10 +75,13 @@ public struct UndergraduateAuthService {
     }
 
     public func currentSessionCookie(
-        using session: URLSession
+        using session: URLSession,
+        diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil
     ) async throws -> String {
+        LoginSessionDiagnostic.record(.cookieReadBeforeValidation, using: session, diagnostics: diagnostics)
         _ = try readCookie(using: session)
-        try await validateSession(using: session)
+        try await validateSession(using: session, diagnostics: diagnostics)
+        LoginSessionDiagnostic.record(.cookieReadAfterValidation, using: session, diagnostics: diagnostics)
         return try readCookie(using: session)
     }
 }

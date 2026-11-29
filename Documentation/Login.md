@@ -245,3 +245,26 @@ let answer = try VisionCaptchaSolver().solve(imageData: imageData)
 ```
 
 App 的 watchOS 数据同步与未来凭据恢复规划见 [watchOS 规划](WatchOSPlan.md)；当前 Package.swift 尚未声明 watchOS 支持。
+
+
+## 教务 Cookie 脱敏诊断
+
+从初始化开始配置回调，适用于密码、短信、官方网页和手动滑块入口：
+
+```swift
+let client = try WUSTLoginClient(username: account, sessionDiagnostics: { event in
+    print("[WUSTSession] stage=\(event.stage.rawValue) status=\(event.statusCode.map(String.init) ?? "-") host=\(event.host ?? "-") path=\(event.path ?? "-") cookies=\(event.cookieCount) studentCookies=\(event.studentInfoCookieCount)")
+})
+```
+
+回调只携带阶段、HTTP 状态码、域名、路径、Cookie 总数与适用于学生信息地址的 Cookie 数量。状态码和地址在没有 HTTP 响应的阶段为 nil。回调不包含 Cookie 名称或值、账号、图片、HTML、URL 查询参数，也不自动打印日志。闭包可能在后台执行，App 更新界面时自行切回 MainActor。
+
+- `authenticationResponse` 在原生认证提交的最终响应收到后发出，包含重定向后的状态码、域名和路径。完整网页登录接入不能从 WKWebView Cookie 接口取得 HTTP 状态码，以后续阶段诊断为准。
+- `receivedCookies` 是认证完成交给 client 的 Cookie 快照。此阶段之后立即抛 cookieMissing，表示复制前没有找到符合当前教务域过滤条件的 Cookie。
+- `copiedCookies` 表示新会话的 Cookie 已写入。比较它与上一个阶段的学生信息 Cookie 数量，可定位复制或作用域问题。
+- `cookieReadBeforeValidation` 在读取 Cookie 的 guard 之前发出。随后发生 cookieMissing，表示没有适用于学生信息地址的 Cookie，尚未发送 blankPage 校验请求。
+- `sessionCheckRequest`、`sessionCheckResponse` 记录 blankPage 校验前后的 Cookie 状态和最终响应。
+- `cookieReadAfterValidation` 在 blankPage 校验成功后、再次读取 Cookie 之前发出，可观察校验期间的清除或过期。
+- `studentInfoRequest`、`studentInfoResponse` 记录学生信息请求前后状态。
+
+只有请求前事件而没有对应响应事件时，请结合调用方捕获的网络错误类型判断，不能据此推断网络切换。相同 client 多次检查会重复出现对应阶段，分析时按一次登录操作收集日志。新增接口需更新包版本后由 App 接入，锁定在 2357fca 的 App 无法调用此回调。
