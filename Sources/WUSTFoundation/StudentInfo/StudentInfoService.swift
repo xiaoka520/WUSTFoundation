@@ -21,7 +21,8 @@ public struct StudentInfoService {
     func fetchHTML(url: URL, cookie: String, using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> String {
         let request = makeRequest(url: url, cookie: cookie)
         LoginSessionDiagnostic.record(.studentInfoRequest, using: session, url: url, diagnostics: diagnostics)
-        let (data, response) = try await session.data(for: request)
+        let observer = diagnostics == nil ? nil : LoginTransportMetricsDelegate(kind: .studentInfo, diagnostics: diagnostics)
+        let (data, response) = try await session.data(for: request, delegate: observer)
         LoginSessionDiagnostic.record(.studentInfoResponse, using: session, response: response, diagnostics: diagnostics)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw StudentInfoServiceError.invalidResponse

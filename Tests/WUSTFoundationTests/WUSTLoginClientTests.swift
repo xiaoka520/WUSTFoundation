@@ -81,7 +81,7 @@ struct WUSTLoginClientTests {
         let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config,
                                         sessionDiagnostics: { recorder.record($0) })
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
-        let events = recorder.snapshot()
+        let events = recorder.snapshot().filter { $0.transport == nil }
         #expect(events.map(\.stage) == [.receivedCookies, .copiedCookies, .cookieReadBeforeValidation,
                                        .sessionCheckRequest, .sessionCheckResponse, .cookieReadAfterValidation,
                                        .studentInfoRequest, .studentInfoResponse])
