@@ -299,3 +299,20 @@ App 原生链出现 cookieMissing 后可展示完整官方网页登录入口，�
 
 
 scriptNavigationHost/scriptNavigationPath 可记录最终响应中静态 location.href 赋值或 location.replace 字面量指向的学校地址，仅输出域名和路径。它们不包含查询参数，不执行脚本，不自动跳转，也不能证明浏览器必然执行了该导航。请 FiveEggs 将这两个字段和 domainPermittedForStudentInfo 一并加入脱敏日志，以核对真机返回的具体导航目标。
+
+
+### 票据被拒与 cookieMissing 的区分
+
+落地到教务域（`url.host == service.host`）只是登录成功的必要条件，不是充分条件。CAS 认证通过后，教务仍可能拒绝该票据，并用匿名落地页回应：HTTP 200、正文是一段指向 `https://auth.wust.edu.cn/lyuapServer/login?...` 的脚本导航，且不下发任何教务域 Cookie。
+
+此前该响应被直接当作登录成功，失败延后到读取阶段，最终表现为 `cookieMissing`，掩盖了真实原因。现在 `AuthServerPasswordResponse.validate` 会在落到教务域时检查正文：若命中指向认证域的脚本导航，抛出新错误 `AuthServerLoginError.teachingSessionNotEstablished`。
+
+三者的区别如下，App 应据此给出不同提示：
+
+- `loginNotCompleted`：认证阶段未完成（凭据被拒或还有额外验证步骤）。
+- `teachingSessionNotEstablished`：认证本身通过，但教务拒绝票据、未建立教务会话。
+- `cookieMissing`：已到达读取阶段，但容器内没有适用于学生信息地址的 Cookie。
+
+实测判据（对线上服务器反复采样）：票据被接受时，`/jsxsd/` 返回 302 并下发 `bzb_jsxsd` 与 `SERVERID`；票据被拒时返回 200、零 Set-Cookie、正文为上述匿名跳转脚本。注意匿名首访同样会下发这两个 Cookie，因此「是否收到 Set-Cookie」不能单独作为判定依据，只能作为排查线索。
+
+该检查刻意收窄：只认脚本导航目标为 `https://auth.wust.edu.cn` 的情况；跳转到教务自身页面（如 `/jsxsd/framework/xsMain_old.jsp`）不算失败，普通脚本、非 TLS 目标与外部站点均不判定。因此正常教务页不会被误伤，`teachingSessionNotEstablished` 仍不等同于「凭据错误」，也仍需配合完整官方网页登录入口作为兜底。
