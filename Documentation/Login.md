@@ -301,18 +301,35 @@ App 原生链出现 cookieMissing 后可展示完整官方网页登录入口，�
 scriptNavigationHost/scriptNavigationPath 可记录最终响应中静态 location.href 赋值或 location.replace 字面量指向的学校地址，仅输出域名和路径。它们不包含查询参数，不执行脚本，不自动跳转，也不能证明浏览器必然执行了该导航。请 FiveEggs 将这两个字段和 domainPermittedForStudentInfo 一并加入脱敏日志，以核对真机返回的具体导航目标。
 
 
-### 票据被拒与 cookieMissing 的区分
+### 登录失败分类与官方网页兜底
 
-落地到教务域（`url.host == service.host`）只是登录成功的必要条件，不是充分条件。CAS 认证通过后，教务仍可能拒绝该票据，并用匿名落地页回应：HTTP 200、正文是一段指向 `https://auth.wust.edu.cn/lyuapServer/login?...` 的脚本导航，且不下发任何教务域 Cookie。
+HTTP 200 或落到教务域名不代表登录完成。库仍要求有效教务 Cookie、`blankPage.jsp` 校验以及学生信息读取通过。以下分类描述可观察到的失败阶段，不推断密码、网络或票据拒绝的根因。
 
-此前该响应被直接当作登录成功，失败延后到读取阶段，最终表现为 `cookieMissing`，掩盖了真实原因。现在 `AuthServerPasswordResponse.validate` 会在落到教务域时检查正文：若命中指向认证域的脚本导航，抛出新错误 `AuthServerLoginError.teachingSessionNotEstablished`。
+| 错误 | 含义与 App 处理 |
+|---|---|
+| `AuthServerCredentialError.invalidCredentials` | 可信登录页明确拒绝账号或密码，提示核对输入 |
+| `AuthServerLoginError.gatewayVerificationRequired` | 响应 URL 或已识别的静态导航指向官方 aTrust `/controller/v1/public/verify`，展示完整官方网页登录 |
+| `AuthServerLoginError.teachingSessionNotEstablished` | 教务响应静态导航回认证域，尚未确认会话建立；不能据此断言票据被拒或密码正确 |
+| `AuthServerLoginError.loginNotCompleted` | 认证仍未完成，未识别具体原因，允许官方网页登录 |
+| `UndergraduateAuthServiceError.cookieStorageUnavailable` | 会话 Cookie 容器不可用 |
+| `UndergraduateAuthServiceError.teachingCookieNotReceived` | 待导入的来源中没有允许的教务域 Cookie；可能未发放、未被系统接收或已不在来源容器中，要结合响应诊断区分 |
+| `UndergraduateAuthServiceError.teachingCookieScopeMismatch` | 来源有教务域 Cookie，但已过期或路径不适用于学生信息页 |
+| `UndergraduateAuthServiceError.cookieCopyFailed` | 来源中有适用 Cookie，复制后容器却没有适用 Cookie |
+| `UndergraduateAuthServiceError.cookieMissing` | 检查现有会话时，在校验请求前读不到适用 Cookie |
+| `UndergraduateAuthServiceError.cookieLostDuringValidation` | 校验请求后再读 Cookie 时已不可用 |
+| `UndergraduateAuthServiceError.sessionRedirected` | 校验响应跳离预期地址 |
+| `UndergraduateAuthServiceError.invalidSession` | 校验页内容显示会话未通过 |
+| `unexpectedStatusCode` / `invalidResponse` / `invalidEncoding` | HTTP、响应结构或编码异常，不归为凭据错误 |
+| `URLError` / `CancellationError` | 保留原始网络错误或取消，不转成密码错误 |
 
-三者的区别如下，App 应据此给出不同提示：
+`ensureSession()` 对现有会话缺 Cookie、校验跳转、校验后丢失 Cookie 或明确无效会话返回 `.loginRequired`；登录/导入会话则保留上表具体错误。aTrust 要求验证时保留 `gatewayVerificationRequired`，供 App 展示网页登录，不静默反复提交密码。
 
-- `loginNotCompleted`：认证阶段未完成（凭据被拒或还有额外验证步骤）。
-- `teachingSessionNotEstablished`：认证本身通过，但教务拒绝票据、未建立教务会话。
-- `cookieMissing`：已到达读取阶段，但容器内没有适用于学生信息地址的 Cookie。
+`AuthServerLoginError` 和 `UndergraduateAuthServiceError` 实现 `LocalizedError`，可用 `error.localizedDescription` 展示固定提示。短信服务返回的原始业务码不插入该提示。
 
-实测判据（对线上服务器反复采样）：票据被接受时，`/jsxsd/` 返回 302 并下发 `bzb_jsxsd` 与 `SERVERID`；票据被拒时返回 200、零 Set-Cookie、正文为上述匿名跳转脚本。注意匿名首访同样会下发这两个 Cookie，因此「是否收到 Set-Cookie」不能单独作为判定依据，只能作为排查线索。
+App 捕获 `gatewayVerificationRequired` 后，应显示用户可见的 `UndergraduateWebLogin.makeWebView()`，从 `UndergraduateWebLogin.entryURL` 开始全新的官方流程；用户完成学校验证后调用 `UndergraduateWebLogin.complete(in:using:)` 导入并校验。不要重放失败响应中的带签名 URL，也不要隐藏 WebView 自动过验证。
 
-该检查刻意收窄：只认脚本导航目标为 `https://auth.wust.edu.cn` 的情况；跳转到教务自身页面（如 `/jsxsd/framework/xsMain_old.jsp`）不算失败，普通脚本、非 TLS 目标与外部站点均不判定。因此正常教务页不会被误伤，`teachingSessionNotEstablished` 仍不等同于「凭据错误」，也仍需配合完整官方网页登录入口作为兜底。
+诊断支持 `location.href` / `location.replace` / `location.assign` 的静态字符串，及同一脚本中单次声明并赋字面量后用于导航的变量（如 `locationUrl`）。只返回已识别的 HTTPS 学校域名与路径，不执行 JavaScript，也不保证浏览器一定执行该语句。动态表达式或不能识别的脚本不猜测；普通脚本不作为 aTrust 根因证据。
+
+`bodyPreview` 仅为源码兼容保留，始终返回 `nil`，事件不保存任何正文。已识别目标也不保存查询参数、片段或凭据。诊断仍不放宽 Cookie 域、TLS 或会话校验策略。
+
+已有真机反馈中的 VPN/蜂窝与原生/网页入口同时变化，不能确认网络切换是根因，需同一入口做单变量对照。合成测试通过也不等于真机原生登录已经修复。

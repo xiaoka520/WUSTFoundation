@@ -66,8 +66,10 @@ public struct AuthServerSMSLoginService: Sendable {
         )
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         let http = try AuthServerLoginService.http(response)
+        try AuthServerNavigation.checkGateway(data: data, url: http.url)
         if http.url?.scheme == context.service.scheme, http.url?.host == context.service.host,
            (http.url?.port ?? 443) == (context.service.port ?? 443) {
+            try AuthServerNavigation.checkServiceLanding(data: data, url: http.url!)
             return .authenticated
         }
         guard http.url?.scheme == context.loginURL.scheme, http.url?.host == context.loginURL.host,

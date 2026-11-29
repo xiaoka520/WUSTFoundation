@@ -38,10 +38,8 @@ public struct LoginSessionDiagnostic: Sendable {
     public let scriptNavigationHost: String?
     public let scriptNavigationPath: String?
     public let containsScriptNavigation: Bool?
-    /// First bytes of the response body, captured only when the body looks like a navigation
-    /// page that the structured fields failed to describe (for example a script target outside
-    /// the known hosts). Used to identify interception pages that mimic the teaching system.
-    public let bodyPreview: String?
+    /// Compatibility accessor. Response bodies are never exposed by diagnostics.
+    public var bodyPreview: String? { nil }
     public let cookieCount: Int
     public let studentInfoCookieCount: Int
     public var hasStudentInfoCookie: Bool { studentInfoCookieCount > 0 }
@@ -53,7 +51,7 @@ public struct LoginSessionDiagnostic: Sendable {
         return ["bkjx.wust.edu.cn", "wust.edu.cn"].contains(domain.lowercased())
     }
 
-    private static func scope(_ cookie: HTTPCookie) -> CookieScope {
+    static func scope(_ cookie: HTTPCookie) -> CookieScope {
         let host = studentInfoURL.host!
         let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
         let domainMatches = isUndergraduateDomain(cookie) && (host == domain || host.hasSuffix("." + domain))
@@ -106,15 +104,7 @@ public struct LoginSessionDiagnostic: Sendable {
             guard data.count <= 12_000_000, let html = String(data: data, encoding: .utf8)?.lowercased() else { return false }
             return html.contains("<script") && (html.contains("location.href") || html.contains("location.replace") || html.contains("window.location"))
         }
-        let scriptTarget = scriptNavigationTarget(body: body, relativeTo: url)
-        let bodyPreview: String?
-        if let navigation, navigation, scriptTarget == nil,
-           let body, body.count <= 12_000_000, let html = String(data: body, encoding: .utf8) {
-            // 只在有脚本导航但解析不出已知目标时，才截取正文前 300 字节，避免泄漏常规页面内容。
-            bodyPreview = String(html.prefix(300))
-        } else {
-            bodyPreview = nil
-        }
+        let scriptTarget = body.flatMap { AuthServerNavigation.targets(in: $0, relativeTo: url).first }
         diagnostics(LoginSessionDiagnostic(stage: stage, statusCode: response?.statusCode ?? status,
             host: url?.host, path: url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
             storedCookieScopes: cookies.map(scope), responseCookieScopes: responseCookies.map(scope),
@@ -123,23 +113,9 @@ public struct LoginSessionDiagnostic: Sendable {
             redirectHost: redirectURL?.host,
             redirectPath: redirectURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
             scriptNavigationHost: scriptTarget?.host,
-            scriptNavigationPath: scriptTarget.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
+            scriptNavigationPath: scriptTarget?.path,
             containsScriptNavigation: navigation,
-            bodyPreview: bodyPreview,
             cookieCount: cookies.count, studentInfoCookieCount: applicableCount))
-    }
-
-    private static func scriptNavigationTarget(body: Data?, relativeTo base: URL?) -> URL? {
-        guard let body, body.count <= 12_000_000, let html = String(data: body, encoding: .utf8),
-              let regex = try? NSRegularExpression(pattern: #"location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.replace\(\s*["']([^"']+)["']"#),
-              let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..<html.endIndex, in: html)) else { return nil }
-        let capture = match.range(at: 1).location == NSNotFound ? 2 : 1
-        guard let range = Range(match.range(at: capture), in: html),
-              let url = URL(string: String(html[range]), relativeTo: base)?.absoluteURL,
-              url.scheme == "https", url.user == nil, url.password == nil,
-              ["auth.wust.edu.cn", "bkjx.wust.edu.cn"].contains(url.host ?? ""),
-              url.port == nil || url.port == 443 else { return nil }
-        return url
     }
 
 }
