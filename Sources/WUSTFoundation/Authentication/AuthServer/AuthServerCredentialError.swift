@@ -28,10 +28,6 @@ enum AuthServerPasswordResponse {
         throw AuthServerLoginError.loginNotCompleted
     }
 
-    static func rejectsTicket(html data: Data, relativeTo url: URL) -> Bool {
-        AuthServerNavigation.targets(in: data, relativeTo: url).contains { $0.host == "auth.wust.edu.cn" }
-    }
-
     static func explicitlyRejectsCredentials(_ html: String) throws -> Bool {
         let document = try SwiftSoup.parse(html)
         guard try document.getElementById("pwdFromId") != nil else { return false }

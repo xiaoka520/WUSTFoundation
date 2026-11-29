@@ -3,6 +3,7 @@ import Foundation
 public actor WUSTLoginClient {
     private let sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
     private let username: String
+    private let ipv4Tunnel: IPv4Tunnel?
     private let configuration: URLSessionConfiguration
     private var session: URLSession
     private var pendingSMSLogin: (context: AuthServerSMSLoginContext, session: URLSession)?
@@ -22,17 +23,24 @@ public actor WUSTLoginClient {
     }
 
     public init(username: String, sessionConfiguration: URLSessionConfiguration = .ephemeral,
+                allowsIPv6: Bool = false,
                 sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) throws {
         guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw WUSTLoginClientError.invalidConfiguration
         }
         self.sessionDiagnostics = sessionDiagnostics
         self.username = username
-        self.configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
-        self.session = Self.makeSession(configuration: sessionConfiguration)
+        let configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        let tunnel = allowsIPv6 ? nil : try IPv4Tunnel(configuration: configuration)
+        do { try tunnel?.apply(to: configuration) }
+        catch { tunnel?.stop(); throw error }
+        self.ipv4Tunnel = tunnel
+        self.configuration = configuration
+        self.session = Self.makeSession(configuration: configuration)
     }
 
     deinit {
+        ipv4Tunnel?.stop()
         session.invalidateAndCancel()
         pendingSMSLogin?.session.invalidateAndCancel()
         pendingPasswordPreparation?.task.cancel()

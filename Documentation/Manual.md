@@ -76,7 +76,7 @@ if let currentTerm = termList.terms.first(where: { $0.id == termList.selectedTer
   - macOS 15.0+
   - visionOS 1.0+
 - **第三方依赖**：`SwiftSoup`（HTML DOM 解析，锁定版本 >= 2.14.3）
-- **系统 Framework**：Foundation、URLSession、Vision（用于 OCR 图像处理）、WebKit（可选导入，用于托管网页登录）
+- **系统 Framework**：Foundation、URLSession、Network（教务 IPv4 连接）、Vision（用于 OCR 图像处理）、WebKit（可选导入，用于托管网页登录）
 
 ### 2.2 在 Xcode 中添加依赖
 1. 打开 Xcode 项目，点击菜单 **File** -> **Add Package Dependencies...**
@@ -170,6 +170,14 @@ flowchart TB
 // username 为官网支持的登录账号，可填写学号或手机号
 let client = try WUSTLoginClient(username: "202100010001")
 ```
+
+Client 默认使用 IPv4，覆盖其原生登录和业务会话。如需允许系统选用 IPv6：
+
+```swift
+let client = try WUSTLoginClient(username: "202100010001", allowsIPv6: true)
+```
+
+`true` 表示恢复系统双栈选路。底层 Service 使用调用者传入的 URLSession、独立洗衣机会话及 WKWebView 不受此参数控制。IPv4 模式使用包内回环 CONNECT 转发，端到端 TLS/Cookie 仍由 URLSession 处理；macOS App Sandbox 需允许网络客户端及服务器（回环监听）。自定义会话代理冲突会抛出 `WUSTNetworkError`，详见 [登录配置](Login.md#默认-ipv4-与-ipv6-开关)。
 
 > **注意**：请在全局状态（如 `AppEnvironment` 或 `AccountManager`）中持有该 client 实例，后续所有教务请求均复用它，**切勿每次请求都重新实例化**。
 
@@ -627,6 +635,7 @@ do {
 | `AuthServerCredentialError.invalidCredentials` | 学校明确拒绝账号或密码 | 提示核对输入 |
 | `AuthServerLoginError` | 表单、HTTP、额外认证或教务会话未建立 | 按类型处理；`gatewayVerificationRequired` 展示官方网页登录，见 [登录错误分类](Login.md#登录失败分类与官方网页兜底) |
 | `UndergraduateAuthServiceError` | Cookie 来源、作用域、复制或会话校验异常 | 按阶段排查，不能全部视为密码错误；详见登录错误分类 |
+| `WUSTNetworkError` | IPv4 回环连接启动失败或自定义代理配置冲突 | 检查网络权限/配置，必要时显式允许 IPv6 |
 | `SliderCaptchaError` | 滑块识别置信度不足或被服务端风控拦截 | 适当重试，或走 `UndergraduateWebLogin` 网页备选链路 |
 | `LaundryAuthError.loginRequired` | 胖乖 Token 过期失效 | 引导用户重新输入手机号获取短信验证码 |
 
