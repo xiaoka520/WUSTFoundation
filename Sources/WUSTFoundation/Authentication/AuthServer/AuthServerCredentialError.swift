@@ -34,11 +34,15 @@ enum AuthServerPasswordResponse {
         throw AuthServerLoginError.loginNotCompleted
     }
 
-    /// Detects the teaching system's anonymous landing page: a script navigation back to the
-    /// authentication host. Measured against the live server, an accepted ticket lands on a 302
-    /// toward the teaching home page, while a refused ticket yields HTTP 200 with this script.
-    /// The check is deliberately narrow — it only looks for a script redirect to the CAS host,
-    /// so a genuine teaching page that merely contains scripts is not rejected.
+    /// Detects the teaching system's "no session" landing page. Measured against the live server,
+    /// an accepted ticket lands on a 302 toward the teaching home page, while a session-less
+    /// response is HTTP 200 whose body navigates back to the authentication host.
+    ///
+    /// The check deliberately only trusts a navigation target that is the authentication host
+    /// over https. A device-side measurement showed a refused login can also yield a 200 body
+    /// whose navigation target lies *outside* both known hosts (and no Set-Cookie at all), which
+    /// is an interception page rather than the teaching system — such bodies are surfaced via the
+    /// `bodyPreview` diagnostic instead of being guessed at here.
     /// - Parameters:
     ///   - html: the response body.
     ///   - url: the final response URL, used to resolve a relative navigation target.
