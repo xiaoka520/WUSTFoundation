@@ -8,11 +8,39 @@ struct CampusShuttleService: Sendable {
     func fetchSchedule(
         using session: URLSession, authorization: String? = nil
     ) async throws -> CampusShuttleSchedule {
+        do { return try await readSchedule(using: session, authorization: authorization) }
+        catch CampusShuttleError.authenticationRequired {
+            try Task.checkCancellation()
+            try await establishPortalSession(using: session)
+            return try await readSchedule(using: session, authorization: nil)
+        }
+    }
+
+    private func establishPortalSession(using session: URLSession) async throws {
+        var components = URLComponents(url: Self.portalURL.appendingPathComponent("auth"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "service", value: CampusShuttle.scheduleURL.absoluteString)]
+        var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.timeoutInterval = 30
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (_, response) = try await session.data(for: request, delegate: PortalSSORedirectDelegate())
+        guard let http = response as? HTTPURLResponse, let url = http.url else { throw CampusShuttleError.invalidResponse }
+        if http.statusCode == 401 || (300..<400).contains(http.statusCode) ||
+            ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? "") {
+            throw CampusShuttleError.authenticationRequired
+        }
+        guard http.statusCode == 200 else { throw CampusShuttleError.unexpectedStatusCode(http.statusCode) }
+        guard Self.isPortalURL(url) else { throw CampusShuttleError.invalidResponse }
+        // The profile and card JSON, rather than this HTML response, validate the portal session.
+    }
+
+    private func readSchedule(using session: URLSession, authorization: String?) async throws -> CampusShuttleSchedule {
         var login = makeRequest(path: "tryLoginUserInfo", method: "POST", using: session)
         login.setValue("ly-upp", forHTTPHeaderField: "gatewayAppId")
         login.setValue("application/x-www-form-urlencoded;charset=utf-8", forHTTPHeaderField: "Content-Type")
         login.setValue("https://portal.wust.edu.cn", forHTTPHeaderField: "Origin")
-        login.setValue(authorization ?? "undefined", forHTTPHeaderField: "Authorization")
+        let token = session.configuration.httpCookieStorage?.cookies(for: Self.portalURL)?
+            .first(where: { $0.name == "tokenId" }).map { $0.value.removingPercentEncoding ?? $0.value }
+        login.setValue(authorization ?? token ?? "undefined", forHTTPHeaderField: "Authorization")
         let profile: PortalProfile = try await fetch(login, using: session)
         guard !profile.userID.value.isEmpty else {
             throw CampusShuttleError.authenticationRequired
@@ -65,6 +93,7 @@ struct CampusShuttleService: Sendable {
         guard http.statusCode == 200 else {
             throw CampusShuttleError.unexpectedStatusCode(http.statusCode)
         }
+        if http.mimeType == "text/html" { throw CampusShuttleError.authenticationRequired }
         guard let envelope = try? JSONDecoder().decode(PortalResponse<Value>.self, from: data) else {
             throw CampusShuttleError.invalidResponse
         }
@@ -79,6 +108,21 @@ struct CampusShuttleService: Sendable {
             url.user == nil && url.password == nil
     }
 
+}
+
+final class PortalSSORedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func permits(_ request: URLRequest) -> Bool {
+        guard let url = request.url, url.scheme == "https", (url.port ?? 443) == 443,
+              url.user == nil, url.password == nil,
+              ["portal.wust.edu.cn", "auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? ""),
+              request.httpMethod == "GET" || request.httpMethod == "HEAD",
+              request.httpBody == nil, request.httpBodyStream == nil else { return false }
+        return true
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(permits(request) ? request : nil)
+    }
 }
 
 private final class CampusShuttleRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
