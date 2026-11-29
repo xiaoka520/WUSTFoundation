@@ -6,7 +6,11 @@
 let transcript = try await client.fetchSecondClassTranscript()
 ```
 
-该 client 需要已有的学工系统会话。旧 TGT 换票分支和 `fetchTranscript(credential:using:)` 已移除；新版教务登录暂不能自动建立学工会话。App 已有认证后的学工 URLSession 时，使用 `SecondClassService.fetchTranscript(using:)`。会话失效抛 `SecondClassError.authenticationRequired`，由 App 提供对应站点的登录交互。
+Client 复用当前登录 URLSession。先尝试读取学工业务接口；遇到未认证响应时，GET 官方第二课堂入口，允许学校在同一 Cookie 容器中执行 HTTPS CAS 重定向，再重新初始化应用并读取成绩单。每次调用最多恢复一次，后续调用可直接复用已建立的学工会话；不缓存额外密码、不使用旧 TGT 换票接口。
+
+统一认证会话仍有效时可由学校静默 SSO 建立学工会话。仅有教务 Cookie、统一认证会话已失效，或学校要求交互验证时，仍抛出 `SecondClassError.authenticationRequired`，App 应提示用户完成学校登录，不能把它当空成绩单或使教务会话失效。网络、HTTP 服务器错误和业务拒绝保留原错误，不触发无限登录重试。
+
+底层 `SecondClassService.fetchTranscript(using:)` 也执行相同恢复流程，传入的会话必须保留正常统一认证 Cookie。恢复成功以配置接口和两次成绩 JSON 请求通过为准，入口页面返回 200 不单独视为登录成功。原有调用方法和返回模型不变。
 
 ## 返回内容
 

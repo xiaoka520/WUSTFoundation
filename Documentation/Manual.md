@@ -493,7 +493,7 @@ for loan in dashboard.currentLoans.items {
 
 ### 6.3 第二课堂成绩单
 
-与图书馆类似，第二课堂（学工系统）接口需要学工系统自身的登录会话：
+第二课堂使用学工系统自身会话。查询遇到未认证时，库会复用当前统一认证 Cookie，通过官方入口尝试一次 CAS SSO，再重读成绩单。统一认证已过期或要求交互时，仍需 App 处理 `SecondClassError.authenticationRequired`：
 
 ```swift
 let transcript = try await SecondClassService().fetchTranscript(using: studentAffairsSession)

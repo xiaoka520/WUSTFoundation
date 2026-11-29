@@ -7,6 +7,34 @@ public struct SecondClassService: Sendable {
     public init() {}
 
     public func fetchTranscript(using session: URLSession) async throws -> SecondClassTranscript {
+        do { return try await readTranscript(using: session) }
+        catch SecondClassError.authenticationRequired {
+            try Task.checkCancellation()
+            try await establishSession(using: session)
+            return try await readTranscript(using: session)
+        }
+    }
+
+    private func establishSession(using session: URLSession) async throws {
+        var request = URLRequest(url: Self.entryURL, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.timeoutInterval = 30
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (_, response) = try await session.data(for: request, delegate: SecondClassSSORedirectDelegate())
+        guard let http = response as? HTTPURLResponse, let url = http.url else {
+            throw SecondClassError.invalidResponse
+        }
+        if http.statusCode == 401 || (300..<400).contains(http.statusCode) ||
+            url.host == "auth.wust.edu.cn" || url.host == "atrust.wust.edu.cn" {
+            throw SecondClassError.authenticationRequired
+        }
+        guard http.statusCode == 200 else { throw SecondClassError.unexpectedStatusCode(http.statusCode) }
+        guard Self.isStudentAffairsURL(url), url.path == Self.entryURL.path else {
+            throw SecondClassError.unexpectedRedirect
+        }
+        // Only the subsequent authenticated JSON requests prove the application session is usable.
+    }
+
+    private func readTranscript(using session: URLSession) async throws -> SecondClassTranscript {
         try await initializeApplication(using: session)
         let grades: SecondClassGrades = try await fetch("getCj.do", using: session)
         let summary: SecondClassSummary = try await fetch("getSzfzpj.do", using: session)
@@ -62,10 +90,11 @@ public struct SecondClassService: Sendable {
         guard let http = response as? HTTPURLResponse, let finalURL = http.url else {
             throw SecondClassError.invalidResponse
         }
-        if http.statusCode == 401 || (300..<400).contains(http.statusCode) || http.mimeType == "text/html" {
+        if http.statusCode == 401 || (300..<400).contains(http.statusCode) {
             throw SecondClassError.authenticationRequired
         }
         guard http.statusCode == 200 else { throw SecondClassError.unexpectedStatusCode(http.statusCode) }
+        if http.mimeType == "text/html" { throw SecondClassError.authenticationRequired }
         guard Self.isStudentAffairsURL(finalURL), finalURL.path == request.url?.path else {
             throw SecondClassError.unexpectedRedirect
         }
@@ -75,6 +104,23 @@ public struct SecondClassService: Sendable {
     fileprivate static func isStudentAffairsURL(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == "xg.wust.edu.cn" && (url.port ?? 443) == 443 &&
             url.user == nil && url.password == nil
+    }
+}
+
+final class SecondClassSSORedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func permits(_ request: URLRequest) -> Bool {
+        guard let url = request.url, url.scheme == "https", (url.port ?? 443) == 443,
+              url.user == nil, url.password == nil,
+              ["auth.wust.edu.cn", "xg.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? ""),
+              request.httpMethod == "GET" || request.httpMethod == "HEAD",
+              request.httpBody == nil, request.httpBodyStream == nil else { return false }
+        return true
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(permits(request) ? request : nil)
     }
 }
 
