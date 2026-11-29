@@ -18,9 +18,11 @@ public struct StudentInfoService {
         return request
     }
 
-    func fetchHTML(url: URL, cookie: String, using session: URLSession) async throws -> String {
+    func fetchHTML(url: URL, cookie: String, using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> String {
         let request = makeRequest(url: url, cookie: cookie)
+        LoginSessionDiagnostic.record(.studentInfoRequest, using: session, url: url, diagnostics: diagnostics)
         let (data, response) = try await session.data(for: request)
+        LoginSessionDiagnostic.record(.studentInfoResponse, using: session, response: response, diagnostics: diagnostics)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw StudentInfoServiceError.invalidResponse
         }
@@ -33,14 +35,14 @@ public struct StudentInfoService {
         return html
     }
     
-    public func fetchStudentInfo(cookie: String, using session: URLSession) async throws -> StudentInfo {
+    public func fetchStudentInfo(cookie: String, using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> StudentInfo {
         guard let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/grxx/xsxx") else {
             throw StudentInfoServiceError.invalidURL
         }
         let html = try await fetchHTML(
             url: url,
             cookie: cookie,
-            using: session
+            using: session, diagnostics: diagnostics
         )
         return try StudentInfoParser().parse(from: html)
     }

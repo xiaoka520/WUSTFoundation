@@ -6,6 +6,45 @@ import Testing
 struct WUSTLoginClientTests {
     init() { LoginTestServer.shared.reset() }
 
+    @Test func sessionDiagnosticsLocateCopyAndValidationWithoutSecrets() async throws {
+        let recorder = SessionDiagnosticRecorder()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config,
+                                        sessionDiagnostics: { recorder.record($0) })
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let events = recorder.snapshot()
+        #expect(events.map(\.stage) == [.receivedCookies, .copiedCookies, .cookieReadBeforeValidation,
+                                       .sessionCheckRequest, .sessionCheckResponse, .cookieReadAfterValidation,
+                                       .studentInfoRequest, .studentInfoResponse])
+        #expect(events.allSatisfy { $0.hasStudentInfoCookie })
+        #expect(events.filter { $0.statusCode != nil }.map(\.statusCode) == [200, 200])
+        #expect(events.last?.host == "bkjx.wust.edu.cn")
+        #expect(events.last?.path == "/jsxsd/grxx/xsxx")
+        let wrongPathCookie = try #require(HTTPCookie(properties: [
+            .domain: "bkjx.wust.edu.cn", .path: "/unrelated/", .name: "JSESSIONID", .value: "synthetic"
+        ]))
+        await #expect(throws: UndergraduateAuthServiceError.cookieMissing) {
+            try await client.adoptUndergraduateWebSession([wrongPathCookie])
+        }
+        #expect(recorder.snapshot().last?.stage == .cookieReadBeforeValidation)
+        #expect(recorder.snapshot().last?.hasStudentInfoCookie == false)
+        await #expect(throws: UndergraduateAuthServiceError.cookieMissing) {
+            try await client.adoptUndergraduateWebSession([])
+        }
+        #expect(recorder.snapshot().last?.stage == .receivedCookies)
+        #expect(recorder.snapshot().last?.hasStudentInfoCookie == false)
+        let response = HTTPURLResponse(url: URL(string: "https://bkjx.wust.edu.cn/jsxsd/?ticket=secret")!,
+                                       statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response,
+                                      diagnostics: { recorder.record($0) })
+        #expect(recorder.snapshot().last?.path == "/jsxsd/")
+        #expect(recorder.snapshot().last?.host == "bkjx.wust.edu.cn")
+    }
+
+
     @Test func academicTermsUseRealStudentIDWhenLoginUsesPhone() async throws {
         LoginTestServer.shared.update { $0.studentID = "202600000001" }
         let client = try testClient(username: "13800000000")
@@ -188,4 +227,11 @@ struct WUSTLoginClientTests {
         guard case .loginRequired = try await second.ensureSession() else { Issue.record("Sessions were shared"); return }
         #expect(isAuthenticated(try await first.ensureSession()))
     }
+}
+
+private final class SessionDiagnosticRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [LoginSessionDiagnostic] = []
+    func record(_ event: LoginSessionDiagnostic) { lock.lock(); defer { lock.unlock() }; values.append(event) }
+    func snapshot() -> [LoginSessionDiagnostic] { lock.lock(); defer { lock.unlock() }; return values }
 }

@@ -57,12 +57,14 @@ public struct AuthServerSMSLoginService: Sendable {
     }
 
     public func login(
-        code: String, context: AuthServerSMSLoginContext, using session: URLSession
+        code: String, context: AuthServerSMSLoginContext, using session: URLSession,
+        sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil
     ) async throws -> AuthServerSMSLoginResult {
         let request = try Self.submission(code: code, context: context)
         let (data, response) = try await session.data(
             for: request, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
         )
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, diagnostics: sessionDiagnostics)
         let http = try AuthServerLoginService.http(response)
         if http.url?.scheme == context.service.scheme, http.url?.host == context.service.host,
            (http.url?.port ?? 443) == (context.service.port ?? 443) {
