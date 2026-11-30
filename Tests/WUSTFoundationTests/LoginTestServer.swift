@@ -44,6 +44,15 @@ final class LoginTestServer: @unchecked Sendable {
             var rows = Array(repeating: Array(repeating: "synthetic", count: 5), count: 50)
             rows[2] = ["院系：示例院系", "专业：示例专业", "", "班级：示例班级", "学号：" + scenario.studentID]
             text = "<table id='xjkpTable'><tbody>" + rows.map { "<tr>" + $0.map { "<td>" + $0 + "</td>" }.joined() + "</tr>" }.joined() + "</tbody></table>"
+        case ("auth.wust.edu.cn", "/personalInfo/personalMobile/index.html"):
+            if scenario.avatarLoginRequired { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
+            text = "<html>personal center</html>"
+        case ("auth.wust.edu.cn", "/personalInfo/personalInfo/mobile/queryPersonalInfo"):
+            text = #"{"code":"0","data":{"nickName":"测试昵称","identityQrCodeH5Url":"/authserver/identityQrCode/getExIdentityQrCode.do?isCenter=true"}}"#
+        case ("auth.wust.edu.cn", "/authserver/identityQrCode/getExIdentityQrCode.do"):
+            text = "<script>var app={tabList:'[{&quot;wid&quot;:&quot;test-scene&quot;,&quot;sceneName&quot;:&quot;通行&quot;}]'}</script>"
+        case ("auth.wust.edu.cn", "/authserver/identityQrCode/getExIdentityQrCodePhoto.htl"):
+            text = #"{"errcode":"0","validTime":15,"qrCodeImageBase64":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="}"#
         case ("auth.wust.edu.cn", "/personalInfo/personCenter/index.html"):
             if scenario.avatarLoginRequired { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
             text = "<html>personal center</html>"
