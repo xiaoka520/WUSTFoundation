@@ -163,6 +163,23 @@ struct WUSTLoginClientTests {
         #expect(try await client.fetchAcademicTerms().terms.map(\.id) == ["custom-term"])
     }
 
+    @Test func nicknameAndIdentityCodeUsePersonalCenterWithoutMutatingStudentInfo() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        #expect(try await client.fetchStudentNickname() == "测试昵称")
+        let qr = try await client.fetchIdentityQRCode()
+        #expect(qr.sceneName == "通行")
+        #expect(qr.expiresAt > qr.fetchedAt)
+        #expect(qr.expiresAt.timeIntervalSince(qr.fetchedAt) <= 15)
+        #expect(!qr.imageData.isEmpty)
+        #expect(String(reflecting: qr) == "IdentityQRCode")
+        let photo = try #require(LoginTestServer.shared.requests().last)
+        #expect(photo.httpMethod == "POST")
+        #expect(photo.url?.query == nil)
+        LoginTestServer.shared.update { $0.avatarLoginRequired = true }
+        await #expect(throws: PersonalCenterError.authenticationRequired) { try await client.fetchStudentNickname() }
+    }
+
     @Test func avatarUsesRetainedAuthCookiesAndExplicitStudentInfoOption() async throws {
         let image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
         LoginTestServer.shared.update {
