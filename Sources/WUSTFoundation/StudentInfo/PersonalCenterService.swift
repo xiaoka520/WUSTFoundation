@@ -1,0 +1,151 @@
+import Foundation
+import ImageIO
+import SwiftSoup
+
+public enum PersonalCenterError: Error, Equatable, Sendable {
+    case authenticationRequired
+    case unavailable
+    case invalidScene
+    case invalidResponse
+    case invalidImage
+    case unexpectedStatusCode(Int)
+    case rejected(String)
+}
+
+public struct IdentityQRCode: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let imageData: Data
+    public let sceneID: String
+    public let sceneName: String
+    public let fetchedAt: Date
+    public let expiresAt: Date
+    public var description: String { "IdentityQRCode" }
+    public var debugDescription: String { description }
+}
+
+public struct PersonalCenterService: Sendable {
+    private static let page = URL(string: "https://auth.wust.edu.cn/personalInfo/personalMobile/index.html")!
+    private static let profile = URL(string: "https://auth.wust.edu.cn/personalInfo/personalInfo/mobile/queryPersonalInfo")!
+    private static let photo = URL(string: "https://auth.wust.edu.cn/authserver/identityQrCode/getExIdentityQrCodePhoto.htl")!
+    public init() {}
+
+    public func fetchNickname(using session: URLSession) async throws -> String? {
+        let name = try await profile(using: session).nickName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name?.isEmpty == false ? name : nil
+    }
+
+    public func fetchIdentityQRCode(sceneID: String? = nil, using session: URLSession) async throws -> IdentityQRCode {
+        let fields = try await profile(using: session)
+        guard let raw = fields.identityQrCodeH5Url, !raw.isEmpty else { throw PersonalCenterError.unavailable }
+        guard let page = URL(string: raw, relativeTo: Self.page)?.absoluteURL,
+              Self.allowed(page), page.path == "/authserver/identityQrCode/getExIdentityQrCode.do" else {
+            throw PersonalCenterError.invalidResponse
+        }
+        let htmlData = try await load(page, referer: Self.page, using: session)
+        guard let html = String(data: htmlData, encoding: .utf8) else { throw PersonalCenterError.invalidResponse }
+        let scenes = try Self.scenes(from: html)
+        guard let scene = sceneID == nil ? scenes.first : scenes.first(where: { $0.wid == sceneID }) else {
+            throw sceneID == nil ? PersonalCenterError.unavailable : PersonalCenterError.invalidScene
+        }
+        let started = Date()
+        let data = try await load(Self.photo, referer: page, sceneID: scene.wid, using: session)
+        return try Self.qrCode(from: data, scene: scene, started: started, received: Date())
+    }
+
+    private func profile(using session: URLSession) async throws -> Profile {
+        _ = try await load(Self.page, referer: Self.page, using: session)
+        let data = try await load(Self.profile, referer: Self.page, using: session)
+        guard let result = try? JSONDecoder().decode(ProfileResponse.self, from: data) else { throw PersonalCenterError.invalidResponse }
+        try Self.check(result.code)
+        guard let fields = result.data else { throw PersonalCenterError.invalidResponse }
+        return fields
+    }
+
+    private func load(_ url: URL, referer: URL, sceneID: String? = nil, using session: URLSession) async throws -> Data {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        if let token = session.configuration.httpCookieStorage?.cookies(for: url)?.first(where: { $0.name == "REFERERCE_TOKEN" })?.value {
+            request.setValue(token, forHTTPHeaderField: "refererToken")
+        }
+        if let sceneID {
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded;charset=UTF-8", forHTTPHeaderField: "Content-Type")
+            var form = URLComponents()
+            form.queryItems = [URLQueryItem(name: "sceneWid", value: sceneID)]
+            request.httpBody = Data((form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
+        }
+        let (data, response) = try await session.data(for: request, delegate: PersonalCenterRedirectPolicy())
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, let final = http.url else { throw PersonalCenterError.invalidResponse }
+        if http.statusCode == 401 || http.statusCode == 403 || (300..<400).contains(http.statusCode) || final.path == "/authserver/login" {
+            throw PersonalCenterError.authenticationRequired
+        }
+        guard http.statusCode == 200 else { throw PersonalCenterError.unexpectedStatusCode(http.statusCode) }
+        guard Self.allowed(final), final.path == url.path, data.count <= 12 * 1024 * 1024 else { throw PersonalCenterError.invalidResponse }
+        return data
+    }
+
+    static func allowed(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == "auth.wust.edu.cn" && (url.port ?? 443) == 443 && url.user == nil && url.password == nil
+    }
+
+    static func check(_ code: String) throws {
+        if code == "2106040302" { throw PersonalCenterError.authenticationRequired }
+        guard code == "0" else { throw PersonalCenterError.rejected(code) }
+    }
+
+    struct Scene: Decodable { let wid: String; let sceneName: String }
+    static func scenes(from html: String) throws -> [Scene] {
+        let document = try SwiftSoup.parse(html)
+        let pattern = #"\btabList\s*:\s*(?:'([^']*)'|"((?:\\.|[^"\\])*)")"#
+        let regex = try NSRegularExpression(pattern: pattern)
+        for script in try document.select("script") {
+            let source = script.data()
+            guard let match = regex.firstMatch(in: source, range: NSRange(source.startIndex..., in: source)) else { continue }
+            let group = match.range(at: 1).location == NSNotFound ? 2 : 1
+            guard let range = Range(match.range(at: group), in: source) else { continue }
+            let text = String(source[range]).replacingOccurrences(of: "&quot;", with: "\"")
+            guard let scenes = try? JSONDecoder().decode([Scene].self, from: Data(text.utf8)),
+                  scenes.allSatisfy({ !$0.wid.isEmpty }) else { throw PersonalCenterError.invalidResponse }
+            return scenes
+        }
+        throw PersonalCenterError.invalidResponse
+    }
+
+    static func qrCode(from data: Data, scene: Scene, started: Date, received: Date) throws -> IdentityQRCode {
+        guard let response = try? JSONDecoder().decode(QRResponse.self, from: data) else { throw PersonalCenterError.invalidResponse }
+        try check(response.errcode)
+        guard let lifetime = response.validTime, lifetime.isFinite, lifetime > 0 else { throw PersonalCenterError.invalidResponse }
+        guard let encoded = response.qrCodeImageBase64, encoded.utf8.count <= 12 * 1024 * 1024,
+              encoded.hasPrefix("data:image/"), let comma = encoded.firstIndex(of: ","),
+              encoded[..<comma].hasSuffix(";base64"), let image = Data(base64Encoded: String(encoded[encoded.index(after: comma)...])),
+              image.count <= 8 * 1024 * 1024, let source = CGImageSourceCreateWithData(image as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else { throw PersonalCenterError.invalidImage }
+        let expires = started.addingTimeInterval(lifetime)
+        guard expires > received else { throw PersonalCenterError.invalidResponse }
+        return IdentityQRCode(imageData: image, sceneID: scene.wid, sceneName: scene.sceneName, fetchedAt: received, expiresAt: expires)
+    }
+
+    private struct ProfileResponse: Decodable { let code: String; let data: Profile? }
+    private struct Profile: Decodable { let nickName: String?; let identityQrCodeH5Url: String? }
+    private struct QRResponse: Decodable {
+        let errcode: String
+        let validTime: Double?
+        let qrCodeImageBase64: String?
+        private enum CodingKeys: String, CodingKey { case errcode, validTime, qrCodeImageBase64 }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            errcode = try c.decode(String.self, forKey: .errcode)
+            if let number = try? c.decode(Double.self, forKey: .validTime) { validTime = number }
+            else { validTime = (try? c.decode(String.self, forKey: .validTime)).flatMap(Double.init) }
+            qrCodeImageBase64 = try c.decodeIfPresent(String.self, forKey: .qrCodeImageBase64)
+        }
+    }
+}
+
+private final class PersonalCenterRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(request.url.map(PersonalCenterService.allowed) == true && request.httpMethod == "GET" ? request : nil)
+    }
+}

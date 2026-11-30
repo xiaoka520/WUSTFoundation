@@ -681,3 +681,12 @@ do {
 | `LaundryCredential` | ✅ | ✅ | ✅ |
 | `LaundryShop` / `LaundryWasher` | ✅ | ✅ (Decodable) | ✅ (Identifiable) |
 | `LaundryOrder` | ✅ | ✅ (Decodable) | ✅ (Identifiable) |
+
+### 个人中心昵称与身份二维码
+
+```swift
+let nickname = try await client.fetchStudentNickname()
+let qr = try await client.fetchIdentityQRCode()
+```
+
+`qr.imageData` 交给 App 展示，使用 `qr.expiresAt` 安排可见页面的刷新，离开页面停止请求。当前账号真实浏览器观测为约 15 秒，但每次以服务器 validTime 为准。详见 [个人中心接口](PersonalCenter.md)。身份码不存储、不打印；需要重新认证时处理 `PersonalCenterError.authenticationRequired`。
