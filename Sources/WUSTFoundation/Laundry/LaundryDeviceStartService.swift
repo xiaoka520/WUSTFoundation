@@ -16,7 +16,7 @@ public struct LaundryDeviceStartService: Sendable {
     }
 
     public func resolveQRCode(_ code: LaundryQRCode, credential: LaundryCredential) async throws -> LaundryScannedDevice {
-        let result: LaundryScannedDevice = try await post("goods/scan/v2", fields: ["NQT": code.nqt], credential: credential)
+        let result: LaundryScannedDevice = try await post("goods/scan/v2", fields: [code.kind.rawValue: code.value], credential: credential)
         guard Self.isGoodsID(result.id) else { throw LaundryQueryError.invalidResponse }
         return result
     }

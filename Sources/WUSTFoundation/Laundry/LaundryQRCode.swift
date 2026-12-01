@@ -13,8 +13,16 @@ public enum LaundryDeviceStartError: Error, Sendable, Equatable {
 }
 
 /// Contains an opaque device code. The scanned URL is never opened or used as an API host.
-public struct LaundryQRCode: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
-    public let nqt: String
+public struct LaundryQRCode: Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public enum Kind: String, Sendable {
+        case nqt = "NQT"
+        case serialNumber = "SN"
+        case imei = "IMEI"
+    }
+
+    public let kind: Kind
+    public let value: String
+    public var nqt: String? { kind == .nqt ? value : nil }
     public var description: String { "LaundryQRCode" }
     public var debugDescription: String { description }
 
@@ -22,19 +30,24 @@ public struct LaundryQRCode: Sendable, CustomStringConvertible, CustomDebugStrin
         let text = scannedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.utf8.count <= 16_384,
               let components = URLComponents(string: text), components.scheme != nil,
-              let matches = components.queryItems?.filter({ $0.name == "NQT" }),
-              matches.count == 1, let value = matches[0].value else {
+              let matches = components.queryItems?.filter({ Kind(rawValue: $0.name) != nil }),
+              matches.count == 1, let kind = Kind(rawValue: matches[0].name), let value = matches[0].value else {
             throw LaundryDeviceStartError.invalidQRCode
         }
-        try self.init(nqt: value)
+        try self.init(kind: kind, value: value)
     }
 
     public init(nqt: String) throws {
-        guard !nqt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              nqt.utf8.count <= 4_096, !nqt.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+        try self.init(kind: .nqt, value: nqt)
+    }
+
+    private init(kind: Kind, value: String) throws {
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              value.utf8.count <= 4_096, !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             throw LaundryDeviceStartError.invalidQRCode
         }
-        self.nqt = nqt
+        self.kind = kind
+        self.value = value
     }
 }
 
@@ -50,12 +63,12 @@ public struct LaundryQRCodeReader: Sendable {
         request.symbologies = [.qr]
         do { try VNImageRequestHandler(data: imageData).perform([request]) }
         catch { throw LaundryDeviceStartError.invalidImage }
-        let codes = Set((request.results ?? []).compactMap { observation -> String? in
-            guard let text = observation.payloadStringValue, let code = try? LaundryQRCode(scannedText: text) else { return nil }
-            return code.nqt
+        let codes = Set((request.results ?? []).compactMap { observation -> LaundryQRCode? in
+            guard let text = observation.payloadStringValue else { return nil }
+            return try? LaundryQRCode(scannedText: text)
         })
         guard !codes.isEmpty else { throw LaundryDeviceStartError.qrCodeNotFound }
-        guard codes.count == 1, let nqt = codes.first else { throw LaundryDeviceStartError.ambiguousQRCodes }
-        return try LaundryQRCode(nqt: nqt)
+        guard codes.count == 1, let code = codes.first else { throw LaundryDeviceStartError.ambiguousQRCodes }
+        return code
     }
 }

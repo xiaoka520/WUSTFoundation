@@ -30,7 +30,7 @@ let code = try LaundryQRCodeReader().read(imageData: imageData)
 let options = try await service.fetchOptions(qrCode: code, credential: credential)
 ```
 
-库仅提取二维码 URL 中大小写敏感的 `NQT` 参数，并进行一次 URL 解码，保留其中的 `+` 等字符。不访问二维码指向的地址，所有 API 请求都发送到固定的 `https://userapi.qiekj.com`。重复、空的 `NQT` 会报错；图片中存在多个不同的有效设备码时，抛出 `ambiguousQRCodes`，由 App 请用户重新对准目标设备。
+库从二维码 URL 中提取唯一一个大小写敏感的 `NQT`、`SN` 或 `IMEI` 参数，并进行一次 URL 解码，保留其中的 `+` 等字符。不访问二维码指向的地址，所有 API 请求都发送到固定的 `https://userapi.qiekj.com`。重复、混用或空的设备参数会报错；图片中存在多个不同的有效设备码时，抛出 `ambiguousQRCodes`，由 App 请用户重新对准目标设备。
 
 `fetchOptions` 只查询，依次调用 `goods/scan/v2`、`goods/normal/details`、`goods/normal/skus`，不会创建订单。也可以分别调用 `resolveQRCode`、`fetchDetails`、`fetchModes`。
 
@@ -45,7 +45,6 @@ App 应先展示设备、门店、模式和价格。支付方式统一固定为�
 let prepared = try await service.prepareStart(
     options: options,
     modeID: selectedModeID,
-    // 有多种方式时传入 paymentMethod: 用户选中的 LaundryPaymentMethod。
     credential: credential
 )
 
