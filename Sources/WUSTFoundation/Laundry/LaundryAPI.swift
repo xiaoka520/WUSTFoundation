@@ -4,6 +4,7 @@ struct LaundryAPI: Sendable {
     enum Profile: Sendable {
         case iosApp
         case safari
+        case showerH5
         case signedApp
     }
 
@@ -62,6 +63,12 @@ struct LaundryAPI: Sendable {
             request.setValue("1.28.2", forHTTPHeaderField: "Version")
             request.setValue(
                 "QEUser/1.28.2 (com.qiekj.QEUser; build:2; iOS 16.5.0) Alamofire/5.6.4",
+                forHTTPHeaderField: "User-Agent"
+            )
+        case .showerH5:
+            request.setValue("https://h5.qiekj.com/", forHTTPHeaderField: "Referer")
+            request.setValue(
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 AlipayClient/10.5.28 Language/zh-Hans Nebula/1.8.2301200 Ariver/8.8.20.2.2303 NeBulaPipPlugin/0.0.1",
                 forHTTPHeaderField: "User-Agent"
             )
         case .safari:

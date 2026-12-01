@@ -33,11 +33,12 @@ public struct LaundryDeviceDetails: Decodable, Identifiable, Sendable {
     public let communication: String?
     public let brandName: String?
     public let soldState: Int?
+    public let supportAppUserFinish: Bool?
     public let payTypes: [Int]
 
     private enum CodingKeys: String, CodingKey {
         case goodsID = "goodsId", name, organizationID = "orgId", organizationName = "orgName"
-        case categoryCode, deviceID = "deviceId", communication, brandName, soldState, payTypes
+        case categoryCode, deviceID = "deviceId", communication, brandName, soldState, payTypes, supportAppUserFinish
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -50,6 +51,7 @@ public struct LaundryDeviceDetails: Decodable, Identifiable, Sendable {
         communication = try c.decodeIfPresent(String.self, forKey: .communication)
         brandName = try c.decodeIfPresent(String.self, forKey: .brandName)
         soldState = try c.decodeIfPresent(Int.self, forKey: .soldState)
+        supportAppUserFinish = try c.decodeIfPresent(Bool.self, forKey: .supportAppUserFinish)
         payTypes = try c.decode([Int].self, forKey: .payTypes)
     }
 }

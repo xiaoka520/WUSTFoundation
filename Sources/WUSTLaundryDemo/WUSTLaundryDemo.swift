@@ -231,7 +231,7 @@ struct WUSTLaundryDemo {
 
     private static func message(for error: LaundryDeviceStartError) -> String {
         switch error {
-        case .invalidQRCode: "二维码内容无效，未找到唯一的 NQT 设备参数。"
+        case .invalidQRCode: "二维码内容无效，未找到唯一的 NQT、SN 或 IMEI 设备参数。"
         case .qrCodeNotFound: "图片中未识别到胖乖设备二维码。"
         case .ambiguousQRCodes: "图片包含多个不同设备二维码，请只保留目标设备的二维码。"
         case .invalidImage: "图片无法读取或文件过大。"
