@@ -690,3 +690,7 @@ let qr = try await client.fetchIdentityQRCode()
 ```
 
 `qr.imageData` 交给 App 展示，使用 `qr.expiresAt` 安排可见页面的刷新，离开页面停止请求。当前账号真实浏览器观测为约 15 秒，但每次以服务器 validTime 为准。详见 [个人中心接口](PersonalCenter.md)。身份码不存储、不打印；需要重新认证时处理 `PersonalCenterError.authenticationRequired`。
+
+### 热水器后付费与一卡通
+
+`ShowerPaymentService.createSettlement(preOrderNo:credential:)` 将设备预生成号转成正式订单；`prepareCampusCardPayment(orderID:credential:)` 固定使用一卡通 1501，返回 `CampusCardPayment.cashierURL` 由 App 承载官方收银台。支付回调后用 `fetchPaymentStatus(orderID:credential:)` 核对服务端状态。未自动解锁、扣费或重试支付，详见 [接入流程与验收边界](ShowerPayment.md)。
