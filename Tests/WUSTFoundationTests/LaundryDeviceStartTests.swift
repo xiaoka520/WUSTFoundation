@@ -83,7 +83,7 @@ struct LaundryDeviceStartTests {
         #expect(pay.path == "/pay/unify/prePay")
         #expect(pay.fields["orderNo"] == "order-fixture")
         #expect(pay.fields["orderNo"] != prepared.trade.tradeNo)
-        #expect(pay.fields["payType"] == "13")
+        #expect(pay.fields["payType"] == "1501")
         let snapshot = try await service.fetchStartStatus(orderID: prepared.trade.orderID, credential: credential)
         #expect(snapshot.order.orderStatus == 2)
         #expect(snapshot.order.id == "order-fixture")
@@ -96,11 +96,6 @@ struct LaundryDeviceStartTests {
             let options = try await service.fetchOptions(qrCode: LaundryQRCode(nqt: "code"), credential: credential)
             await #expect(throws: LaundryDeviceStartError.invalidSelection) {
                 try await service.prepareStart(options: options, modeID: "999", credential: credential)
-            }
-            if scenario == .unsupportedPayment {
-                await #expect(throws: LaundryDeviceStartError.unsupportedPaymentMethod) {
-                    try await service.prepareStart(options: options, modeID: "789", credential: credential)
-                }
             }
             #expect(fixture.records.count == 3)
         }
@@ -138,7 +133,7 @@ struct LaundryDeviceStartTests {
         }
     }
 
-    @Test func bindsServerSelectedUnknownMethodAndRestoresItAfterFailure() async throws {
+    @Test func bindsCampusCardAndRestoresItAfterFailure() async throws {
         let fixture = LaundryStartFixture(scenario: .rejectFirstPayment, payTypes: [27])
         let service = fixture.service()
         let options = try await service.fetchOptions(qrCode: LaundryQRCode(nqt: "code"), credential: credential)
@@ -146,33 +141,30 @@ struct LaundryDeviceStartTests {
             _ = try await service.prepareStart(options: options, modeID: "789", credential: credential)
             Issue.record("Expected first prepayment rejection")
         } catch let error as LaundryPaymentPreparationError {
-            #expect(error.binding.method.rawValue == 27)
+            #expect(error.binding.method.rawValue == 1501)
             #expect(error.binding.orderID == error.trade.orderID)
             let restored = try JSONDecoder().decode(LaundryPaymentBinding.self, from: JSONEncoder().encode(error.binding))
             _ = try await service.preparePayment(binding: restored, credential: credential)
         }
         let payments = fixture.records.filter { $0.path == "/pay/unify/prePay" }
         #expect(payments.count == 2)
-        #expect(payments.allSatisfy { $0.fields["payType"] == "27" && $0.fields["orderNo"] == "order-fixture" })
+        #expect(payments.allSatisfy { $0.fields["payType"] == "1501" && $0.fields["orderNo"] == "order-fixture" })
         #expect(fixture.records.filter { $0.path == "/trade/create" }.count == 1)
     }
 
-    @Test func multipleServerMethodsRequireSelectionBeforeOrderCreation() async throws {
+    @Test func usesCampusCardRegardlessOfGenericServerMethods() async throws {
         let fixture = LaundryStartFixture(payTypes: [13, 27])
         let service = fixture.service()
         let options = try await service.fetchOptions(qrCode: LaundryQRCode(nqt: "code"), credential: credential)
-        await #expect(throws: LaundryDeviceStartError.paymentMethodRequired) {
-            try await service.prepareStart(options: options, modeID: "789", credential: credential)
-        }
         await #expect(throws: LaundryDeviceStartError.unsupportedPaymentMethod) {
             try await service.prepareStart(options: options, modeID: "789",
                                            paymentMethod: LaundryPaymentMethod(rawValue: 99), credential: credential)
         }
         #expect(fixture.records.count == 3)
         let prepared = try await service.prepareStart(options: options, modeID: "789",
-                                                     paymentMethod: LaundryPaymentMethod(rawValue: 27), credential: credential)
-        #expect(prepared.binding.method.rawValue == 27)
-        #expect(fixture.records.last?.fields["payType"] == "27")
+                                                     paymentMethod: LaundryPaymentMethod(rawValue: 1501), credential: credential)
+        #expect(prepared.binding.method.rawValue == 1501)
+        #expect(fixture.records.last?.fields["payType"] == "1501")
     }
 
     @Test func sendsOnlyExplicitPromotionsAndDoesNotRetryCreateOnTimeout() async throws {

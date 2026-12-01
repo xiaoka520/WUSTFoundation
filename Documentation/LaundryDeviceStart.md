@@ -2,7 +2,7 @@
 
 洗衣模块新增了 `LaundryDeviceStartService`，把二维码中的设备码解析为设备和模式，并按用户选择创建订单、获取所选方式的预支付参数。它复用已有的 `LaundryCredential`；登录及凭据保存见 [LaundryLogin.md](LaundryLogin.md)。
 
-完整流程为：扫码 → 查询设备与模式 → 用户确认 → 创建订单 → 绑定服务端支付方式并申请预支付 → App 执行对应支付流程 → 查询服务端订单状态。
+完整流程为：扫码 → 查询设备与模式 → 用户确认 → 创建订单 → 绑定一卡通 1501并申请预支付 → App 执行对应支付流程 → 查询服务端订单状态。
 
 上游没有独立的“发送硬件启动命令”接口：它通过下单、支付完成设备使用流程。预支付返回成功只代表拿到了支付参数，不能据此显示设备已经运行。本次迁移验证使用模拟 HTTP 响应，未产生真实订单、支付或硬件启动。
 
@@ -38,7 +38,7 @@ let options = try await service.fetchOptions(qrCode: code, credential: credentia
 
 ## 2. 用户选择后创建订单、获取支付参数
 
-App 应先展示设备、门店、模式和价格，支付方式取自设备详情的 `payTypes`：只有一种时自动使用，有多种时必须明确选择，空列表则拒绝下单。不能把列表第一项当作服务端默认方式，因为目前没有核实默认标记。并在用户明确选择和确认后调用以下方法。不要在扫码回调、页面加载或网络自动重试中调用。
+App 应先展示设备、门店、模式和价格。支付方式统一固定为一卡通 1501，不根据通用 payTypes 选择渠道；用户确认后才创建订单。
 
 ```swift
 // selectedModeID 必须来自刚才 options.modes 中用户选中的 skuID。
@@ -56,12 +56,12 @@ let paymentParameters = prepared.payment.prepayParameters
 let bindingData = try JSONEncoder().encode(prepared.binding)
 ```
 
-`prepareStart` 先检查模式是否属于本次设备、选中的支付方式是否在设备返回的列表中，然后依次调用：
+`prepareStart` 先检查模式是否属于本次设备、支付方式是否为一卡通 1501，然后依次调用：
 
 | 接口 | 字段 |
 | --- | --- |
 | `trade/create` | `items`、`promotions` 的 JSON 字符串，以及登录 `token` |
-| `pay/unify/prePay` | `orderNo` = 上一步返回的 **orderId**、`payType` = 本订单绑定的服务端支付方式编号、`token` |
+| `pay/unify/prePay` | `orderNo` = 上一步返回的 **orderId**、`payType` = 1501（一卡通）、`token` |
 
 单个 `items` 元素为 `amount: "1"`、`goodsId`、`num: "1"`、`skuId`、`soldType: "1"`。接口字段虽然叫 `orderNo`，这里使用的是 `orderId`，不能换成 `tradeNo`。
 
@@ -71,9 +71,9 @@ let bindingData = try JSONEncoder().encode(prepared.binding)
 
 ## 3. App 承担支付 UI 与回调
 
-支付编号现在由服务端 `payTypes` 提供，`LaundryPaymentMethod(rawValue:)` 保留未知的非负编号；`LaundryPaymentMethod.alipayApp`（13）只是已核实的便利常量，不再是默认选项。可通过 `selectPaymentMethod(options:preferred:)` 在下单前校验选择，`prepareStart` 也会执行同样的校验。多种方式未选时抛出 `paymentMethodRequired`。
+支付方式统一为一卡通 1501。selectPaymentMethod 返回 1501；显式传入其他方式时在下单前拒绝。
 
-`prepared.binding` 包含订单 ID 和选中的支付方式，可以编码存储。继续已有订单时调用 `preparePayment(binding:credential:)`，不再默认回退支付宝。低层 `preparePayment(orderID:method:credential:)` 要求显式传入方式。绑定仅针对该订单，下次扫码重新读取当前配置，不进行跨设备或永久全局绑定。
+`prepared.binding` 包含订单 ID 和选中的支付方式，可以编码存储。继续已有订单时调用 `preparePayment(binding:credential:)`，不再默认回退支付宝。低层 `preparePayment(orderID:method:credential:)` 默认使用一卡通 1501，其他方式会被拒绝。绑定仅针对该订单，下次扫码重新读取当前配置，不进行跨设备或永久全局绑定。
 
 库返回 `LaundryPayment` 中的 `gateway` 和不透明字符串 `prepayParameters`。App 必须根据绑定方式接入相应支付执行流程。**未知编号能传递，不表示该渠道已经完成接入，也不能据此命名为校园卡。** 当前预支付响应仍按上游已知的 `gateway` / `prepayParam` 结构解析；若其他渠道返回不同结构，会报错并保留订单绑定，需核对真实协议后补充。
 
@@ -130,7 +130,7 @@ Xcode 选择 `WUSTLaundryDemo` 后运行，或在包目录执行 `swift run WUST
 
 1. 先通过菜单 `2` 登录并保存凭据。
 2. 菜单 `4` → `1`，粘贴完整二维码文本或输入二维码图片路径。
-3. Demo 查询并展示设备、门店、模式和标价。选择模式后，支付方式只有一种时自动绑定；有多种时输入编号选择。只有输入 `CREATE` 才会创建一笔真实订单并申请所选方式的预支付。
+3. Demo 展示设备、模式和标价，固定一卡通 1501；只有输入 CREATE 才创建真实订单并申请预支付。
 4. Demo 输出订单 ID、绑定文件 `binding-*.json` 和支付参数 `payment-*.json` 的路径。文件位于 `~/Library/Application Support/WUSTLaundryDemo/Payments/`，目录权限 `700`、文件权限 `600`，不导出 Token。参数交给宿主 App 对应支付方式的适配器，使用后删除。命令行 Demo 本身不包含支付 SDK。
 5. 支付后在 Demo 输入 `1` 查询同一订单；重开 Demo 可在菜单 `4` → `3` 输入订单 ID 查询。预支付失败则走菜单 `4` → `2` 读取原来的绑定文件，沿用同一订单和方式，输入 `PREPAY` 才重新申请预支付。失败时也会输出绑定文件路径。
 

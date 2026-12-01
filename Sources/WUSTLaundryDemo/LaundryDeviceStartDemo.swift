@@ -48,18 +48,8 @@ enum LaundryDeviceStartDemo {
             log("\(index + 1). \(mode.name)，标价 ￥\(mode.price)\(mode.unit.map { "/" + $0 } ?? "")")
             if let feature = mode.feature, !feature.isEmpty { log("   \(feature)") }
         }
-        let methods = Array(Set(options.device.payTypes)).sorted()
-        guard !methods.isEmpty else { log("服务器未提供支付方式。"); return }
-        let method: LaundryPaymentMethod
-        if methods.count == 1 {
-            method = try service.selectPaymentMethod(options: options)
-        } else {
-            log("服务器提供支付方式编号：\(methods.map(String.init).joined(separator: ", "))。13 为支付宝 App，其他编号的含义尚未核实。")
-            log("输入要绑定的支付方式编号，其他输入取消：")
-            guard let input = readInput(), let raw = Int(input), let selected = LaundryPaymentMethod(rawValue: raw) else { return }
-            method = try service.selectPaymentMethod(options: options, preferred: selected)
-        }
-        log("本订单绑定支付方式编号：\(method.rawValue)。宿主 App 需支持其对应支付流程。")
+        let method = try service.selectPaymentMethod(options: options)
+        log("支付方式：一卡通（1501）。")
         log("输入模式序号，其他输入取消：")
         guard let input = readInput(), let number = Int(input), number > 0, number <= options.modes.count else { return }
         let mode = options.modes[number - 1]

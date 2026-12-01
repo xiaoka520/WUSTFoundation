@@ -68,9 +68,10 @@ public struct LaundryDeviceStartService: Sendable {
     }
 
     /// The API field is named orderNo, but upstream sends trade.create's orderId here.
-    public func preparePayment(orderID: String, method: LaundryPaymentMethod,
+    public func preparePayment(orderID: String, method: LaundryPaymentMethod = LaundryPaymentMethod(rawValue: 1501)!,
                                credential: LaundryCredential) async throws -> LaundryPayment {
-        guard Self.isOrderID(orderID), method.rawValue >= 0 else { throw LaundryQueryError.invalidQuery }
+        guard Self.isOrderID(orderID) else { throw LaundryQueryError.invalidQuery }
+        guard method.rawValue == 1501 else { throw LaundryDeviceStartError.unsupportedPaymentMethod }
         try Task.checkCancellation()
         let result: LaundryPayment = try await post("pay/unify/prePay", fields: [
             "orderNo": orderID, "payType": String(method.rawValue),
@@ -87,20 +88,13 @@ public struct LaundryDeviceStartService: Sendable {
         try await preparePayment(orderID: binding.orderID, method: binding.method, credential: credential)
     }
 
-    /// Use the only server-listed method, or validate an explicit selection when there are several.
+    /// Campus-card payments are fixed to 1501, independently of generic device payTypes.
     public func selectPaymentMethod(options: LaundryDeviceOptions,
                                     preferred: LaundryPaymentMethod? = nil) throws -> LaundryPaymentMethod {
-        let available = Set(options.device.payTypes)
-        if let preferred {
-            guard available.contains(preferred.rawValue) else { throw LaundryDeviceStartError.unsupportedPaymentMethod }
-            return preferred
-        }
-        guard !available.isEmpty else { throw LaundryDeviceStartError.unsupportedPaymentMethod }
-        guard available.count == 1 else { throw LaundryDeviceStartError.paymentMethodRequired }
-        guard let raw = available.first, let method = LaundryPaymentMethod(rawValue: raw) else {
+        if let preferred, preferred.rawValue != 1501 {
             throw LaundryDeviceStartError.unsupportedPaymentMethod
         }
-        return method
+        return LaundryPaymentMethod(rawValue: 1501)!
     }
 
     /// Creates the selected order and obtains its payment parameters. Does not pay by itself.
