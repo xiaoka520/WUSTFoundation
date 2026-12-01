@@ -1,0 +1,73 @@
+import Foundation
+import Testing
+@testable import WUSTFoundation
+
+struct ShowerPaymentTests {
+    @Test func cashierKeepsServerAmountAndCallbackWithoutExecutingPayment() throws {
+        let source = #"{"vcode":"fixture+secret","txamt":"1.23","journo":"fixture-order","payResultUrl":"https://h5.qiekj.com/result?a=1&b=2"}"#
+        let url = try ShowerPaymentService.cashierURL(parameters: source)
+        #expect(url.host == "h5.qiekj.com")
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+        #expect(items.first { $0.name == "vcode" }?.value == "fixture+secret")
+        #expect(items.first { $0.name == "txamt" }?.value == "1.23")
+        #expect(items.first { $0.name == "payResultUrl" }?.value == "https://h5.qiekj.com/result?a=1&b=2")
+        #expect(ShowerPaymentService.payType == 1501)
+    }
+    @Test(arguments: ["", "https://other.invalid/?vcode=x", #"{"vcode":"x"}"#, #"{"vcode":"x","journo":"x","txamt":"-1","payResultUrl":"x"}"#])
+    func invalidParametersAreNotOpened(_ input: String) {
+        #expect(throws: ShowerPaymentError.self) { try ShowerPaymentService.cashierURL(parameters: input) }
+    }
+    @Test func settlementAndPrepaymentUseCorrectOrderAndFixedCampusPayType() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ShowerPaymentProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let service = ShowerPaymentService(session: session)
+        let credential = LaundryCredential(userID: "fixture", firstVerifiedAt: .now, lastVerifiedAt: .now, token: "fixture-token")
+        let settlement = try await service.createSettlement(preOrderNo: "fixture-preorder", credential: credential)
+        #expect(settlement.orderID == "fixture-formal")
+        let payment = try await service.prepareCampusCardPayment(orderID: settlement.orderID!, credential: credential)
+        #expect(payment.orderID == "fixture-formal")
+        #expect(String(reflecting: payment) == "CampusCardPayment")
+    }
+
+    @Test func pendingSettlementIsNotReportedAsPaid() throws {
+        let pending = try JSONDecoder().decode(ShowerSettlement.self, from: Data("{}".utf8))
+        #expect(pending.orderID == nil)
+        #expect(!pending.isPaid)
+    }
+}
+
+private final class ShowerPaymentProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream, body.isEmpty {
+            stream.open(); defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable { let n = stream.read(&buffer, maxLength: buffer.count); if n <= 0 { break }; body.append(contentsOf: buffer.prefix(n)) }
+        }
+        let items = URLComponents(string: "?" + String(decoding: body, as: UTF8.self))?.queryItems ?? []
+        func field(_ key: String) -> String? { items.first { $0.name == key }?.value }
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.host == "userapi.qiekj.com")
+        #expect(field("token") == "fixture-token")
+        let payload: [String: Any]
+        if request.url?.path == "/order/afterPay/creating" {
+            #expect(field("orderNo") == "fixture-preorder")
+            #expect(field("afterPayPreOrder") == nil)
+            payload = ["orderId": "fixture-formal", "orderStatus": 1]
+        } else {
+            #expect(request.url?.path == "/pay/unify/prePay")
+            #expect(field("orderNo") == "fixture-formal")
+            #expect(field("payType") == "1501")
+            payload = ["gateway": "campus", "prepayParam": #"{"vcode":"fixture","txamt":"1.23","journo":"fixture-formal","payResultUrl":"https://h5.qiekj.com/result"}"#]
+        }
+        let data = try! JSONSerialization.data(withJSONObject: ["code": 0, "data": payload])
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
