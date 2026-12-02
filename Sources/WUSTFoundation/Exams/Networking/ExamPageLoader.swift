@@ -14,6 +14,9 @@ struct ExamPageLoader {
               finalURL.port == originalURL.port, finalURL.path == originalURL.path else {
             throw ExamError.unexpectedRedirect
         }
+        if AuthServerNavigation.redirectsToAuthentication(data: data, url: finalURL) {
+            throw ExamError.authenticationRequired
+        }
         guard let html = String(data: data, encoding: .utf8) else { throw ExamError.invalidEncoding }
         return html
     }
