@@ -85,4 +85,13 @@ enum AuthServerNavigation {
             throw AuthServerLoginError.teachingSessionNotEstablished
         }
     }
+
+    /// An expired teaching session is often answered with HTTP 200 and a page whose script navigates
+    /// back to the auth server or gateway, instead of an HTTP redirect. Callers that serve
+    /// `bkjx.wust.edu.cn` pages should treat such a body as an authentication failure, not as
+    /// unparseable content.
+    static func redirectsToAuthentication(data: Data, url: URL?) -> Bool {
+        guard let url, url.host == "bkjx.wust.edu.cn" else { return false }
+        return targets(in: data, relativeTo: url).contains { $0.host != "bkjx.wust.edu.cn" }
+    }
 }

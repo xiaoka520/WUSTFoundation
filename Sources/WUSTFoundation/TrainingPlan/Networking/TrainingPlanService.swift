@@ -28,6 +28,9 @@ public struct TrainingPlanService: Sendable {
               finalURL.port == url.port, finalURL.path == url.path else {
             throw TrainingPlanError.unexpectedRedirect
         }
+        if AuthServerNavigation.redirectsToAuthentication(data: data, url: finalURL) {
+            throw TrainingPlanError.authenticationRequired
+        }
         guard let html = String(data: data, encoding: .utf8) else {
             throw TrainingPlanError.invalidEncoding
         }

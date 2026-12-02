@@ -26,6 +26,9 @@ public struct CreditProgressService: Sendable {
               finalURL.port == url.port, finalURL.path == url.path else {
             throw CreditProgressError.unexpectedRedirect
         }
+        if AuthServerNavigation.redirectsToAuthentication(data: data, url: finalURL) {
+            throw CreditProgressError.authenticationRequired
+        }
         guard let html = String(data: data, encoding: .utf8) else { throw CreditProgressError.invalidEncoding }
         return try CreditProgressParser().parse(from: html, includeAllGeneralElectives: includeAllGeneralElectives)
     }
