@@ -18,6 +18,9 @@ struct GradePageLoader {
               finalURL.port == originalURL.port, finalURL.path == originalURL.path else {
             throw GradeError.unexpectedRedirect
         }
+        if AuthServerNavigation.redirectsToAuthentication(data: data, url: finalURL) {
+            throw GradeError.authenticationRequired
+        }
         guard let html = String(data: data, encoding: .utf8) else { throw GradeError.invalidEncoding }
         return html
     }

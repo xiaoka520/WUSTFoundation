@@ -24,6 +24,9 @@ struct TimetablePageLoader: Sendable {
               finalURL.path == requestedURL.path else {
             throw TimetableError.unexpectedRedirect
         }
+        if AuthServerNavigation.redirectsToAuthentication(data: data, url: finalURL) {
+            throw TimetableError.authenticationRequired
+        }
         guard let html = String(data: data, encoding: .utf8) else {
             throw TimetableError.invalidEncoding
         }
