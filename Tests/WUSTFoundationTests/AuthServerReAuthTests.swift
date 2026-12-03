@@ -2,6 +2,24 @@ import Foundation
 import Testing
 @testable import WUSTFoundation
 
+@Test func otpBindingSendAcceptsNumericAndStringStatusCodes() throws {
+    for response in [#"{"errCode":1,"data":120}"#, #"{"errCode":"1","data":"120"}"#] {
+        let receipt = try AuthServerReAuthService.parseOTPBindingSendResponse(Data(response.utf8))
+        #expect(receipt.resendAfterSeconds == 120)
+    }
+    #expect(throws: AuthServerReAuthService.OTPBindingError.sendFailed("0")) {
+        try AuthServerReAuthService.parseOTPBindingSendResponse(Data(#"{"errCode":"0"}"#.utf8))
+    }
+    // Shape observed from an anonymous (unauthenticated) probe of the real endpoint: errCode is a
+    // string, the failure is reported through it, and `data` then carries a redirect URL.
+    #expect(throws: AuthServerReAuthService.OTPBindingError.sendFailed("206302")) {
+        try AuthServerReAuthService.parseOTPBindingSendResponse(Data(#"{"data":"https://auth.wust.edu.cn/authserver/login","errCode":"206302","success":false}"#.utf8))
+    }
+    #expect(throws: AuthServerReAuthService.OTPBindingError.malformedResponse(httpStatus: 200)) {
+        try AuthServerReAuthService.parseOTPBindingSendResponse(Data(#"{"errCode":true}"#.utf8))
+    }
+}
+
 /// Compact synthetic chain for password → reAuth → SMS → CAS follow-up. Nothing contacts the
 /// school or sends an SMS. Clients use `allowsIPv6: true` to avoid the IPv4 loopback listener.
 private final class ReAuthServer: @unchecked Sendable {
