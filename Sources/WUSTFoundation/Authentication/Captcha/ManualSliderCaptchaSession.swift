@@ -20,6 +20,7 @@ public actor ManualSliderCaptchaSession: Identifiable {
     private var preparation: ManualAuthServerLoginPreparation?
     private var pendingWeb: (id: UUID, created: Date)?
     private var verifiedAt: Date?
+    private var lastOutcome: AuthServerPasswordOutcome?
 
     init(using session: URLSession, now: @escaping @Sendable () -> Date = { Date() }) {
         transport = session
@@ -27,6 +28,8 @@ public actor ManualSliderCaptchaSession: Identifiable {
         self.now = now
     }
     deinit { lifetime.cancel() }
+    /// Cancels this verification. After the transport was handed over for secondary
+    /// verification this is a no-op for the transport: the owning client now decides its life.
     public nonisolated func cancel() { lifetime.cancel() }
 
     func webConfiguration() async throws -> ManualSliderWebConfiguration {
@@ -73,19 +76,37 @@ public actor ManualSliderCaptchaSession: Identifiable {
         verifiedAt = now()
     }
 
-    func complete(username: String, password: String, sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> [HTTPCookie] {
+    struct Completion: Sendable {
+        let outcome: AuthServerPasswordOutcome
+        let cookies: [HTTPCookie]
+    }
+
+    /// Submits the password on the same session. `.reAuthRequired` leaves the session alive and
+    /// the caller must take it with `detachTransport()`; otherwise the lifetime is cancelled.
+    func complete(username: String, password: String, sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> Completion {
         try checkActive()
         guard !busy else { throw ManualSliderCaptchaError.operationInProgress }
         guard let verifiedAt, let preparation else { throw ManualSliderCaptchaError.verificationRequired }
         guard !password.isEmpty else { throw AuthServerLoginError.invalidInput }
         try checkFresh(verifiedAt)
         consumed = true
-        defer { lifetime.cancel() }
-        try await AuthServerLoginService().submitManuallyVerifiedLogin(username: username, password: password,
+        var retain = false
+        defer { if !retain { lifetime.cancel() } }
+        let outcome = try await AuthServerLoginService().submitManuallyVerifiedLogin(username: username, password: password,
             preparation: preparation, using: transport, sessionDiagnostics: sessionDiagnostics)
         try Task.checkCancellation()
         guard !lifetime.isCancelled else { throw CancellationError() }
-        return transport.configuration.httpCookieStorage?.cookies ?? []
+        if case .reAuthRequired = outcome { retain = true; lastOutcome = outcome }
+        return Completion(outcome: outcome, cookies: transport.configuration.httpCookieStorage?.cookies ?? [])
+    }
+
+    /// Transfers ownership of the still-authenticated session to the caller for secondary
+    /// verification. Only valid after `complete` returned `.reAuthRequired`. After this,
+    /// `cancel()` and deinit of this verification no longer touch the transport.
+    func detachTransport() -> URLSession? {
+        guard consumed, case .reAuthRequired = lastOutcome, !lifetime.isCancelled else { return nil }
+        guard lifetime.handOver() else { return nil }
+        return transport
     }
 
     private func checkActive() throws {
@@ -113,12 +134,20 @@ struct ManualSliderWebConfiguration: Sendable {
 private final class ManualCaptchaLifetime: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
+    private var handedOver = false
     private let session: URLSession
     init(session: URLSession) { self.session = session }
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+    /// Marks the session as owned elsewhere. Returns false if already cancelled.
+    func handOver() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !cancelled else { return false }
+        handedOver = true
+        return true
+    }
     func cancel() {
         lock.lock()
-        let shouldCancel = !cancelled
+        let shouldCancel = !cancelled && !handedOver
         cancelled = true
         lock.unlock()
         if shouldCancel { session.invalidateAndCancel() }

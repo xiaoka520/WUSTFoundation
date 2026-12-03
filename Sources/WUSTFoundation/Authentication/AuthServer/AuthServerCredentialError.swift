@@ -10,13 +10,30 @@ public enum AuthServerCredentialError: Error, Sendable, Equatable, LocalizedErro
 }
 
 enum AuthServerPasswordResponse {
+    /// Void form for the public service: a secondary-verification challenge is surfaced as
+    /// `AuthServerLoginError.reAuthRequired` rather than silently reported as success.
     static func validate(data: Data, response: URLResponse, loginURL: URL, service: URL) throws {
+        if case .reAuthRequired(let challenge) = try resolve(data: data, response: response, loginURL: loginURL, service: service) {
+            throw AuthServerLoginError.reAuthRequired(challenge)
+        }
+    }
+
+    /// Classifies the final password response. A navigation to the official reAuth view is a
+    /// secondary-verification challenge, not a credential failure and not a generic
+    /// `loginNotCompleted`; the caller keeps the same session to finish it.
+    static func resolve(data: Data, response: URLResponse, loginURL: URL, service: URL) throws -> AuthServerPasswordOutcome {
         let response = try AuthServerLoginService.http(response)
         guard let url = response.url, url.scheme == "https" else { throw AuthServerLoginError.invalidResponse }
         try AuthServerNavigation.checkGateway(data: data, url: url)
+        if AuthServerReAuthService.isView(url) {
+            let challenge = try AuthServerReAuthService.challenge(from: data, url: url)
+            // The page cannot redirect the caller's target: the original service wins.
+            guard challenge.service == service else { throw AuthServerLoginError.invalidForm }
+            return .reAuthRequired(challenge)
+        }
         if url.host == service.host, (url.port ?? 443) == (service.port ?? 443) {
             try AuthServerNavigation.checkServiceLanding(data: data, url: url)
-            return
+            return .completed
         }
         guard url.host == loginURL.host, url.port == loginURL.port, url.path == loginURL.path else {
             throw AuthServerLoginError.loginNotCompleted
