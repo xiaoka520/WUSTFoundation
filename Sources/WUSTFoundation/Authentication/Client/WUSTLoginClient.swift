@@ -200,6 +200,48 @@ public actor WUSTLoginClient {
         }
     }
 
+    /// Signs in using an existing school passkey binding and a real WebAuthn authenticator.
+    /// The authenticator owns the private key and obtains user verification; WF only exchanges
+    /// the one-time assertion. Apple's associated-domain requirements still apply to the caller.
+    public func loginWithPasskey(
+        binding: AuthServerPasskeyBinding,
+        authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
+    ) async throws -> WUSTLoginResult {
+        try await run(kind: .login, cancelOnCallerCancellation: true) {
+            try await self.performPasskeyLogin(binding: binding, authenticate: authenticate)
+        }
+    }
+
+    private func performPasskeyLogin(
+        binding: AuthServerPasskeyBinding,
+        authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
+    ) async throws -> WUSTLoginResult {
+        clearPendingManualLogin()
+        clearPendingSMSLogin()
+        clearPendingReAuth()
+        clearPendingPasswordPreparation()
+        let expectedVersion = version
+        let candidate = Self.makeSession(configuration: configuration)
+        var retained = false
+        defer { if !retained { candidate.invalidateAndCancel() } }
+        let outcome = try await AuthServerPasskeyService().login(binding: binding, using: candidate, authenticate: authenticate)
+        try checkActive(expectedVersion)
+        try Task.checkCancellation()
+        if case .reAuthRequired(let challenge) = outcome {
+            pendingReAuth = PendingReAuth(id: UUID(), session: candidate, challenge: challenge)
+            retained = true
+            if challenge.availableMethods.contains(.otp),
+               let secret = try? otpSecretStore.load(account: username, host: Self.otpHost) {
+                let id = pendingReAuth!.id
+                _ = try await performSelectOTP(id: id)
+                return try await performOTPSubmit(id: id, secret: secret, persistOnSuccess: false)
+            }
+            throw AuthServerLoginError.reAuthRequired(challenge)
+        }
+        let cookies = candidate.configuration.httpCookieStorage?.cookies ?? []
+        return try await validateUndergraduateWebSession(cookies)
+    }
+
     private func performAuthServerLogin(password: String, maxSliderAttempts: Int,
                                         diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws -> WUSTLoginResult {
         guard !password.isEmpty else { throw AuthServerLoginError.invalidInput }
