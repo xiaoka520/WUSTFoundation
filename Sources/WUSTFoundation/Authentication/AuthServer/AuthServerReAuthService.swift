@@ -483,14 +483,18 @@ public struct AuthServerReAuthService: Sendable {
 
     public enum OTPBindingError: Error, Sendable, Equatable, LocalizedError {
         case noVerificationChannel
-        /// `sendFailed(code)`: the school did not confirm; only a short business code is kept.
+        /// `sendFailed(code)`: the school answered with a non-success `errCode` (digits only).
         case sendFailed(String)
+        /// The answer was not a recognisable binding response (HTTP status, redirect to another
+        /// path, or a body without a numeric `errCode`). Carries the HTTP status for diagnosis.
+        case malformedResponse(httpStatus: Int)
         case codeRejected
         case tokenFailed
         public var errorDescription: String? {
             switch self {
             case .noVerificationChannel: "账号没有可用于 OTP 绑定验证的手机号或邮箱，请联系管理员。"
             case .sendFailed: "学校未确认发送绑定验证码，请稍后重试或使用官方网页。"
+            case .malformedResponse: "学校返回了无法识别的绑定响应，请稍后重试或使用官方网页。"
             case .codeRejected: "绑定验证码错误或已过期。"
             case .tokenFailed: "学校未签发 OTP 绑定二维码，请使用官方网页完成绑定。"
             }
@@ -506,12 +510,16 @@ public struct AuthServerReAuthService: Sendable {
                                            referer: Self.viewURL(challenge), ajax: true)
         let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         let http = try AuthServerLoginService.http(response)
-        guard http.url?.scheme == "https", http.url?.host == Self.host, http.url?.path == Self.otpSendPath,
-              (http.url?.port ?? 443) == 443, data.count < 1_000_000 else { throw AuthServerLoginError.invalidResponse }
-        // Server free text is never surfaced; only a short identifier-like business code is.
+        let finalised = http.url?.scheme == "https" && http.url?.host == Self.host && http.url?.path == Self.otpSendPath
+            && (http.url?.port ?? 443) == 443 && data.count < 1_000_000
+        guard finalised else { throw OTPBindingError.malformedResponse(httpStatus: http.statusCode) }
+        return try Self.parseOTPBindingSendResponse(data, httpStatus: http.statusCode)
+    }
+
+    static func parseOTPBindingSendResponse(_ data: Data, httpStatus: Int = 200) throws -> OTPBindingCodeReceipt {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let code = object["errCode"] as? NSNumber else { throw AuthServerLoginError.invalidResponse }
-        guard code.intValue == 1 else { throw OTPBindingError.sendFailed(AuthServerReAuthRejection.safeCode(code.stringValue)) }
+              let code = otpBindingStatusCode(object["errCode"]) else { throw OTPBindingError.malformedResponse(httpStatus: httpStatus) }
+        guard code == 1 else { throw OTPBindingError.sendFailed(String(code)) }
         return OTPBindingCodeReceipt(resendAfterSeconds: Self.nonNegativeInt(object["data"]))
     }
 
@@ -532,8 +540,8 @@ public struct AuthServerReAuthService: Sendable {
         guard checkHTTP.url?.scheme == "https", checkHTTP.url?.host == Self.host, checkHTTP.url?.path == Self.otpCheckPath,
               (checkHTTP.url?.port ?? 443) == 443, checkData.count < 1_000_000,
               let checkObject = try? JSONSerialization.jsonObject(with: checkData) as? [String: Any],
-              let errCode = checkObject["errCode"] as? NSNumber else { throw AuthServerLoginError.invalidResponse }
-        guard errCode.intValue == 1, let sign = checkObject["data"] as? String, !sign.isEmpty, sign.utf8.count <= 4_096 else {
+              let errCode = Self.otpBindingStatusCode(checkObject["errCode"]) else { throw AuthServerLoginError.invalidResponse }
+        guard errCode == 1, let sign = checkObject["data"] as? String, !sign.isEmpty, sign.utf8.count <= 4_096 else {
             throw OTPBindingError.codeRejected
         }
         // Do not issue a QR for a verification the caller no longer wants.
@@ -546,8 +554,8 @@ public struct AuthServerReAuthService: Sendable {
         guard http.url?.scheme == "https", http.url?.host == Self.host, http.url?.path == Self.otpTokenPath,
               (http.url?.port ?? 443) == 443, data.count < 4_000_000,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let code = object["code"] as? NSNumber else { throw AuthServerLoginError.invalidResponse }
-        guard code.intValue == 1, let inner = object["data"] as? [String: Any],
+              let code = Self.otpBindingStatusCode(object["code"]) else { throw AuthServerLoginError.invalidResponse }
+        guard code == 1, let inner = object["data"] as? [String: Any],
               let otpURL = inner["otpUrl"] as? String, !otpURL.isEmpty else {
             throw OTPBindingError.tokenFailed
         }
@@ -669,6 +677,13 @@ public struct AuthServerReAuthService: Sendable {
         request.setValue("application/x-www-form-urlencoded;charset=UTF-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(encoded.replacingOccurrences(of: "+", with: "%2B").utf8)
         return request
+    }
+
+    // The school's web client accepts both numeric and string status codes for OTP binding.
+    static func otpBindingStatusCode(_ value: Any?) -> Int? {
+        if let text = value as? String { return Int(text.trimmingCharacters(in: .whitespaces)) }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return Int(number.stringValue)
     }
 
     private static func nonNegativeInt(_ value: Any?) -> Int? {
