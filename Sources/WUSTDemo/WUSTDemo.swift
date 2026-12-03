@@ -40,6 +40,9 @@ struct WUSTDemo {
         } catch let error as AuthServerCredentialError {
             log(error.localizedDescription)
             exit(EXIT_FAILURE)
+        } catch let error as AuthServerReAuthError {
+            log(error.localizedDescription)
+            exit(EXIT_FAILURE)
         } catch let error as AuthServerLoginError {
             if case .smsCodeRejected(let code) = error {
                 let safeCode = code.range(of: #"\A[A-Za-z0-9_]{1,32}\z"#, options: .regularExpression) != nil ? code : "UNKNOWN"
@@ -146,7 +149,11 @@ struct WUSTDemo {
             let password: String
             if let saved = savedLogin?.password, !CommandLine.arguments.contains("--prompt-password") { password = saved }
             else { password = try await DemoPasswordInput.read(savingLocally: false) }
-            let result = try await ManualSliderLoginDemo.run(using: client, password: password)
+            // Shows the official slider window first; the password is submitted only after
+            // the server confirmed the gesture. Secondary verification is handled on top.
+            let result = try await DemoReAuthLogin.run(label: "手动滑块登录", client: client) {
+                try await ManualSliderLoginDemo.run(using: client, password: password)
+            }
             guard describe(result) else { return }
             log("手动滑块登录及教务会话检查完成。")
             try await runSessionMenu(client: client, username: username)
@@ -209,7 +216,9 @@ struct WUSTDemo {
                     guard let password else { throw DemoError.missingInput }
                     try await preparation.value
                     log("正在通过新版接口登录，复用已准备的滑块……")
-                    return try await client.loginWithAuthServer(password: password, maxSliderAttempts: 1, diagnostics: diagnostics)
+                    return try await DemoReAuthLogin.run(label: "新版自动登录", client: client) {
+                        try await client.loginWithAuthServer(password: password, maxSliderAttempts: 1, diagnostics: diagnostics)
+                    }
                 } catch {
                     preparation.cancel()
                     await client.cancelAuthServerLoginPreparation()

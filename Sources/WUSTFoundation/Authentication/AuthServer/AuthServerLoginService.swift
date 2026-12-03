@@ -13,6 +13,10 @@ public enum AuthServerLoginError: Error, Sendable, Equatable, LocalizedError {
     /// The response requests the official aTrust verification step. Offer visible official web login.
     case gatewayVerificationRequired
     case smsCodeRejected(String)
+    /// The server demands secondary verification (e.g. off-campus MFA) after a correct
+    /// password. The challenge is only usable inside the session that produced it; use the
+    /// client's `sendReAuthSMSCode` / `submitReAuthCode` to finish it.
+    case reAuthRequired(AuthServerReAuthChallenge)
 
     public var errorDescription: String? {
         switch self {
@@ -24,6 +28,7 @@ public enum AuthServerLoginError: Error, Sendable, Equatable, LocalizedError {
         case .teachingSessionNotEstablished: "教务页面要求返回认证，尚未确认教务会话已建立。"
         case .gatewayVerificationRequired: "学校要求完成 aTrust 验证，请使用官方网页登录。"
         case .smsCodeRejected: "学校未确认短信发送，请稍后重试或使用官方网页登录。"
+        case .reAuthRequired: "学校要求完成二次验证（短信验证码）。"
         }
     }
 
@@ -57,8 +62,10 @@ public struct AuthServerLoginService: Sendable {
         guard !username.isEmpty, !password.isEmpty,
               service.scheme == "https", service.host != nil else { throw AuthServerLoginError.invalidInput }
         let preparation = try await prepare(service: service, using: session, diagnostics: diagnostics)
-        try await login(username: username, password: password, preparation: preparation,
-                        using: session, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics)
+        if case .reAuthRequired(let challenge) = try await login(username: username, password: password, preparation: preparation,
+                                                                   using: session, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics) {
+            throw AuthServerLoginError.reAuthRequired(challenge)
+        }
     }
 
     func prepare(service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
@@ -97,19 +104,23 @@ public struct AuthServerLoginService: Sendable {
                                            html: html, captcha: captcha, createdAt: createdAt)
     }
 
+    /// Submits the password. `.completed` means the service landing was reached; `.reAuthRequired`
+    /// means the server navigated to its secondary-verification view and the same session must
+    /// stay alive to finish it. The public Void `login` throws `AuthServerLoginError.reAuthRequired`
+    /// instead so a challenge is never silently reported as success.
     func login(username: String, password: String, preparation: AuthServerLoginPreparation,
                using session: URLSession, maxSliderAttempts: Int,
                diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?,
-               sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws {
+               sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerPasswordOutcome {
         guard (1...5).contains(maxSliderAttempts) else { throw SliderCaptchaError.invalidAttempts }
         guard !username.isEmpty, !password.isEmpty else { throw AuthServerLoginError.invalidInput }
         try Task.checkCancellation()
         let value: AuthServerLoginPreparation
         if preparation.isFresh() { value = preparation }
         else { value = try await prepare(service: preparation.service, using: session, diagnostics: diagnostics) }
-        guard let html = value.html else { return }
+        guard let html = value.html else { return .completed }
         let submission = try Self.submission(html: html, loginURL: value.loginURL,
-                                             username: username, password: password)
+                                              username: username, password: password)
         _ = try await AuthServerCaptchaService(referer: value.loginURL).solveAndVerify(
             using: session, maxAttempts: maxSliderAttempts, prepared: value.captcha, diagnostics: diagnostics
         )
@@ -118,7 +129,7 @@ public struct AuthServerLoginService: Sendable {
             for: submission, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
         )
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completedResponse, body: data, diagnostics: sessionDiagnostics)
-        try AuthServerPasswordResponse.validate(data: data, response: completedResponse, loginURL: value.loginURL, service: value.service)
+        return try AuthServerPasswordResponse.resolve(data: data, response: completedResponse, loginURL: value.loginURL, service: value.service)
     }
 
     func prepareManualLogin(service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
@@ -146,18 +157,19 @@ public struct AuthServerLoginService: Sendable {
     }
 
     /// Called only by a manual session after its real user gesture was accepted by the server.
+    /// Returns `.reAuthRequired` when the server demands secondary verification.
     func submitManuallyVerifiedLogin(username: String, password: String,
-                                     preparation: ManualAuthServerLoginPreparation,
-                                     using session: URLSession,
-                                     sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws {
+                                      preparation: ManualAuthServerLoginPreparation,
+                                      using session: URLSession,
+                                      sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerPasswordOutcome {
         guard !username.isEmpty, !password.isEmpty else { throw AuthServerLoginError.invalidInput }
         try Task.checkCancellation()
-        guard let html = preparation.html else { return }
+        guard let html = preparation.html else { return .completed }
         let request = try Self.submission(html: html, loginURL: preparation.loginURL, username: username, password: password)
         let (data, response) = try await session.data(for: request,
             delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
-        try AuthServerPasswordResponse.validate(data: data, response: response, loginURL: preparation.loginURL, service: preparation.service)
+        return try AuthServerPasswordResponse.resolve(data: data, response: response, loginURL: preparation.loginURL, service: preparation.service)
     }
 
     static func submission(html: String, loginURL: URL, username: String, password: String) throws -> URLRequest {

@@ -1,0 +1,228 @@
+import Foundation
+import Testing
+@testable import WUSTFoundation
+
+/// Compact synthetic chain for password → reAuth → SMS → CAS follow-up. Nothing contacts the
+/// school or sends an SMS. Clients use `allowsIPv6: true` to avoid the IPv4 loopback listener.
+private final class ReAuthServer: @unchecked Sendable {
+    static let shared = ReAuthServer()
+    let lock = NSLock()
+    struct Scenario {
+        var submitCode = "success"
+        var sendResponse = #"{"res":"success","codeTime":60,"mobile":"138****0000"}"#
+        var passwordNeedsReAuth = true
+        var requests: [String] = []   // "METHOD path"
+        var bodies: [String: [String: String]] = [:]
+    }
+    var scenario = Scenario()
+    func reset() { lock.lock(); scenario = Scenario(); lock.unlock() }
+    func setSubmitCode(_ code: String) { lock.lock(); scenario.submitCode = code; lock.unlock() }
+    func requests() -> [String] { lock.lock(); defer { lock.unlock() }; return scenario.requests }
+    func body(_ path: String) -> [String: String]? { lock.lock(); defer { lock.unlock() }; return scenario.bodies[path] }
+
+    static let service = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
+    static let view = URL(string: "https://auth.wust.edu.cn/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true&service=https%3A%2F%2Fbkjx.wust.edu.cn%2Fjsxsd%2F")!
+    static let loginURL = URL(string: "https://auth.wust.edu.cn/authserver/login?service=https%3A%2F%2Fbkjx.wust.edu.cn%2Fjsxsd%2F")!
+
+    /// Structure of the public reAuthLoginView page with fictional values (id 100000000000).
+    static let page = """
+    <html><head><script>
+    var reAuthParams = {
+      "isSleepAccount":"1", "reAuthType":"4", "isMultifactor":"true", "ipAnomaly":0,
+      "service":"https:\\/\\/bkjx.wust.edu.cn\\/jsxsd\\/", "reAuthUserId":"100000000000",
+      "pwdEncryptSalt":"0000000000000000" };
+    </script></head><body>
+    <div class="reauth-tab-item" data-type="4" data-name="企业微信验证码"></div>
+    <div class="reauth-tab-item" data-type="10" data-name="安全令牌OTP"></div>
+    <a class="reauth-tab-more-item" id="3" data-name="短信验证码"></a>
+    <input id="username" name="username" value="李四 138****0000" disabled>
+    <input id="dynamicCode" name="dynamicCode"><button onclick="sendDynamicCodeByPhone(this)">获取验证码</button>
+    </body></html>
+    """
+    static let loginForm = """
+    <form id="pwdFromId" action="/authserver/login" method="post">
+    <input id="pwdEncryptSalt" type="hidden" value="0123456789abcdef">
+    <input name="execution" type="hidden" value="fixture-execution">
+    <input name="_eventId" type="hidden" value="submit"></form>
+    """
+}
+
+private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        var captured = request
+        if captured.httpBody == nil, let stream = captured.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var data = Data(); var buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count == 0 { break }
+                guard count > 0 else { client?.urlProtocol(self, didFailWithError: URLError(.cannotDecodeRawData)); return }
+                data.append(contentsOf: buffer.prefix(count))
+            }
+            captured.httpBody = data
+        }
+        let server = ReAuthServer.shared
+        guard let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
+        server.lock.lock()
+        let scenario = server.scenario
+        server.scenario.requests.append("\(request.httpMethod ?? "GET") \(url.path)")
+        if let body = captured.httpBody, !body.isEmpty {
+            var components = URLComponents(); components.percentEncodedQuery = String(decoding: body, as: UTF8.self)
+            server.scenario.bodies[url.path] = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        }
+        server.lock.unlock()
+
+        var finalURL = url
+        var data = Data()
+        var headers: [String: String]? = nil
+        switch (url.path, request.httpMethod) {
+        case ("/authserver/login", "GET"):
+            // The CAS follow-up is the GET whose Referer is the reAuth view (per reAuth.js).
+            if request.value(forHTTPHeaderField: "Referer")?.contains("reAuthLoginView.do") == true {
+                // CAS follow-up after an accepted reAuthSubmit: land on the original service.
+                finalURL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/?ticket=synthetic")!
+                data = Data("<html>jsxsd landing</html>".utf8)
+                headers = ["Set-Cookie": "JSESSIONID=synthetic-mfa-session; Domain=bkjx.wust.edu.cn; Path=/jsxsd/"]
+            } else { data = Data(ReAuthServer.loginForm.utf8) }
+        case ("/authserver/login", "POST"):
+            finalURL = ReAuthServer.view
+            data = Data(ReAuthServer.page.utf8)
+        case ("/authserver/common/openSliderCaptcha.htl", _):
+            let challenge = try! SliderCaptchaTests.challenge()
+            data = try! JSONSerialization.data(withJSONObject: ["bigImage": challenge.bigImage, "smallImage": challenge.smallImage,
+                "tagWidth": challenge.tagWidth, "yHeight": challenge.yHeight])
+        case ("/authserver/common/verifySliderCaptcha.htl", _): data = Data(#"{"errorCode":1}"#.utf8)
+        case ("/authserver/reAuthCheck/changeReAuthType.do", _): data = Data(#"{"code":1,"data":{"reAuthType":"3"}}"#.utf8)
+        case ("/authserver/dynamicCode/getDynamicCodeByReauth.do", _): data = Data(scenario.sendResponse.utf8)
+        case ("/authserver/reAuthCheck/reAuthSubmit.do", _): data = Data("{\"code\":\"\(scenario.submitCode)\"}".utf8)
+        default:
+            if let (response, body, _) = try? LoginTestServer.shared.response(captured), response.url?.host == url.host {
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: body)
+                client?.urlProtocolDidFinishLoading(self)
+            } else { client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)) }
+            return
+        }
+        let response = HTTPURLResponse(url: finalURL, statusCode: 200, httpVersion: nil, headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private func reAuthClient() throws -> WUSTLoginClient {
+    ReAuthServer.shared.reset()
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [ReAuthProtocol.self]
+    // Synthetic URLProtocol responses carry no main-document URL, so the default accept policy
+    // would drop the teaching Set-Cookie; accept all for this fixture only.
+    configuration.httpCookieAcceptPolicy = .always
+    return try WUSTLoginClient(username: "100000000000", sessionConfiguration: configuration, allowsIPv6: true)
+}
+
+/// Drives the password login until the server demands secondary verification.
+private func reachChallenge(_ client: WUSTLoginClient) async throws -> AuthServerReAuthChallenge {
+    do {
+        _ = try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
+    } catch AuthServerLoginError.reAuthRequired(let challenge) { return challenge }
+    throw URLError(.badServerResponse)
+}
+
+@Suite(.serialized)
+struct AuthServerReAuthTests {
+    init() { ReAuthServer.shared.reset() }
+
+    @Test func pageIsRecognisedAndKeepsTheCallersTarget() throws {
+        #expect(AuthServerReAuthService.isMultifactorView(ReAuthServer.view))
+        // Only the real server navigation counts; the login page with the same flag does not.
+        #expect(!AuthServerReAuthService.isMultifactorView(URL(string: "https://auth.wust.edu.cn/authserver/login?isMultifactor=true")!))
+        #expect(!AuthServerReAuthService.isMultifactorView(URL(string: "https://auth.wust.edu.cn.evil.invalid/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true")!))
+        let challenge = try AuthServerReAuthService.challenge(from: Data(ReAuthServer.page.utf8), url: ReAuthServer.view)
+        #expect(challenge.service == ReAuthServer.service)
+        #expect(challenge.currentMethod == .weCom)
+        #expect(challenge.availableMethods == [.weCom, .otp, .sms])
+        #expect(challenge.accountHint == "李四 138****0000")
+        // A page naming another service cannot redirect the caller's target.
+        let swapped = ReAuthServer.page.replacingOccurrences(of: "bkjx.wust.edu.cn", with: "evil.invalid")
+        #expect(throws: AuthServerLoginError.invalidForm) {
+            _ = try AuthServerPasswordResponse.resolve(data: Data(swapped.utf8),
+                response: HTTPURLResponse(url: ReAuthServer.view, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                loginURL: ReAuthServer.loginURL, service: ReAuthServer.service)
+        }
+    }
+
+    @Test func sendAndSubmitMatchThePublicScriptThenResumeTheOriginalLogin() async throws {
+        let client = try reAuthClient()
+        ReAuthServer.shared.setSubmitCode("success")
+        let challenge = try await reachChallenge(client)
+        #expect(await client.pendingReAuthChallenge == challenge)
+        let sending = try await client.sendReAuthSMSCode()
+        guard case .sent(let receipt) = sending else { Issue.record("Expected a sent receipt"); return }
+        #expect(receipt.resendAfterSeconds == 60)
+        // The page opened on WeCom: the server switched to SMS before sending.
+        #expect(await client.pendingReAuthChallenge?.currentMethod == .sms)
+        let paths = ReAuthServer.shared.requests()
+        #expect(paths.suffix(2) == ["POST /authserver/reAuthCheck/changeReAuthType.do", "POST /authserver/dynamicCode/getDynamicCodeByReauth.do"])
+        #expect(ReAuthServer.shared.body("/authserver/reAuthCheck/changeReAuthType.do") == ["isMultifactor": "true", "reAuthType": "3", "service": "https://bkjx.wust.edu.cn/jsxsd/"])
+        #expect(ReAuthServer.shared.body("/authserver/dynamicCode/getDynamicCodeByReauth.do") == ["userName": "100000000000", "authCodeTypeName": "reAuthDynamicCodeType"])
+        // An accepted submit continues the *original* login: CAS follow-up, then the regular
+        // business-session validation. Synthetic URLProtocol cookies are not stored on this
+        // toolchain, so validation stops at its first cookie read; the request chain below is
+        // the observable contract. (Real-network acceptance was verified manually.)
+        do {
+            _ = try await client.submitReAuthCode("123456")
+            Issue.record("Synthetic fixture cannot store teaching cookies; expected the cookie check")
+        } catch UndergraduateAuthServiceError.teachingCookieNotReceived {}
+        let after = ReAuthServer.shared.requests()
+        #expect(after.contains("POST /authserver/reAuthCheck/reAuthSubmit.do"))
+        let submitIndex = after.firstIndex(of: "POST /authserver/reAuthCheck/reAuthSubmit.do")!
+        #expect(after.lastIndex(of: "GET /authserver/login")! > submitIndex)
+        let expected = ["service": "https://bkjx.wust.edu.cn/jsxsd/", "reAuthType": "3", "isMultifactor": "true",
+                        "password": "", "dynamicCode": "123456", "uuid": "", "answer1": "", "answer2": "", "otpCode": ""]
+        #expect(ReAuthServer.shared.body("/authserver/reAuthCheck/reAuthSubmit.do") == expected)
+    }
+
+    @Test func wrongCodeStaysPendingAndCancellationDoesNotReviveTheLogin() async throws {
+        let client = try reAuthClient()
+        ReAuthServer.shared.setSubmitCode("reAuth_failed")
+        _ = try await reachChallenge(client)
+        _ = try await client.sendReAuthSMSCode()
+        // reAuth_failed: same challenge stays pending so the App can retry.
+        await #expect(throws: AuthServerReAuthError.rejected(.invalidCode)) {
+            _ = try await client.submitReAuthCode("000000")
+        }
+        #expect(await client.pendingReAuthChallenge != nil)
+        #expect(ReAuthServer.shared.requests().filter { $0 == "GET /authserver/login" }.count == 1)
+        // Cancellation discards the session; a later submit cannot resume, let alone authenticate.
+        await client.cancelReAuthLogin()
+        #expect(await client.pendingReAuthChallenge == nil)
+        await #expect(throws: WUSTLoginClientError.verificationNotPending) {
+            _ = try await client.submitReAuthCode("123456")
+        }
+        #expect(!isAuthenticated(try await client.ensureSession()))
+        // Logout clears it the same way.
+        _ = try await reachChallenge(client)
+        try await client.logout()
+        #expect(await client.pendingReAuthChallenge == nil)
+    }
+
+    @Test func unauthorisedAndMalformedAnswersFailClosed() async throws {
+        // reAuth_unauthorized: the server forgot the challenge; it is dropped for restart.
+        let client = try reAuthClient()
+        ReAuthServer.shared.setSubmitCode("reAuth_unauthorized")
+        _ = try await reachChallenge(client)
+        _ = try await client.sendReAuthSMSCode()
+        await #expect(throws: AuthServerReAuthError.rejected(.unauthorized)) {
+            _ = try await client.submitReAuthCode("123456")
+        }
+        #expect(await client.pendingReAuthChallenge == nil)
+        #expect(ReAuthServer.shared.requests().filter { $0 == "GET /authserver/login" }.count == 1)
+        // Empty / malformed answers are never acceptance.
+        for body in ["{}", #"{"code":""}"#, #"{"msg":"ok"}"#, #"{"code":1}"#, "not json"] {
+            #expect(throws: AuthServerLoginError.invalidResponse) { try AuthServerReAuthService.submitAnswerCode(Data(body.utf8)) }
+        }
+    }
+}

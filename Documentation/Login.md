@@ -1,6 +1,6 @@
 # 登录与会话接入
 
-更新：2026-11-28。学校登录入口统一使用 `/authserver/login`。旧 `/lyuapServer` 登录、RSA 密码编码、TGT 存取与换票、旧短信二次验证及 aTrust 自动认证链路已移除。算术验证码的 `VisionCaptchaSolver` 保留为独立图片识别工具，不参与新版登录。
+更新：2026-12-03。新增校外网络短信/企业微信二次验证。学校登录入口统一使用 `/authserver/login`。旧 `/lyuapServer` 登录、RSA 密码编码、TGT 存取与换票、旧短信二次验证及 aTrust 自动认证链路已移除。算术验证码的 `VisionCaptchaSolver` 保留为独立图片识别工具，不参与新版登录。
 
 ## 创建 client
 
@@ -137,6 +137,71 @@ macOS Demo 的入口运行 AppKit 事件循环，异步登录任务在循环内�
 
 只有可信登录响应中指定错误区域的明确凭据拒绝文本才会触发该类型。验证码错误、账号锁定、密码过期、额外认证、未知页面和网络错误不会被归类为密码错误；未知的登录失败仍保留 `loginNotCompleted`。库不自动重新提交密码，Demo 也单独打印凭据错误提示。错误消息不附带账号、密码或原始响应内容。
 
+## 校外网络的短信 / 企业微信二次验证
+
+密码正确后，若学校服务器实际导航到 `https://auth.wust.edu.cn/authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true&service=…`（页面文案"你本次为校外IP登录…需完成多因子校验"），密码登录接口抛出 **`AuthServerLoginError.reAuthRequired(challenge)`**。这是与密码错误（`AuthServerCredentialError`）和泛化的 `loginNotCompleted` 不同的可恢复状态；库不做本地网络探测，只认服务器响应。挑战只在其产生的同一 client 内有效，不保存密码。
+
+```swift
+do {
+    let result = try await client.loginWithAuthServer(password: password)
+} catch AuthServerLoginError.reAuthRequired(let challenge) {
+    // challenge.availableMethods / currentMethod / accountHint 用于展示。
+    // 由用户明确选择并确认后发送（短信或企业微信验证码），库不会自动发送：
+    let sending = try await client.sendReAuthSMSCode()      // 或 client.sendReAuthWeComCode()
+    // sending: .sent(receipt) / .cooldown(seconds)
+    let result = try await client.submitReAuthCode(code)     // 错码抛 AuthServerReAuthError.rejected(.invalidCode)，可重试
+}
+```
+
+短信为 `reAuthType=3`（`authCodeTypeName=reAuthDynamicCodeType`），企业微信验证码为 `reAuthType=4`（`reAuthWChatDynamicCodeType`），均通过 `/authserver/dynamicCode/getDynamicCodeByReauth.do` 发送、`/authserver/reAuthCheck/reAuthSubmit.do` 提交，接收账号为页面的 `reAuthUserId`。若页面当前方式不是所选方式，库先调用 `/authserver/reAuthCheck/changeReAuthType.do` 切换，并更新 `client.pendingReAuthChallenge`。这只是**二次验证**，不是企业微信扫码登录；OTP、人脸、安全令牌等方式暂不支持，挑战中会列出并由 App 引导官方网页登录。
+
+提交被服务器接受后，库按官方脚本继续 `GET /authserver/login?service=原service` 完成票据签发，再沿用教务会话与学生信息页面校验，通过后才返回 `.authenticated`；服务器 JSON 本身不算成功。`reAuth_unauthorized`/过期会丢弃挑战需重新登录；未知业务码只有在真实落到目标 service 时才视为通过。
+
+| API | 说明 |
+|---|---|
+| `client.pendingReAuthChallenge` | 当前待验证挑战，nil 表示没有 |
+| `client.sendReAuthSMSCode()` / `sendReAuthWeComCode()` | 发送一次验证码；`.cooldown` 表示冷却中，已收到的码仍可提交 |
+| `client.submitReAuthCode(_:)` | 提交；错码保持待验证可重试，成功恢复原登录 |
+| `await client.cancelReAuthLogin()` | 放弃验证并丢弃会话；之后的提交抛 `verificationNotPending` |
+
+开始新的密码/短信/手动滑块登录、`logout()`、`cancelReAuthLogin()` 都会清理待验证状态；`AuthServerReAuthError` 实现 `LocalizedError`。Demo 菜单 4 / 6 在出现挑战时提示选择短信或企业微信，输入 `y` 才发送。
+
+## 安全令牌 OTP 二次验证
+
+优先级 **OTP > 短信 > 企业微信**。`loginWithAuthServer` / `loginWithManualAuthServer` 遇到二次验证且本机已有确认过的 OTP 令牌、学校开放 OTP 时，**库内自动选择 OTP 并验证**：成功直接返回 `.authenticated`；失败保留挑战与令牌并抛 `WUSTLoginClient.OTPVerificationError`（`.rejectedByServer` / `.attemptsExhausted`），App 再用同一 client 调 `sendReAuthSMSCode()`/`sendReAuthWeComCode()` 回退，期间不会自动发送任何消息。手动验证用 `submitReAuthOTPCode()`（`otpCode` 字段，不是 `dynamicCode`），通过后同样走 CAS 续接与教务会话校验。库不判断也不展示学校侧"已绑定/未绑定"状态（学校页面本身不区分，且该判断不可靠）；本机没有令牌时可直接绑定新令牌或导入已有令牌，有令牌时直接验证。
+
+```swift
+// 切换到 OTP（不发任何码），获取绑定验证渠道（maskedPhone/maskedEmail）与服务器时钟（serverTime/receivedAt → clockOffset）
+let binding = try await client.selectOTPMethod()
+// 绑定新令牌：用户明确确认后发送绑定验证码（短信默认，可选邮箱），再校验并取回二维码图像
+let receipt = try await client.sendOTPBindingCode(channel: .phone)
+let qrImage = try await client.fetchOTPBindingQRCode(code: smsCode, channel: .phone)   // JPEG Data，敏感
+// 导入：二维码图像数据 或 用户粘贴的 otpauth 链接 / 学校二维码链接文本；仅内存暂存
+_ = try await client.importOTP(.qrImage(qrImage))      // 或 .uri(link)
+// 用户先在外部验证器保存，再输入验证器当前六位码：本地按同参数生成（±1 时隙容忍时钟偏差）核对，
+// 一致后再用"当前时刻"码提交学校；只有学校接受才写入存储，失败/取消不保存、不覆盖已有令牌。
+let result = try await client.confirmOTPImport(code: sixDigits)
+// 之后每次：已保存令牌自动验证（每次挑战最多 3 次，超出抛 OTPVerificationError.attemptsExhausted）
+let result = try await client.submitReAuthOTPCode()
+// 存在状态 / 删除（与 logout 清会话分开；logout 不删除令牌）
+client.otpStatus()          // .notConfigured / .configured(issuer:accountLabel:)
+try client.deleteOTPSecret()
+```
+
+**存储**：默认 `KeychainOTPSecretStore`，服务名 `WUSTFoundation.OTP.auth.wust.edu.cn`，按账号隔离，`AfterFirstUnlockThisDeviceOnly`、不随 iCloud 同步；以紧凑二进制保存种子与参数，不保存完整 URI。可通过 `WUSTLoginClient(username:…, otpSecretStore:)` 注入 `OTPSecretStore` 协议实现（预览/测试用 `InMemoryOTPSecretStore`）。种子不进入源码、UserDefaults、JSON 或日志；`OTPSecret` 的 description/debug 已脱敏，诊断不记录二维码载荷与动态码。
+
+**接口依据（公开 reAuth.js）**：`/otp/getDynamicCodeByReAuthOtp.do`（`showPhoneOrEmail=phone|email`，`errCode==1` 为成功，`data` 为冷却秒数）→ `/otp/checkDynamicCodeByReAuthOtp.do`（`checkPhoneCode`、`showPhoneOrEmail`，`errCode==1` 时 `data` 为签名）→ `/otp/getOtpToken.do`（`otpSign`，`code==1` 时 `data.otpUrl` 为 base64 JPEG 二维码）。提交走 `reAuthSubmit.do`，`reAuthType=10`、`otpCode` 六位。
+
+**二维码载荷格式**：学校仅提供 JPEG 图像，公开脚本没有说明其文本格式。库用 Vision 解码图像后按 **fail-closed** 解析：标准 `otpauth://` 直接读取参数；非标准文本只在自身携带 `secret=/period=/digits=` 等参数时接受；否则抛 `OTPQRCodeError.unsupportedPayload`，不猜格式、不请求任何远程 URL、不执行链接中的脚本。算法参数按公开资料（数盾 OTP：30 秒、6 位）默认 SHA-1，URI 另有说明则以 URI 为准；本地六位码核对保证导入参数与用户验证器一致后才提交学校。
+
+**已核实**：绑定二维码载荷为**标准 `otpauth://totp/<标签>?secret=<32 位 base32>&issuer=<6 字符>`**，无 digits/period/algorithm，即 RFC 6238 默认（6 位 / 30 s / HMAC-SHA1），与库默认一致（对用户提供的截图只做了结构解析：scheme/host/字段名/长度，未读取、保存或输出密钥）。TOTP 用 RFC 6238 向量验证；绑定三步与提交字段来自公开脚本。
+
+**时钟**：选择 OTP 时，库按公开 reAuth.js 调用页面自身使用的 `POST /authserver/systemTime`（同会话、同操作门；`data.systemTime`，`yyyy-MM-dd HH:mm:ss`，固定 Asia/Shanghai），用请求起止中点估计 `OTPBindingState.clockOffset`；该接口不可用时退回 `changeReAuthType` 响应中的 `systemTime`，再不可用则 `clockOffset == nil`（使用本地时钟，App 不应声称已校时）。本地确认与提交共用该偏移，本地六位码核对与提交学校的码都基于同一修正时刻（本地核对另容忍 ±1 时隙）。页面提示手机与服务器误差超过 30 s 会失败，这由用户验证器的时钟决定，库不声称能纠正外部设备。
+
+**互斥与取消**：`selectOTPMethod` / `sendOTPBindingCode` / `fetchOTPBindingQRCode` / `confirmOTPImport` / `submitReAuthOTPCode` 全部经过 client 的登录操作门（与密码/短信路径同一把锁），并发调用抛 `operationInProgress`；每个网络步骤前后校验挑战 id 与 generation，`logout()`/`cancelReAuthLogin()` 之后不能恢复登录；学校校验绑定码与签发二维码之间也检查取消，避免取消后继续签发。
+
+真实绑定、发送验证码、提交 OTP 均留给用户在 Demo 联调。
+
 ## 新版手机号短信登录
 
 ```swift
@@ -219,6 +284,13 @@ try await client.logout()
 | `.invalidForm`、`.invalidResponse` | 官网结构或响应变化，保留错误类别供排查 |
 | `.loginNotCompleted` | 认证页面仍要求交互，不展示登录成功 |
 | `.smsCodeRejected(code)` | 学校未确认发送短信；按安全业务码提示，不自动重发 |
+| `.reAuthRequired(challenge)` | 需要二次验证；调用 `sendReAuthSMSCode()`/`sendReAuthWeComCode()` 与 `submitReAuthCode`，见上文 |
+| `AuthServerReAuthError` | 二次验证未发送/被拒/过期/方式不可用；`.rejected(.invalidCode)` 可重试 |
+| `AuthServerReAuthService.OTPBindingError` | OTP 绑定验证码未发送/错误、学校未签发二维码、无可用手机号或邮箱 |
+| `WUSTLoginClient.OTPConfirmationError.localMismatch` | 用户输入的六位码与导入令牌不一致，令牌未保存 |
+| `WUSTLoginClient.OTPVerificationError` | 已保存 OTP 未通过（`.attemptsExhausted` / `.rejectedByServer`），令牌保留，可回退短信 |
+| `OTPImportError` / `OTPQRCodeError` | 链接或二维码不是可识别的令牌格式（`.unsupportedPayload`）、关键参数重复或畸形（`.invalidParameters`） |
+| `WUSTLoginClient.OTPConfirmationError.unsupportedDigits` | 导入的令牌不是学校接受的 6 位 |
 | `SliderCaptchaError` | 识别、校验或重试额度未完成；可提供官方网页登录 |
 | `WUSTLoginClientError.notAuthenticated` | 展示登录入口 |
 | `.studentIDMismatch` | 为兼容旧调用保留，当前客户端已取消学号比对，不再抛出此错误 |
