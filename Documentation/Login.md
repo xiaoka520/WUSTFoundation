@@ -427,3 +427,27 @@ let dualStackClient = try WUSTLoginClient(username: account, allowsIPv6: true)
 macOS App 若启用了 App Sandbox，需要同时具备 `com.apple.security.network.client` 与 `com.apple.security.network.server`（仅用于回环监听）；启动失败抛出 `WUSTNetworkError.ipv4TransportUnavailable`。iOS 继续使用正常网络权限。纯 IPv6 网络下禁用 IPv6可能无法连接，调用方可显式开启上述开关。
 
 临时的 transport metrics、IP 地址族探测、匿名传输日志及 `bodyPreview` 兼容属性已移除。保留基础脱敏会话诊断、错误分类、会话校验与官方网页登录兜底。
+
+## 通行密钥（学校“生物识别登录”）
+
+`loginWithPasskey(binding:authenticate:)` 接入学校 `fido.js` 的真实链路：获取登录表单和同会话挑战 → 调用宿主提供的 WebAuthn 认证器 → POST `cllt=fidoLogin` 表单 → 原有教务会话及账号校验。私钥始终由认证器管理，WF 不获取、导出或存储私钥，也不会用本地 Face ID 解锁代替学校验证。
+
+```swift
+let binding = AuthServerPasskeyBinding(
+    userID: existingSchoolBinding.userID,
+    deviceID: existingSchoolBinding.deviceID
+)
+let result = try await client.loginWithPasskey(binding: binding) { request in
+    // 宿主在系统/受支持的认证器中完成用户验证，返回本次挑战的真实签名。
+    // 必须使用 request.challenge、relyingPartyID 和 allowedCredentialIDs，要求用户验证。
+    try await authenticator.assert(request)
+}
+```
+
+此示例中的 `existingSchoolBinding` 和 `authenticator` 由宿主提供，不是 WF 的全局对象。学校浏览器绑定标识分别对应官方来源 localStorage 的 `anonbiometricsu` / `anonbiometricsd`；它们不是私钥，且前者不应擅自用学号代替。WF 不读取 Safari 数据，也不自动新建/覆盖学校通行密钥。绑定应由用户在学校官方页面完成。
+
+回调接收 `AuthServerPasskeyRequest`，返回 `AuthServerPasskeyAssertion`（credentialID、authenticatorData、clientDataJSON、signature 和可选 userHandle）。WF 检查挑战、官方 origin、RP、凭证范围及用户存在/验证标志；学校负责验证签名、凭证归属和重放。取消可传播 `CancellationError`；整个过程复用登录操作门，退出后不会采用迟到结果。若学校仍要求二次验证，抛出原有 `reAuthRequired`，在同一 client 继续 OTP / 短信 / 企业微信；本机 OTP 可用时仍优先尝试。
+
+**Apple 接入限制**：上述协议回调不授予宿主使用学校域名凭据的权限。Apple 原生 AuthenticationServices 和普通 WKWebView 使用学校通行密钥仍要求学校域名的 `webcredentials` 关联授权。仅在 App 中添加 entitlement、转发 challenge 或修改 origin 不能代替学校授权。学校未授权五颗蛋前，不能把本接口宣传为已经可用的原生 Face ID / Touch ID 登录，也不能宣称后台静默验证；可由用户在 Safari 官方来源使用现有通行密钥，但 Safari 的 Cookie 不会因此自动成为 App 会话。
+
+协议来源：学校公开的 `/authserver/wustTheme/static/web/js/fido.js?v=20260821.152009`，`startAssertion` 和 `finishAssertion`。当前仅验证了协议构造、输入校验与编译；真实通行密钥登录尚未联调。Apple 要求见 [Supporting passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys)。
