@@ -1,0 +1,73 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import WUSTFoundation
+
+struct AuthServerPasskeyTests {
+    private func context(rp: String = "auth.wust.edu.cn") throws -> AuthServerPasskeyService.Context {
+        let object: [String: Any] = ["result": ["request": ["requestId": "synthetic-request",
+            "sessionToken": "synthetic-token", "publicKeyCredentialRequestOptions": [
+                "challenge": AuthServerPasskeyService.encode(Data(repeating: 1, count: 32)), "rpId": rp,
+                "allowCredentials": [["type": "public-key", "id": "AQID"]], "timeout": 60_000]]]]
+        return try AuthServerPasskeyService.parseRequest(JSONSerialization.data(withJSONObject: object))
+    }
+
+    @Test func validatesChallengeOriginAndUserVerification() throws {
+        let request = try context().options
+        func assertion(origin: String = "https://auth.wust.edu.cn", challenge: Data? = nil,
+                       flags: UInt8 = 5) throws -> AuthServerPasskeyAssertion {
+            let client: [String: Any] = ["type": "webauthn.get", "origin": origin,
+                "challenge": AuthServerPasskeyService.encode(challenge ?? request.challenge), "crossOrigin": false]
+            var auth = Data(SHA256.hash(data: Data(request.relyingPartyID.utf8)))
+            auth.append(flags)
+            auth.append(contentsOf: [0, 0, 0, 0])
+            return AuthServerPasskeyAssertion(credentialID: Data([1, 2, 3]), authenticatorData: auth,
+                clientDataJSON: try JSONSerialization.data(withJSONObject: client), signature: Data([1]))
+        }
+        let valid = try assertion()
+        try AuthServerPasskeyService.validate(valid, for: request)
+        let submission = try AuthServerPasskeyService.submission(valid, context: context(),
+            fields: ["cllt": "fidoLogin", "execution": "e1s1", "_eventId": "submit"],
+            binding: AuthServerPasskeyBinding(userID: "synthetic-user", deviceID: "synthetic-device"),
+            loginURL: URL(string: "https://auth.wust.edu.cn/authserver/login")!)
+        var form = URLComponents()
+        form.percentEncodedQuery = String(decoding: submission.httpBody!, as: UTF8.self)
+        let fields = Dictionary(uniqueKeysWithValues: form.queryItems!.map { ($0.name, $0.value!) })
+        #expect(fields["cllt"] == "fidoLogin")
+        #expect(fields["username"] == "synthetic-user")
+        let envelope = try JSONSerialization.jsonObject(with: Data(fields["responseJson"]!.utf8)) as! [String: Any]
+        #expect(envelope["requestId"] as? String == "synthetic-request")
+        #expect(envelope["sessionToken"] as? String == "synthetic-token")
+        let credential = envelope["credential"] as! [String: Any]
+        #expect(credential["id"] as? String == "AQID")
+        let response = credential["response"] as! [String: Any]
+        #expect(response["userHandle"] is NSNull)
+        for invalid in [try assertion(origin: "https://example.com"),
+                        try assertion(challenge: Data(repeating: 2, count: 32)), try assertion(flags: 1)] {
+            #expect(throws: AuthServerPasskeyError.invalidAssertion) {
+                try AuthServerPasskeyService.validate(invalid, for: request)
+            }
+        }
+        #expect(throws: AuthServerPasskeyError.invalidResponse) { try context(rp: "example.com") }
+    }
+
+    @Test func buildsOfficialFidoFormWithoutPassword() throws {
+        let loginURL = URL(string: "https://auth.wust.edu.cn/authserver/login?service=example")!
+        let fields = try AuthServerPasskeyService.formFields(html: """
+        <div id="fidoLoginDiv"><form method="post" action="/authserver/login">
+        <input type="hidden" name="execution" value="e1s1">
+        <input type="hidden" name="cllt" value="fidoLogin">
+        <input type="hidden" name="_eventId" value="submit">
+        <input type="hidden" name="dllt" value="generalLogin">
+        <input type="hidden" name="password" value="must-not-submit">
+        </form></div>
+        """, loginURL: loginURL)
+        #expect(fields["password"] == nil)
+        #expect(fields["cllt"] == "fidoLogin")
+        #expect(throws: AuthServerPasskeyError.unavailable) {
+            try AuthServerPasskeyService.formFields(html: "<form id='pwdFromId'></form>", loginURL: loginURL)
+        }
+        #expect(String(describing: AuthServerPasskeyBinding(userID: "secret-user", deviceID: "secret-device"))
+            == "AuthServerPasskeyBinding(<redacted>)")
+    }
+}
