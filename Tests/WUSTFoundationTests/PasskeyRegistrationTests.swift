@@ -14,6 +14,8 @@ private final class RegistrationServer: @unchecked Sendable {
         var finishStatus = 200
         var disconnectOnFinish = false
         var deleteCode = "0"
+        var listedDevice = "saved-device"
+        var listedOwner: String? = "personal-center-owner"
         var foreignRP = false
         var expired = false
         var requests: [URLRequest] = []
@@ -61,6 +63,10 @@ private final class RegistrationServer: @unchecked Sendable {
                 object["code"] = state.verifyCode
                 if state.verifyCode == "0" { state.verified = true }
             case "/personalInfo/captcha/checkCode": image = true
+            case "/personalInfo/accountSecurity/queryAllDevices":
+                var row = ["id": state.listedDevice]
+                row["userId"] = state.listedOwner
+                object["datas"] = [row]
             case "/personalInfo/accountSecurity/deleteDevice":
                 object["code"] = state.deleteCode
             case "/personalInfo/accountSecurity/startRegister":
@@ -159,11 +165,24 @@ struct PasskeyRegistrationTests {
         let request = try #require(server.requests("deleteDevice").first)
         let body = try #require(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
         #expect(body["id"] as? String == "saved-device")
-        #expect(body["response"] as? String == "saved-user")
+        #expect(body["response"] as? String == "personal-center-owner")
         #expect(server.requests("startRegister").isEmpty)
         let ua = try #require(request.value(forHTTPHeaderField: "User-Agent"))
         #expect(ua.hasPrefix("FiveEggs/"))
         #expect(server.requests("isUserRecheckNecessary").allSatisfy { $0.value(forHTTPHeaderField: "User-Agent") == ua })
+    }
+
+    @Test func missingDeviceOrMissingOwnerNeverSendsDeletion() async throws {
+        let server = RegistrationServer.shared
+        let binding = AuthServerPasskeyBinding(userID: "login-handle", deviceID: "saved-device")
+        server.reset { $0.needsVerification = false; $0.listedDevice = "another-device" }
+        let missing = try registration()
+        await #expect(throws: PasskeyRegistrationError.deviceNotFound) { try await missing.remove(binding: binding) }
+        #expect(server.requests("deleteDevice").isEmpty)
+        server.reset { $0.needsVerification = false; $0.listedOwner = nil }
+        let noOwner = try registration()
+        await #expect(throws: PasskeyRegistrationError.invalidResponse) { try await noOwner.remove(binding: binding) }
+        #expect(server.requests("deleteDevice").isEmpty)
     }
 
     @Test func removalRejectionAndLogoutAreNotReportedAsSuccess() async throws {
