@@ -188,6 +188,21 @@ public actor AuthServerPasskeyRegistration {
         }
     }
 
+    /// Read-only check of a saved binding. Does not recheck identity, send a code, enroll,
+    /// or delete a device. Useful for confirming the personal-center session before removal.
+    public func isRegistered(binding: AuthServerPasskeyBinding) async throws -> Bool {
+        try await perform { try await self.inspectBinding(binding) }
+    }
+
+    private func inspectBinding(_ binding: AuthServerPasskeyBinding) async throws -> Bool {
+        guard !binding.deviceID.isEmpty, binding.deviceID.utf8.count <= 16384 else {
+            throw PasskeyRegistrationError.invalidInput
+        }
+        try await preparePage()
+        do { _ = try await deviceOwner(deviceID: binding.deviceID); return true }
+        catch PasskeyRegistrationError.deviceNotFound { return false }
+    }
+
     /// Deletes exactly the saved school binding. No UA-based matching or bulk deletion.
     /// Keep local keys until this returns removed; an interrupted response is not success.
     public func remove(binding: AuthServerPasskeyBinding) async throws -> PasskeyRemovalOutcome {
