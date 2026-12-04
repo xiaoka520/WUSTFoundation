@@ -430,7 +430,7 @@ macOS App 若启用了 App Sandbox，需要同时具备 `com.apple.security.netw
 
 ## 通行密钥（学校“生物识别登录”）
 
-`loginWithPasskey(binding:authenticate:)` 接入学校 `fido.js` 的真实链路：获取登录表单和同会话挑战 → 调用宿主提供的 WebAuthn 认证器 → POST `cllt=fidoLogin` 表单 → 原有教务会话及账号校验。私钥始终由认证器管理，WF 不获取、导出或存储私钥，也不会用本地 Face ID 解锁代替学校验证。
+`loginWithPasskey(binding:authenticate:)` 接入学校 `fido.js` 的真实链路：获取登录表单和同会话挑战 → 调用宿主提供的 WebAuthn 认证器 → POST `cllt=fidoLogin` 表单 → 原有教务会话及账号校验。私钥始终由认证器管理，协议层只交换挑战和签名，不获取或导出私钥，也不会用本地 Face ID 解锁代替学校验证。
 
 ```swift
 let binding = AuthServerPasskeyBinding(
@@ -450,4 +450,41 @@ let result = try await client.loginWithPasskey(binding: binding) { request in
 
 **Apple 接入限制**：上述协议回调不授予宿主使用学校域名凭据的权限。Apple 原生 AuthenticationServices 和普通 WKWebView 使用学校通行密钥仍要求学校域名的 `webcredentials` 关联授权。仅在 App 中添加 entitlement、转发 challenge 或修改 origin 不能代替学校授权。学校未授权五颗蛋前，不能把本接口宣传为已经可用的原生 Face ID / Touch ID 登录，也不能宣称后台静默验证；可由用户在 Safari 官方来源使用现有通行密钥，但 Safari 的 Cookie 不会因此自动成为 App 会话。
 
-协议来源：学校公开的 `/authserver/wustTheme/static/web/js/fido.js?v=20260821.152009`，`startAssertion` 和 `finishAssertion`。当前仅验证了协议构造、输入校验与编译；真实通行密钥登录尚未联调。Apple 要求见 [Supporting passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys)。
+协议来源：学校公开的 `/authserver/wustTheme/static/web/js/fido.js?v=20260821.152009`，`startAssertion` 和 `finishAssertion`。协议构造和输入校验有自动化测试；下述本机认证器另有用户手动联调结果。Apple 要求见 [Supporting passkeys](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys)。
+
+### 本机设备密钥（实验）
+
+`LocalPasskeyAuthenticator` 使用 Secure Enclave P-256 私钥，私钥不可导出，不进入 Apple「密码」App。
+仅接受学校 RP（`auth.wust.edu.cn` / `wust.edu.cn`），origin 固定为学校官方 HTTPS 来源；
+签名必须匹配 `allowCredentials`。暂不支持 resident/discoverable credential、备份同步或硬件 attestation，注册使用 `none` attestation。
+
+认证器和 `LocalPasskeyWebLogin` 通过 `verificationMode` 选择两种模式：
+
+- `.system`（默认）：密钥设置 `.userPresence` / `.privateKeyUsage`，每次创建或签名都调用系统身份验证。
+- `.silentExperiment`：新密钥仅设置 `.privateKeyUsage`，禁止系统验证弹窗。注册响应 UP=1、UV=0；登录签名声明 UP=1、UV=1，**但实际没有进行用户验证，不符合 WebAuthn 对验证标志的语义**。这是显式开启的学校兼容性实验，不是 Apple 系统通行密钥或合规验证实现。
+
+2026-12-04 用户实测：无验证且 UP/UV 均为 0 的登录被拒绝；静默签名声明 UP/UV 均为 1 后可登录。
+该结果只证明当时学校接受了此实验签名，不证明 App Store 审核通过，也不保证其他账户或后续学校版本接受。
+既有受 `.userPresence` 保护的私钥不会被修改；静默模式遇到这些密钥会失败，需要用户另外登记实验设备。
+
+`LocalPasskeyWebLogin` 在独立、临时 WKWebView 内承载学校官方页面，只桥接官方主框架的 WebAuthn 请求，
+不接触 Safari 的凭据或 Cookie。用户自行登录、完成二次验证并确认注册；学校原有注册表单负责提交，
+网页保存绑定标识。`openFreshLogin()` 只清除本实验的 Cookie，保留当前 WebView 的绑定标识，便于排除 SSO 缓存。
+关闭 WebView 后这些临时网页数据不保留；宿主需要另外管理自己的绑定持久化。
+
+macOS Demo：
+
+```sh
+swift run WUSTDemo --local-passkey          # 系统验证
+swift run WUSTDemo --local-passkey-silent   # 显式开启静默实验
+```
+
+在学校页面登记设备后，点击「清除实验会话并测试登录」。关闭窗口会取消正在进行的请求与系统验证。
+Demo 仅显示脱敏进度，不写入固定路径的诊断文件，也不在启动时创建硬件自检密钥。
+
+宿主须正确配置代码签名、provisioning profile 和钥匙串访问组；缺少授权时可能返回 `errSecMissingEntitlement`（-34018）。
+iOS 宿主还需配置 `NSFaceIDUsageDescription`。密钥绑定于宿主的系统身份，独立 Demo 的密钥不能假定可被其他 App 使用。
+
+网页与 HTTP `startAssertion` / `fidoLogin` 请求的原始 `User-Agent` 均为 `FiveEggs`。
+学校列表的“设备UA”可能是解析后的展示信息；用户实测显示 `unknown unknown`，不代表原始请求头是该字符串，
+也不能保证修改请求头会更新已经登记的设备条目。
