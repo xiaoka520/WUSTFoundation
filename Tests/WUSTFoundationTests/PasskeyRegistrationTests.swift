@@ -6,6 +6,7 @@ private final class RegistrationServer: @unchecked Sendable {
     static let shared = RegistrationServer()
     private let lock = NSLock()
     struct Scenario {
+        var fullDevicePagesWithoutTarget = false
         var configurationPaddingBytes = 0
         var issuesFingerprintCookie = true
         var needsVerification = true
@@ -80,7 +81,7 @@ private final class RegistrationServer: @unchecked Sendable {
                 if state.verified && state.rejectPostVerificationProbes { object["code"] = "-1"; break }
                 var row = ["id": state.listedDevice]
                 row["userId"] = state.listedOwner
-                object["datas"] = [row]
+                object["datas"] = state.fullDevicePagesWithoutTarget ? Array(repeating: row, count: 10) : [row]
             case "/personalInfo/accountSecurity/deleteDevice":
                 object["code"] = state.deleteCode
             case "/personalInfo/accountSecurity/startRegister":
@@ -303,13 +304,28 @@ struct PasskeyRegistrationTests {
         #expect(server.requests("finishRegister").isEmpty)
     }
 
+    @Test func paginationCapDoesNotPretendThatADeviceWasRevoked() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.fullDevicePagesWithoutTarget = true; $0.listedDevice = "another-device" }
+        let flow = try registration(allowsRegistration: false)
+        await #expect(throws: PasskeyRegistrationError.invalidResponse) {
+            try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
+        }
+        #expect(server.requests("queryAllDevices").count == 20)
+        #expect(server.requests("deleteDevice").isEmpty)
+        #expect(server.requests("startRegister").isEmpty)
+    }
+
     @Test func missingDeviceOrMissingOwnerNeverSendsDeletion() async throws {
         let server = RegistrationServer.shared
         let binding = AuthServerPasskeyBinding(userID: "login-handle", deviceID: "saved-device")
         server.reset { $0.needsVerification = false; $0.listedDevice = "another-device" }
         let missing = try registration()
-        await #expect(throws: PasskeyRegistrationError.deviceNotFound) { try await missing.remove(binding: binding) }
+        guard case .removed = try await missing.remove(binding: binding) else {
+            Issue.record("Confirmed remote absence should permit local cleanup"); return
+        }
         #expect(server.requests("deleteDevice").isEmpty)
+        #expect(server.requests("isUserRecheckNecessary").isEmpty)
         server.reset { $0.needsVerification = false; $0.listedOwner = nil }
         let noOwner = try registration()
         await #expect(throws: PasskeyRegistrationError.invalidResponse) { try await noOwner.remove(binding: binding) }
