@@ -201,7 +201,7 @@ struct PasskeyRegistrationTests {
         let fingerprint = try #require(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "bfp" })?.value)
         #expect(fingerprint.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil)
         #expect(request.httpMethod == "GET")
-        #expect(request.value(forHTTPHeaderField: "User-Agent")?.contains(" FiveEggs/") == true)
+        #expect(request.value(forHTTPHeaderField: "User-Agent")?.contains(" FiveEggs ") == true)
         #expect(server.requests("/bfp/info").count == 1)
         #expect(server.requests("finishRegister").isEmpty)
     }
@@ -280,7 +280,7 @@ struct PasskeyRegistrationTests {
         let paths = server.requests("").compactMap { $0.url?.lastPathComponent }
         #expect(Array(paths.suffix(2)) == ["recheckUserInfo", "deleteDevice"])
         let ua = try #require(request.value(forHTTPHeaderField: "User-Agent"))
-        #expect(ua.contains(" FiveEggs/"))
+        #expect(ua.contains(" FiveEggs "))
         #expect(server.requests("isUserRecheckNecessary").allSatisfy { $0.value(forHTTPHeaderField: "User-Agent") == ua })
     }
 
@@ -375,10 +375,18 @@ struct PasskeyRegistrationTests {
         #expect(first.userAgent.hasPrefix("Mozilla/5.0 (Macintosh;"))
         #expect(!first.userAgent.contains("Mobile/"))
         #expect(!first.userAgent.contains("iPhone;"))
-        #expect(first.userAgent.contains(" FiveEggs/"))
+        #expect(first.userAgent.contains(" FiveEggs "))
         #expect(first.userAgent != second.userAgent)
-        #expect(UUID(uuidString: String(first.sourceIdentifier.dropFirst("FiveEggs/".count))) != nil)
-        for name in ["", "App\r\nInjected: x", String(repeating: "a", count: 129)] {
+        // "FiveEggs <six characters>" from the unambiguous alphabet.
+        let code = String(first.sourceIdentifier.dropFirst("FiveEggs ".count))
+        #expect(code.count == PasskeyApplicationIdentity.codeLength)
+        #expect(code.allSatisfy { PasskeyApplicationIdentity.codeAlphabet.contains($0) })
+        #expect(first.sourceIdentifier.hasPrefix("FiveEggs "))
+        // No application name: the library labels itself "WF <code>".
+        let unnamed = try PasskeyApplicationIdentity()
+        #expect(unnamed.sourceIdentifier.hasPrefix("WF "))
+        #expect(String(unnamed.sourceIdentifier.dropFirst(3)).count == PasskeyApplicationIdentity.codeLength)
+        for name in ["App\r\nInjected: x", "Two Words", String(repeating: "a", count: 129)] {
             #expect(throws: PasskeyRegistrationError.invalidApplicationName) {
                 try PasskeyApplicationIdentity(applicationName: name)
             }
@@ -406,12 +414,12 @@ struct PasskeyRegistrationTests {
         #expect(result.binding.deviceID == "synthetic-device")
         #expect(result.credentialID == Data([1, 2, 3]))
         let finish = try #require(server.requests("finishRegister").last)
-        #expect(finish.value(forHTTPHeaderField: "User-Agent")?.contains(" FiveEggs/") == true)
+        #expect(finish.value(forHTTPHeaderField: "User-Agent")?.contains(" FiveEggs ") == true)
         #expect(finish.value(forHTTPHeaderField: "refererToken") == "synthetic-csrf")
         #expect(finish.value(forHTTPHeaderField: "X-XSRF-TOKEN") == "synthetic-xsrf")
         let finishBody = try #require(finish.httpBody)
         let body = try #require(JSONSerialization.jsonObject(with: finishBody) as? [String: Any])
-        #expect((body["deviceName"] as? String)?.hasPrefix("FiveEggs · FiveEggs/") == true)
+        #expect((body["deviceName"] as? String)?.hasPrefix("FiveEggs · FiveEggs ") == true)
         #expect(body["anonbiometricsd"] is NSNull)
         let response = try #require(body["response"] as? String)
         let envelope = try #require(JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])

@@ -1,7 +1,5 @@
 import Foundation
-#if canImport(Darwin)
-import Darwin
-#endif
+import Security
 
 public enum PasskeyRegistrationVerificationMethod: String, Sendable, Codable, CaseIterable {
     case phone, email, otp, password
@@ -69,22 +67,52 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
     }
 }
 
-/// Source label only, never proof of credential ownership. One random suffix per operation flow.
+/// Source label only, never proof of credential ownership. One random six-character code
+/// per operation flow: "FiveEggs K7M2QX"; "WF K7M2QX" when the caller names no application.
 public struct PasskeyApplicationIdentity: Sendable {
+    /// Unambiguous upper-case alphabet: no O/0, I/1, so a user can read the code on the
+    /// school's device list without mistaking characters.
+    static let codeAlphabet: [Character] = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+    static let codeLength = 6
+    /// Label used when `applicationName` is empty or nil.
+    public static let defaultApplicationName = "WF"
+
     public let sourceIdentifier: String
     public let userAgent: String
-    public init(applicationName: String) throws {
-        let name = applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.utf8.count <= 128,
-              name.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value <= 126 }) else {
+    public init(applicationName: String? = nil) throws {
+        let trimmed = (applicationName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmed.isEmpty ? Self.defaultApplicationName : trimmed
+        guard name.utf8.count <= 128,
+              name.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value <= 126 }),
+              !name.contains(where: { $0.isWhitespace }) else {
             throw PasskeyRegistrationError.invalidApplicationName
         }
-        sourceIdentifier = name + "/" + UUID().uuidString.lowercased()
+        sourceIdentifier = name + " " + Self.randomCode()
         // The personal-center device management API rejects mobile user agents with
         // "当前设备不支持此功能" (code -1), while the same session works with a desktop UA.
-        // Use a desktop-compatible prefix on every platform; the app name/UUID suffix
+        // Use a desktop-compatible prefix on every platform; the app name/code suffix
         // still identifies the originating client.
         userAgent = AuthServerRequestHeaders.userAgent + " " + sourceIdentifier
+    }
+
+    /// Cryptographically random code from `codeAlphabet`.
+    static func randomCode() -> String {
+        var bytes = [UInt8](repeating: 0, count: codeLength)
+        for index in bytes.indices {
+            // Rejection sampling keeps the distribution uniform.
+            while true {
+                var byte: UInt8 = 0
+                if SecRandomCopyBytes(kSecRandomDefault, 1, &byte) != errSecSuccess {
+                    byte = UInt8.random(in: 0...255)
+                }
+                let limit = 256 - (256 % codeAlphabet.count)
+                if Int(byte) < limit {
+                    bytes[index] = UInt8(Int(byte) % codeAlphabet.count)
+                    break
+                }
+            }
+        }
+        return String(bytes.map { codeAlphabet[Int($0)] })
     }
 }
 

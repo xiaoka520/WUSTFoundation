@@ -61,7 +61,7 @@ public enum AuthServerPasskeyError: Error, Sendable, Equatable, LocalizedError {
 struct AuthServerPasskeyService {
     static let host = "auth.wust.edu.cn"
     static var userAgent: String {
-        (try? PasskeyApplicationIdentity(applicationName: "WUSTFoundation").userAgent) ?? AuthServerRequestHeaders.userAgent
+        (try? PasskeyApplicationIdentity().userAgent) ?? AuthServerRequestHeaders.userAgent
     }
 
     func login(binding: AuthServerPasskeyBinding, using session: URLSession, userAgent: String = Self.userAgent,

@@ -199,7 +199,7 @@ public actor WUSTLoginClient {
     /// The authenticator owns the private key and obtains user verification; WF only exchanges
     /// the one-time assertion. Apple's associated-domain requirements still apply to the caller.
     public func loginWithPasskey(
-        binding: AuthServerPasskeyBinding, applicationName: String = "WUSTFoundation",
+        binding: AuthServerPasskeyBinding, applicationName: String? = nil,
         authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
     ) async throws -> WUSTLoginResult {
         try await run(kind: .login, cancelOnCallerCancellation: true) {
@@ -208,7 +208,7 @@ public actor WUSTLoginClient {
     }
 
     private func performPasskeyLogin(
-        binding: AuthServerPasskeyBinding, applicationName: String,
+        binding: AuthServerPasskeyBinding, applicationName: String?,
         authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
     ) async throws -> WUSTLoginResult {
         clearPendingManualLogin()
@@ -645,16 +645,19 @@ public actor WUSTLoginClient {
     /// Creates a native personal-center registration flow from the authenticated client.
     /// The returned object copies cookies, retains this client's transport lifetime, and
     /// becomes unusable after logout or adoption of a different session generation.
-    public func makePasskeyRegistration(deviceName: String = "WUSTFoundation", applicationName: String = "WUSTFoundation") async throws -> AuthServerPasskeyRegistration {
+    public func makePasskeyRegistration(deviceName: String = PasskeyApplicationIdentity.defaultApplicationName,
+                                         applicationName: String? = nil) async throws -> AuthServerPasskeyRegistration {
         try await makePasskeyFlow(deviceName: deviceName, applicationName: applicationName, allowsRegistration: true)
     }
 
     /// A removal-only flow: attempting registration on it fails before any school request.
-    public func makePasskeyRemoval(applicationName: String = "WUSTFoundation") async throws -> AuthServerPasskeyRegistration {
-        try await makePasskeyFlow(deviceName: applicationName, applicationName: applicationName, allowsRegistration: false)
+    public func makePasskeyRemoval(applicationName: String? = nil) async throws -> AuthServerPasskeyRegistration {
+        let name = (applicationName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await makePasskeyFlow(deviceName: name.isEmpty ? PasskeyApplicationIdentity.defaultApplicationName : name,
+                                  applicationName: applicationName, allowsRegistration: false)
     }
 
-    private func makePasskeyFlow(deviceName: String, applicationName: String, allowsRegistration: Bool) async throws -> AuthServerPasskeyRegistration {
+    private func makePasskeyFlow(deviceName: String, applicationName: String?, allowsRegistration: Bool) async throws -> AuthServerPasskeyRegistration {
         let expectedVersion = version
         guard signInState != .signedOut else { throw WUSTLoginClientError.notAuthenticated }
         try checkActive(expectedVersion)
