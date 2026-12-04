@@ -1,0 +1,56 @@
+import Foundation
+
+public enum PasskeyRegistrationVerificationMethod: String, Sendable, Codable, CaseIterable {
+    case phone, email, otp, password
+}
+
+/// Personal-center verification, distinct from the auth-server login challenge.
+public struct PasskeyRegistrationChallenge: Sendable, CustomStringConvertible {
+    public let id: UUID
+    public let methods: [PasskeyRegistrationVerificationMethod]
+    public let unsupportedMethods: [String]
+    public let maskedPhone: String?
+    public let maskedEmail: String?
+    /// A stored token was attempted once and rejected. Never silently retry the same token.
+    public let automaticOTPRejected: Bool
+    public var description: String { "PasskeyRegistrationChallenge(methods: \(methods.map(\.rawValue)))" }
+}
+
+public struct PasskeyRegistrationCodeReceipt: Sendable {
+    public let resendAfterSeconds: Int?
+}
+
+public struct PasskeyRegistrationResult: Sendable, CustomStringConvertible {
+    public let binding: AuthServerPasskeyBinding
+    public let credentialID: Data
+    public var description: String { "PasskeyRegistrationResult(<redacted>)" }
+}
+
+public enum PasskeyRegistrationOutcome: Sendable {
+    case registered(PasskeyRegistrationResult)
+    case verificationRequired(PasskeyRegistrationChallenge)
+}
+
+public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError {
+    case invalidDeviceName, invalidResponse, authenticationRequired, operationInProgress
+    case verificationNotPending, staleChallenge, unsupportedMethod, invalidInput
+    case rejected(code: String)
+    /// The school may have accepted the new credential. Retain its key and do not register
+    /// again automatically; no binding is reported until the school actually returns one.
+    case completionUncertain
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidDeviceName: "设备名称不能为空或超过 64 个字符。"
+        case .invalidResponse: "学校设备密钥接口响应不符合预期。"
+        case .authenticationRequired: "学校个人中心会话已失效，请重新登录。"
+        case .operationInProgress: "设备密钥请求正在进行中。"
+        case .verificationNotPending: "当前没有待完成的设备登记身份验证。"
+        case .staleChallenge: "设备登记验证已被替换，请使用最新的验证提示。"
+        case .unsupportedMethod: "学校未提供此验证方式，请选择其他方式。"
+        case .invalidInput: "请填写有效的验证码或密码。"
+        case .rejected(let code): "学校未接受设备登记请求（业务码 \(code)）。"
+        case .completionUncertain: "登记请求已发出，但未收到确定结果。已保留本机密钥，请检查学校设备记录后再操作。"
+        }
+    }
+}

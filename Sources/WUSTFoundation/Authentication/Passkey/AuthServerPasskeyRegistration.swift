@@ -1,0 +1,406 @@
+import CoreFoundation
+import Foundation
+
+/// Drives the school's personal-center registration API without a WebView. The originating
+/// client owns login recovery; this object owns a separate cookie session and one registration.
+public actor AuthServerPasskeyRegistration {
+    private static let page = URL(string: "https://auth.wust.edu.cn/personalInfo/personCenter/index.html")!
+    private let session: URLSession
+    private let deviceName: String
+    private let validateOwner: @Sendable () async throws -> Void
+    private let otpCode: @Sendable (Date) async throws -> String?
+    private var prepared = false
+    private var cancelled = false
+    private var cancelOperation: (@Sendable () -> Void)?
+    private var challenge: PasskeyRegistrationChallenge?
+    private var automaticOTPAttempted = false
+    private var completed: PasskeyRegistrationResult?
+    private var uncertain = false
+
+    init(deviceName: String, session: URLSession,
+         validateOwner: @escaping @Sendable () async throws -> Void,
+         otpCode: @escaping @Sendable (Date) async throws -> String?) throws {
+        let name = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 64, !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw PasskeyRegistrationError.invalidDeviceName
+        }
+        self.deviceName = name
+        self.session = session
+        self.validateOwner = validateOwner
+        self.otpCode = otpCode
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    public var pendingChallenge: PasskeyRegistrationChallenge? { challenge }
+
+    /// Automatically attempts a confirmed local TOTP once, only when the personal center
+    /// actually offers OTP. SMS/email are sent only through sendVerificationCode().
+    /// The callback normally calls LocalPasskeyAuthenticator.create(optionsJSON:).
+    public func register(
+        createCredential: @escaping @Sendable (Data) async throws -> Data,
+        discardCredential: @escaping @Sendable (Data) async -> Void = { _ in }
+    ) async throws -> PasskeyRegistrationOutcome {
+        try await perform {
+            try await self.performRegistration(createCredential: createCredential, discardCredential: discardCredential)
+        }
+    }
+
+    #if canImport(Security) && canImport(LocalAuthentication)
+    /// Keeps system user verification as the authenticator's default, and removes a local
+    /// candidate only when it is certain the school has not accepted it.
+    public func register(using authenticator: LocalPasskeyAuthenticator) async throws -> PasskeyRegistrationOutcome {
+        try await register(createCredential: { options in
+            try await authenticator.create(optionsJSON: options)
+        }, discardCredential: { id in
+            try? await authenticator.removeCredential(id: id)
+        })
+    }
+    #endif
+
+    public func sendVerificationCode(
+        method: PasskeyRegistrationVerificationMethod, challengeID: UUID
+    ) async throws -> PasskeyRegistrationCodeReceipt {
+        try await perform { try await self.performSendCode(method: method, challengeID: challengeID) }
+    }
+
+    /// Completes this object's personal-center challenge. Call register() again afterward;
+    /// it fetches a fresh registration challenge and completes the remaining steps.
+    public func submitVerification(
+        method: PasskeyRegistrationVerificationMethod, code: String, password: String? = nil, challengeID: UUID
+    ) async throws {
+        try await perform {
+            try await self.requireChallenge(challengeID, method: method)
+            try await self.verify(method: method, code: code, password: password)
+            await self.clearChallenge()
+        }
+    }
+
+    /// Password verification requires the school's image CAPTCHA. No CAPTCHA is solved here.
+    public func fetchPasswordCaptcha(challengeID: UUID) async throws -> Data {
+        try await perform {
+            try await self.requireChallenge(challengeID, method: .password)
+            return try await self.load(path: "/captcha/checkCode", method: "GET", image: true)
+        }
+    }
+
+    public func cancel() {
+        cancelled = true
+        cancelOperation?()
+        session.invalidateAndCancel()
+        challenge = nil
+    }
+
+    private func perform<Value: Sendable>(_ body: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        guard !cancelled else { throw CancellationError() }
+        guard cancelOperation == nil else { throw PasskeyRegistrationError.operationInProgress }
+        let task = Task { try await body() }
+        cancelOperation = { task.cancel() }
+        defer { cancelOperation = nil }
+        return try await withTaskCancellationHandler {
+            let value = try await task.value
+            try await checkActive()
+            return value
+        } onCancel: { task.cancel() }
+    }
+
+    private func checkActive() async throws {
+        try Task.checkCancellation()
+        guard !cancelled else { throw CancellationError() }
+        try await validateOwner()
+        try Task.checkCancellation()
+        guard !cancelled else { throw CancellationError() }
+    }
+
+    private func performRegistration(
+        createCredential: @Sendable (Data) async throws -> Data,
+        discardCredential: @Sendable (Data) async -> Void
+    ) async throws -> PasskeyRegistrationOutcome {
+        try await checkActive()
+        if let completed { return .registered(completed) }
+        guard !uncertain else { throw PasskeyRegistrationError.completionUncertain }
+        if let challenge { return .verificationRequired(challenge) }
+        if !prepared {
+            _ = try await load(path: nil, method: "GET")
+            prepared = true
+        }
+        let necessity = try await json(path: "/common/isUserRecheckNecessary", method: "GET")
+        let necessityCode = try Self.businessCode(necessity)
+        if necessityCode == "2106010002" {
+            let pending = try await makeChallenge()
+            challenge = pending
+            if pending.methods.contains(.otp), !automaticOTPAttempted {
+                automaticOTPAttempted = true
+                let code: String?
+                do {
+                    let now = try await referenceDate()
+                    code = try await otpCode(now)
+                }
+                catch is CancellationError { throw CancellationError() }
+                catch PasskeyRegistrationError.authenticationRequired { throw PasskeyRegistrationError.authenticationRequired }
+                catch { return .verificationRequired(pending) }
+                if let code {
+                    do {
+                        try await verify(method: .otp, code: code, password: nil)
+                        challenge = nil
+                    } catch PasskeyRegistrationError.rejected {
+                        let rejected = PasskeyRegistrationChallenge(id: pending.id, methods: pending.methods,
+                            unsupportedMethods: pending.unsupportedMethods, maskedPhone: pending.maskedPhone,
+                            maskedEmail: pending.maskedEmail, automaticOTPRejected: true)
+                        challenge = rejected
+                        return .verificationRequired(rejected)
+                    }
+                }
+            }
+            if let challenge { return .verificationRequired(challenge) }
+        } else {
+            try Self.requireSuccess(necessity)
+        }
+
+        let start = try await json(path: "/accountSecurity/startRegister")
+        try Self.requireSuccess(start)
+        guard let fields = start["datas"] as? [String: Any], let request = fields["request"] as? [String: Any],
+              let requestID = Self.identifier(request["requestId"]),
+              let options = request["publicKeyCredentialCreationOptions"] as? [String: Any] else {
+            throw PasskeyRegistrationError.invalidResponse
+        }
+        let optionsJSON = try JSONSerialization.data(withJSONObject: options)
+        // Reject foreign origins/RPs before asking the host to create a hardware key.
+        try Self.validateCreationOptions(options)
+        let token = try Self.optionalIdentifier(request["sessionToken"])
+        try await checkActive()
+        let credentialJSON = try await createCredential(optionsJSON)
+        let credentialID = try Self.credentialID(in: credentialJSON)
+        var mayHaveReachedSchool = false
+        do {
+            try await checkActive()
+            let credential = try Self.validateCredential(credentialJSON, options: options)
+            let envelope: [String: Any] = ["requestId": requestID, "credential": credential,
+                "sessionToken": token as Any? ?? NSNull()]
+            let response = String(decoding: try JSONSerialization.data(withJSONObject: envelope), as: UTF8.self)
+            // As on the official page, a new device passes null for anonbiometricsd. This
+            // deliberately never replaces a previously registered device's credential.
+            try await checkActive()
+            mayHaveReachedSchool = true
+            let finish = try await json(path: "/accountSecurity/finishRegister", fields: [
+                "deviceName": deviceName, "anonbiometricsd": NSNull(), "response": response])
+            if try Self.businessCode(finish) != "0" {
+                mayHaveReachedSchool = false
+                try Self.requireSuccess(finish)
+            }
+            guard let data = finish["datas"] as? [String: Any],
+                  let userID = Self.identifier(data["result"]), let deviceID = Self.identifier(data["anonbiometricsd"]) else {
+                throw PasskeyRegistrationError.invalidResponse
+            }
+            let result = PasskeyRegistrationResult(binding: AuthServerPasskeyBinding(userID: userID, deviceID: deviceID),
+                credentialID: credentialID)
+            completed = result
+            return .registered(result)
+        } catch {
+            if let failure = error as? PasskeyRegistrationError, failure == .authenticationRequired {
+                mayHaveReachedSchool = false
+            }
+            if mayHaveReachedSchool {
+                uncertain = true
+                throw PasskeyRegistrationError.completionUncertain
+            }
+            await discardCredential(credentialID)
+            throw error
+        }
+    }
+
+    private func makeChallenge() async throws -> PasskeyRegistrationChallenge {
+        let response = try await json(path: "/common/recheckApproach")
+        try Self.requireSuccess(response)
+        guard let data = response["datas"] as? [String: Any], let raw = data["approachName"] as? String,
+              raw.utf8.count <= 512 else { throw PasskeyRegistrationError.invalidResponse }
+        let names = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !names.isEmpty else { throw PasskeyRegistrationError.invalidResponse }
+        var methods: [PasskeyRegistrationVerificationMethod] = []
+        for name in names {
+            if let method = PasskeyRegistrationVerificationMethod(rawValue: name), !methods.contains(method) { methods.append(method) }
+        }
+        var phone: String?, email: String?
+        if methods.contains(.phone) || methods.contains(.email) {
+            let account = try await json(path: "/accountSecurity/accountSetting")
+            try Self.requireSuccess(account)
+            let fields = account["datas"] as? [String: Any]
+            phone = Self.mask(fields?["telephoneNumber"] as? String, email: false)
+            email = Self.mask(fields?["securityEmail"] as? String, email: true)
+        }
+        return PasskeyRegistrationChallenge(id: UUID(), methods: methods,
+            unsupportedMethods: names.filter { PasskeyRegistrationVerificationMethod(rawValue: $0) == nil }.map(Self.safeCode),
+            maskedPhone: phone, maskedEmail: email, automaticOTPRejected: false)
+    }
+
+    private func requireChallenge(_ id: UUID, method: PasskeyRegistrationVerificationMethod) throws {
+        guard let challenge else { throw PasskeyRegistrationError.verificationNotPending }
+        guard challenge.id == id else { throw PasskeyRegistrationError.staleChallenge }
+        guard challenge.methods.contains(method) else { throw PasskeyRegistrationError.unsupportedMethod }
+    }
+
+    private func clearChallenge() { challenge = nil }
+
+    private func performSendCode(method: PasskeyRegistrationVerificationMethod, challengeID: UUID) async throws -> PasskeyRegistrationCodeReceipt {
+        try requireChallenge(challengeID, method: method)
+        guard method == .phone || method == .email else { throw PasskeyRegistrationError.unsupportedMethod }
+        let signResponse = try await json(path: "/common/getSign", fields: ["type": method == .phone ? "1" : "2"])
+        try Self.requireSuccess(signResponse)
+        guard let sign = Self.identifier(signResponse["datas"]) else { throw PasskeyRegistrationError.invalidResponse }
+        let response = try await json(path: method == .phone ? "/common/sendReAuthPhoneDynamicCode" : "/common/sendReauthEmailCode", fields: ["sign": sign])
+        try Self.requireSuccess(response)
+        let raw = Self.scalarString(response["datas"])
+        let interval = raw.flatMap(Int.init).flatMap { (0...86400).contains($0) ? $0 : nil }
+        return PasskeyRegistrationCodeReceipt(resendAfterSeconds: interval)
+    }
+
+    private func verify(method: PasskeyRegistrationVerificationMethod, code: String, password: String?) async throws {
+        let value = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.utf8.count <= 128 else { throw PasskeyRegistrationError.invalidInput }
+        var fields = ["reauthType": method.rawValue, "captcha": value]
+        if method == .password {
+            guard let password, !password.isEmpty, password.utf8.count <= 4096,
+                  let key = session.configuration.httpCookieStorage?.cookies(for: Self.page)?.first(where: { $0.name == "WIS_PER_ENC" })?.value,
+                  [16, 24, 32].contains(key.utf8.count) else { throw PasskeyRegistrationError.invalidInput }
+            fields["password"] = try AuthServerEncryption.encrypt(Data(password.utf8), key: key)
+        }
+        let response = try await json(path: "/common/recheckUserInfo", fields: fields)
+        try Self.requireSuccess(response)
+    }
+
+    private func referenceDate() async throws -> Date {
+        let started = Date()
+        let response = try await json(path: "/systemTime", method: "GET")
+        try Self.requireSuccess(response)
+        guard let date = AuthServerReAuthService.parseServerTime(response["systemTime"] as? String, now: started) else {
+            throw PasskeyRegistrationError.invalidResponse
+        }
+        return date
+    }
+
+    private func json(path: String, method: String = "POST", fields: [String: Any] = [:]) async throws -> [String: Any] {
+        let data = try await load(path: path, method: method, fields: fields)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw PasskeyRegistrationError.invalidResponse }
+        return object
+    }
+
+    private func load(path: String?, method: String, fields: [String: Any] = [:], image: Bool = false) async throws -> Data {
+        try await checkActive()
+        var components = URLComponents(url: path.map { URL(string: "https://auth.wust.edu.cn/personalInfo" + $0)! } ?? Self.page,
+            resolvingAgainstBaseURL: false)!
+        if path != nil && method == "GET" {
+            components.queryItems = [URLQueryItem(name: image ? "data" : "t",
+                value: String(Int(Date().timeIntervalSince1970 * (image ? 1000 : 1))))]
+        }
+        let url = components.url!
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.httpMethod = method
+        request.setValue(AuthServerPasskeyService.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.page.absoluteString, forHTTPHeaderField: "Referer")
+        if path != nil {
+            request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+            request.setValue(image ? "image/*" : "application/json", forHTTPHeaderField: "Accept")
+            let cookies = session.configuration.httpCookieStorage?.cookies(for: url) ?? []
+            for (cookie, header) in [("REFERERCE_TOKEN", "refererToken"), ("XSRF-TOKEN", "X-XSRF-TOKEN")] {
+                if let value = cookies.first(where: { $0.name == cookie })?.value {
+                    request.setValue(cookie == "XSRF-TOKEN" ? value.removingPercentEncoding ?? value : value, forHTTPHeaderField: header)
+                }
+            }
+        }
+        if method == "POST" {
+            request.setValue("https://auth.wust.edu.cn", forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            var fields = fields
+            fields["n"] = String(Double.random(in: 0..<1))
+            request.httpBody = try JSONSerialization.data(withJSONObject: fields)
+        }
+        let (data, response) = try await session.data(for: request, delegate: PasskeyRegistrationRedirectPolicy())
+        try await checkActive()
+        guard let http = response as? HTTPURLResponse, let final = http.url else { throw PasskeyRegistrationError.invalidResponse }
+        guard PersonalCenterService.allowed(final), http.statusCode == 200, final.path == url.path else {
+            if http.statusCode == 401 || http.statusCode == 403 || (300..<400).contains(http.statusCode) || final.path.hasPrefix("/authserver/") {
+                throw PasskeyRegistrationError.authenticationRequired
+            }
+            throw PasskeyRegistrationError.invalidResponse
+        }
+        guard data.count <= (image ? 2_000_000 : 1_000_000) else { throw PasskeyRegistrationError.invalidResponse }
+        if image, http.mimeType?.hasPrefix("image/") != true { throw PasskeyRegistrationError.invalidResponse }
+        return data
+    }
+
+    private static func validateCreationOptions(_ options: [String: Any]) throws {
+        guard let challenge = options["challenge"] as? String, let bytes = AuthServerPasskeyService.decode(challenge),
+              (16...1024).contains(bytes.count), let rp = options["rp"] as? [String: Any],
+              ["auth.wust.edu.cn", "wust.edu.cn"].contains(rp["id"] as? String ?? "auth.wust.edu.cn") else {
+            throw PasskeyRegistrationError.invalidResponse
+        }
+    }
+
+    private static func credentialID(in data: Data) throws -> Data {
+        guard data.count <= 128_000, let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = object["id"] as? String, let bytes = AuthServerPasskeyService.decode(id), (1...4096).contains(bytes.count) else {
+            throw PasskeyRegistrationError.invalidResponse
+        }
+        return bytes
+    }
+
+    private static func validateCredential(_ data: Data, options: [String: Any]) throws -> [String: Any] {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], object["type"] as? String == "public-key",
+              let response = object["response"] as? [String: Any], let encoded = response["clientDataJSON"] as? String,
+              let clientData = AuthServerPasskeyService.decode(encoded),
+              let client = try JSONSerialization.jsonObject(with: clientData) as? [String: Any],
+              client["type"] as? String == "webauthn.create", client["origin"] as? String == "https://auth.wust.edu.cn",
+              client["challenge"] as? String == options["challenge"] as? String,
+              client["crossOrigin"] == nil || client["crossOrigin"] as? Bool == false,
+              let attestation = response["attestationObject"] as? String,
+              let bytes = AuthServerPasskeyService.decode(attestation), !bytes.isEmpty else { throw PasskeyRegistrationError.invalidResponse }
+        return object
+    }
+
+    private static func scalarString(_ value: Any?) -> String? {
+        if let text = value as? String { return text }
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.stringValue }
+        return nil
+    }
+
+    private static func identifier(_ value: Any?) -> String? {
+        guard let text = value as? String, !text.isEmpty, text.utf8.count <= 16384 else { return nil }
+        return text
+    }
+
+    private static func optionalIdentifier(_ value: Any?) throws -> String? {
+        if value == nil || value is NSNull { return nil }
+        guard let text = identifier(value) else { throw PasskeyRegistrationError.invalidResponse }
+        return text
+    }
+
+    private static func businessCode(_ object: [String: Any]) throws -> String {
+        guard let code = scalarString(object["code"]) else { throw PasskeyRegistrationError.invalidResponse }
+        return code
+    }
+
+    private static func requireSuccess(_ object: [String: Any]) throws {
+        let code = try businessCode(object)
+        if code == "2106040302" { throw PasskeyRegistrationError.authenticationRequired }
+        guard code == "0" else { throw PasskeyRegistrationError.rejected(code: safeCode(code)) }
+    }
+
+    private static func safeCode(_ value: String) -> String {
+        value.range(of: #"\A[A-Za-z0-9_-]{1,48}\z"#, options: .regularExpression) != nil ? value : "UNKNOWN"
+    }
+
+    private static func mask(_ text: String?, email: Bool) -> String? {
+        guard let text, !text.isEmpty else { return nil }
+        if text.contains("*") { return String(text.prefix(120)) }
+        if email, let at = text.firstIndex(of: "@") { return String(text.prefix(1)) + "***" + String(text[at...].prefix(100)) }
+        guard text.count > 5 else { return "***" }
+        return String(text.prefix(3)) + "****" + String(text.suffix(2))
+    }
+}
+
+private final class PasskeyRegistrationRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(request.httpMethod == "GET" && request.url.map(PersonalCenterService.allowed) == true ? request : nil)
+    }
+}
