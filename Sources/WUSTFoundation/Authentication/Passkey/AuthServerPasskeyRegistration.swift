@@ -24,7 +24,7 @@ public actor AuthServerPasskeyRegistration {
     private var completed: PasskeyRegistrationResult?
     private var uncertain = false
 
-    init(deviceName: String, applicationName: String = "WUSTFoundation", allowsRegistration: Bool = true, session: URLSession,
+    init(deviceName: String, applicationName: String? = nil, allowsRegistration: Bool = true, session: URLSession,
          validateOwner: @escaping @Sendable () async throws -> Void,
          otpCode: @escaping @Sendable (Date) async throws -> String?) throws {
         let name = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,7 +34,7 @@ public actor AuthServerPasskeyRegistration {
         let identity = try PasskeyApplicationIdentity(applicationName: applicationName)
         self.userAgent = identity.userAgent
         self.allowsRegistration = allowsRegistration
-        self.deviceName = String(name.prefix(16)) + " · " + String(applicationName.prefix(16)) + "/" + String(identity.sourceIdentifier.suffix(12))
+        self.deviceName = String(name.prefix(16)) + " · " + identity.sourceIdentifier
         self.session = session
         self.validateOwner = validateOwner
         self.otpCode = otpCode
