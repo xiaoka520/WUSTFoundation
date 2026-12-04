@@ -41,6 +41,7 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
     case invalidDeviceName, invalidResponse, authenticationRequired, operationInProgress
     case verificationNotPending, staleChallenge, unsupportedMethod, invalidInput
     case rejected(code: String)
+    case requestRejected(endpoint: String, code: String)
     /// The school may have accepted the new credential. Retain its key and do not register
     /// again automatically; no binding is reported until the school actually returns one.
     case completionUncertain
@@ -58,6 +59,7 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
         case .staleChallenge: "设备登记验证已被替换，请使用最新的验证提示。"
         case .unsupportedMethod: "学校未提供此验证方式，请选择其他方式。"
         case .invalidInput: "请填写有效的验证码或密码。"
+        case .requestRejected(let endpoint, let code): "学校请求失败（\(endpoint)，业务码 \(code)）。"
         case .rejected(let code): "学校未接受设备密钥请求（业务码 \(code)）。"
         case .completionUncertain: "登记请求已发出，但未收到确定结果。已保留本机密钥，请检查学校设备记录后再操作。"
         }
