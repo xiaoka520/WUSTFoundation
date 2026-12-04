@@ -581,6 +581,6 @@ UA 仅用于区分来源，不是鉴权或归属证明。
 flow，调用 `flow.remove(binding: savedBinding)`；返回 `.verificationRequired` 时沿用
 `sendVerificationCode` / `submitVerification`，再调用 remove。不会自动发送短信/邮件。
 删除协议来自学校官方 personCenter 脚本：POST `/personalInfo/accountSecurity/deleteDevice`，
-JSON 为 `id=deviceID`、`response=userID`。仅删除传入的已保存登记，不扫描 UA 或批量删除。
+先查询 `queryAllDevices`，仅匹配已保存的 deviceID；JSON 为 `id=deviceID`、`response=该设备行的userId`。登录 binding.userID 不是此处的 userId，不得混用。仅删除传入的已保存登记，不扫描 UA 或批量删除。
 只有返回 `.removed` 后才使用 `LocalPasskeyAuthenticator.removeCredential(id:)` 清除本机私钥和关联。
 失败、取消、响应不确定时保留本机记录；不要自动重发删除。旧记录没有 credentialID 时只能撤销学校登记和关联，不能声称已清除私钥。

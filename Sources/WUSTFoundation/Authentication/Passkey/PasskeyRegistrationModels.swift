@@ -32,6 +32,7 @@ public enum PasskeyRegistrationOutcome: Sendable {
 }
 
 public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError {
+    case deviceNotFound
     case invalidApplicationName
     case invalidDeviceName, invalidResponse, authenticationRequired, operationInProgress
     case verificationNotPending, staleChallenge, unsupportedMethod, invalidInput
@@ -42,6 +43,7 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
 
     public var errorDescription: String? {
         switch self {
+        case .deviceNotFound: "学校设备列表中未找到当前密钥，请检查学校登记记录。"
         case .invalidApplicationName: "App 名称须为 1–128 字节的可打印 ASCII 文本。"
         case .invalidDeviceName: "设备名称不能为空或超过 64 个字符。"
         case .invalidResponse: "学校设备密钥接口响应不符合预期。"
@@ -51,7 +53,7 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
         case .staleChallenge: "设备登记验证已被替换，请使用最新的验证提示。"
         case .unsupportedMethod: "学校未提供此验证方式，请选择其他方式。"
         case .invalidInput: "请填写有效的验证码或密码。"
-        case .rejected(let code): "学校未接受设备登记请求（业务码 \(code)）。"
+        case .rejected(let code): "学校未接受设备密钥请求（业务码 \(code)）。"
         case .completionUncertain: "登记请求已发出，但未收到确定结果。已保留本机密钥，请检查学校设备记录后再操作。"
         }
     }
