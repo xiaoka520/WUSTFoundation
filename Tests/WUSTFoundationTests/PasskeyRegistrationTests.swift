@@ -13,6 +13,7 @@ private final class RegistrationServer: @unchecked Sendable {
         var finishCode = "0"
         var finishStatus = 200
         var disconnectOnFinish = false
+        var deleteCode = "0"
         var foreignRP = false
         var expired = false
         var requests: [URLRequest] = []
@@ -60,6 +61,8 @@ private final class RegistrationServer: @unchecked Sendable {
                 object["code"] = state.verifyCode
                 if state.verifyCode == "0" { state.verified = true }
             case "/personalInfo/captcha/checkCode": image = true
+            case "/personalInfo/accountSecurity/deleteDevice":
+                object["code"] = state.deleteCode
             case "/personalInfo/accountSecurity/startRegister":
                 object["datas"] = ["request": ["requestId": "synthetic-request", "sessionToken": "synthetic-token",
                     "publicKeyCredentialCreationOptions": Self.options(foreign: state.foreignRP)]]
@@ -134,8 +137,60 @@ struct PasskeyRegistrationTests {
             let cookie = HTTPCookie(properties: [.domain: "auth.wust.edu.cn", .path: "/", .name: name, .value: value, .secure: "TRUE"])!
             configuration.httpCookieStorage?.setCookies([cookie], for: page, mainDocumentURL: page)
         }
-        return try AuthServerPasskeyRegistration(deviceName: "FiveEggs", session: URLSession(configuration: configuration),
+        return try AuthServerPasskeyRegistration(deviceName: "FiveEggs", applicationName: "FiveEggs", session: URLSession(configuration: configuration),
             validateOwner: { try await record.validate() }, otpCode: { _ in otp ? "123456" : nil })
+    }
+
+    @Test func removalWaitsForVerificationAndDeletesOnlyTheSavedBinding() async throws {
+        let server = RegistrationServer.shared
+        server.reset()
+        let flow = try registration()
+        let binding = AuthServerPasskeyBinding(userID: "saved-user", deviceID: "saved-device")
+        guard case .verificationRequired(let challenge) = try await flow.remove(binding: binding) else {
+            Issue.record("Expected verification"); return
+        }
+        #expect(server.requests("deleteDevice").isEmpty)
+        #expect(server.requests("sendReAuthPhoneDynamicCode").isEmpty)
+        #expect(server.requests("sendReauthEmailCode").isEmpty)
+        try await flow.submitVerification(method: .email, code: "123456", challengeID: challenge.id)
+        guard case .removed = try await flow.remove(binding: binding) else {
+            Issue.record("Expected removal"); return
+        }
+        let request = try #require(server.requests("deleteDevice").first)
+        let body = try #require(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
+        #expect(body["id"] as? String == "saved-device")
+        #expect(body["response"] as? String == "saved-user")
+        #expect(server.requests("startRegister").isEmpty)
+        let ua = try #require(request.value(forHTTPHeaderField: "User-Agent"))
+        #expect(ua.hasPrefix("FiveEggs/"))
+        #expect(server.requests("isUserRecheckNecessary").allSatisfy { $0.value(forHTTPHeaderField: "User-Agent") == ua })
+    }
+
+    @Test func removalRejectionAndLogoutAreNotReportedAsSuccess() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.needsVerification = false; $0.deleteCode = "DENIED" }
+        let record = RegistrationRecord()
+        let flow = try registration(record: record)
+        let binding = AuthServerPasskeyBinding(userID: "saved-user", deviceID: "saved-device")
+        await #expect(throws: PasskeyRegistrationError.rejected(code: "DENIED")) {
+            try await flow.remove(binding: binding)
+        }
+        await record.deactivate()
+        await #expect(throws: CancellationError.self) { try await flow.remove(binding: binding) }
+        #expect(server.requests("deleteDevice").count == 1)
+    }
+
+    @Test func applicationIdentityValidatesHeadersAndRandomizesFlows() throws {
+        let first = try PasskeyApplicationIdentity(applicationName: "FiveEggs")
+        let second = try PasskeyApplicationIdentity(applicationName: "FiveEggs")
+        #expect(first.userAgent.hasPrefix("FiveEggs/"))
+        #expect(first.userAgent != second.userAgent)
+        #expect(UUID(uuidString: String(first.userAgent.dropFirst("FiveEggs/".count))) != nil)
+        for name in ["", "App\r\nInjected: x", String(repeating: "a", count: 129)] {
+            #expect(throws: PasskeyRegistrationError.invalidApplicationName) {
+                try PasskeyApplicationIdentity(applicationName: name)
+            }
+        }
     }
 
     @Test func smsChallengeResumesWithoutAWebViewAndPreservesOfficialEnvelope() async throws {
@@ -159,7 +214,7 @@ struct PasskeyRegistrationTests {
         #expect(result.binding.deviceID == "synthetic-device")
         #expect(result.credentialID == Data([1, 2, 3]))
         let finish = try #require(server.requests("finishRegister").last)
-        #expect(finish.value(forHTTPHeaderField: "User-Agent") == "FiveEggs")
+        #expect(finish.value(forHTTPHeaderField: "User-Agent")?.hasPrefix("FiveEggs/") == true)
         #expect(finish.value(forHTTPHeaderField: "refererToken") == "synthetic-csrf")
         #expect(finish.value(forHTTPHeaderField: "X-XSRF-TOKEN") == "synthetic-xsrf")
         let finishBody = try #require(finish.httpBody)

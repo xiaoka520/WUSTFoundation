@@ -32,6 +32,7 @@ public enum PasskeyRegistrationOutcome: Sendable {
 }
 
 public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError {
+    case invalidApplicationName
     case invalidDeviceName, invalidResponse, authenticationRequired, operationInProgress
     case verificationNotPending, staleChallenge, unsupportedMethod, invalidInput
     case rejected(code: String)
@@ -41,6 +42,7 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
 
     public var errorDescription: String? {
         switch self {
+        case .invalidApplicationName: "App 名称须为 1–128 字节的可打印 ASCII 文本。"
         case .invalidDeviceName: "设备名称不能为空或超过 64 个字符。"
         case .invalidResponse: "学校设备密钥接口响应不符合预期。"
         case .authenticationRequired: "学校个人中心会话已失效，请重新登录。"
@@ -53,4 +55,22 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
         case .completionUncertain: "登记请求已发出，但未收到确定结果。已保留本机密钥，请检查学校设备记录后再操作。"
         }
     }
+}
+
+/// Source label only, never proof of credential ownership. One random suffix per operation flow.
+public struct PasskeyApplicationIdentity: Sendable {
+    public let userAgent: String
+    public init(applicationName: String) throws {
+        let name = applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.utf8.count <= 128,
+              name.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value <= 126 }) else {
+            throw PasskeyRegistrationError.invalidApplicationName
+        }
+        userAgent = name + "/" + UUID().uuidString.lowercased()
+    }
+}
+
+public enum PasskeyRemovalOutcome: Sendable {
+    case removed
+    case verificationRequired(PasskeyRegistrationChallenge)
 }
