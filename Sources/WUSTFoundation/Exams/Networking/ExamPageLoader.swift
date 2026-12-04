@@ -1,23 +1,19 @@
 import Foundation
 
-struct ExamPageLoader {
+struct ExamPageLoader: Sendable {
     func fetch(_ request: URLRequest, using session: URLSession) async throws -> String {
-        let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse,
-              let finalURL = httpResponse.url, let originalURL = request.url else { throw ExamError.invalidResponse }
-        if httpResponse.statusCode == 401 ||
-            ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(finalURL.host ?? "") {
+        do {
+            let page = try await TeachingPageLoader().fetch(request, using: session)
+            return page.html
+        } catch TeachingPageLoader.Failure.authenticationRequired {
             throw ExamError.authenticationRequired
+        } catch let error as HTTPError {
+            switch error {
+            case .unacceptableStatus(let status): throw ExamError.unexpectedStatusCode(status)
+            case .unexpectedRedirect: throw ExamError.unexpectedRedirect
+            case .invalidEncoding: throw ExamError.invalidEncoding
+            case .invalidResponse, .responseTooLarge: throw ExamError.invalidResponse
+            }
         }
-        guard httpResponse.statusCode == 200 else { throw ExamError.unexpectedStatusCode(httpResponse.statusCode) }
-        guard finalURL.scheme == originalURL.scheme, finalURL.host == originalURL.host,
-              finalURL.port == originalURL.port, finalURL.path == originalURL.path else {
-            throw ExamError.unexpectedRedirect
-        }
-        if AuthServerNavigation.redirectsToAuthentication(data: data, url: finalURL) {
-            throw ExamError.authenticationRequired
-        }
-        guard let html = String(data: data, encoding: .utf8) else { throw ExamError.invalidEncoding }
-        return html
     }
 }
