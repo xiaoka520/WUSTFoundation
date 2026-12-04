@@ -188,7 +188,7 @@ client.otpStatus()          // .notConfigured / .configured(issuer:accountLabel:
 try client.deleteOTPSecret()
 ```
 
-**存储**：默认 `KeychainOTPSecretStore`，服务名 `WUSTFoundation.OTP.auth.wust.edu.cn`，按账号隔离，`AfterFirstUnlock`，通过 iCloud 钥匙串同步，同一 Apple ID 的设备无需重新绑定；旧版本写入的仅本机记录在首次读取时迁移为同步记录；以紧凑二进制保存种子与参数，不保存完整 URI。可通过 `WUSTLoginClient(username:…, otpSecretStore:)` 注入 `OTPSecretStore` 协议实现（预览/测试用 `InMemoryOTPSecretStore`）。种子不进入源码、UserDefaults、JSON 或日志；`OTPSecret` 的 description/debug 已脱敏，诊断不记录二维码载荷与动态码。
+**存储**：默认 `KeychainOTPSecretStore`，服务名 `WUSTFoundation.OTP.auth.wust.edu.cn`，按账号隔离，`AfterFirstUnlock`，通过 iCloud 钥匙串同步，同一 Apple ID 的设备无需重新绑定；旧版本写入的仅本机记录在首次读取时尝试迁移为同步记录。切换同步设置时先写入目标记录，再删除来源记录。迁移写入失败时，仍可从来源读取 OTP；以紧凑二进制保存种子与参数，不保存完整 URI。可通过 `WUSTLoginClient(username:…, otpSecretStore:)` 注入 `OTPSecretStore` 协议实现（预览/测试用 `InMemoryOTPSecretStore`）。种子不进入源码、UserDefaults、JSON 或日志；`OTPSecret` 的 description/debug 已脱敏，诊断不记录二维码载荷与动态码。
 
 **接口依据（公开 reAuth.js）**：`/otp/getDynamicCodeByReAuthOtp.do`（`showPhoneOrEmail=phone|email`，`errCode==1` 为成功，`data` 为冷却秒数）→ `/otp/checkDynamicCodeByReAuthOtp.do`（`checkPhoneCode`、`showPhoneOrEmail`，`errCode==1` 时 `data` 为签名）→ `/otp/getOtpToken.do`（`otpSign`，`code==1` 时 `data.otpUrl` 为 base64 JPEG 二维码）。提交走 `reAuthSubmit.do`，`reAuthType=10`、`otpCode` 六位。
 
