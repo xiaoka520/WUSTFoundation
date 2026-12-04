@@ -201,6 +201,19 @@ struct PasskeyRegistrationTests {
         #expect(server.requests("startRegister").isEmpty)
     }
 
+    @Test func inspectingBindingIsReadOnlyAndDoesNotRequestVerification() async throws {
+        let server = RegistrationServer.shared
+        server.reset()
+        let flow = try registration(allowsRegistration: false)
+        #expect(try await flow.isRegistered(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device")))
+        #expect(try await !flow.isRegistered(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "absent-device")))
+        #expect(server.requests("isUserRecheckNecessary").isEmpty)
+        #expect(server.requests("deleteDevice").isEmpty)
+        #expect(server.requests("startRegister").isEmpty)
+        #expect(server.requests("sendReAuthPhoneDynamicCode").isEmpty)
+        #expect(server.requests("sendReauthEmailCode").isEmpty)
+    }
+
     @Test func missingBrowserIdentityCookieStopsBeforeDeviceQueryOrMutation() async throws {
         let server = RegistrationServer.shared
         server.reset { $0.issuesFingerprintCookie = false }
