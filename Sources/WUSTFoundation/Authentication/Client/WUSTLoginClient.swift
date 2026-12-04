@@ -4,6 +4,7 @@ public actor WUSTLoginClient {
     private let sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
     private let username: String
     private let otpSecretStore: OTPSecretStore
+    private let automaticOTPSleep: @Sendable (Duration) async throws -> Void
     static let otpHost = "auth.wust.edu.cn"
     private let ipv4Tunnel: IPv4Tunnel?
     private let configuration: URLSessionConfiguration
@@ -56,16 +57,20 @@ public actor WUSTLoginClient {
     /// - Parameter otpSecretStore: where a *confirmed* OTP secret is kept. Default is the
     ///   Keychain, isolated by school host and this account. Inject `InMemoryOTPSecretStore`
     ///   for previews/tests. Nothing is written until the school accepted the OTP.
+    /// - Parameter automaticOTPSleep: the one-second pause between automatic OTP attempts.
+    ///   Default sleeps for real; tests inject an instant sleeper.
     public init(username: String, sessionConfiguration: URLSessionConfiguration = .ephemeral,
                 allowsIPv6: Bool = false,
                 otpSecretStore: OTPSecretStore = KeychainOTPSecretStore(),
-                sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) throws {
+                sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
+                automaticOTPSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) throws {
         guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw WUSTLoginClientError.invalidConfiguration
         }
         self.sessionDiagnostics = sessionDiagnostics
         self.username = username
         self.otpSecretStore = otpSecretStore
+        self.automaticOTPSleep = automaticOTPSleep
         let configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
         let tunnel = allowsIPv6 ? nil : try IPv4Tunnel(configuration: configuration)
         do { try tunnel?.apply(to: configuration) }
@@ -270,8 +275,29 @@ public actor WUSTLoginClient {
             throw AuthServerLoginError.reAuthRequired(challenge)
         }
         _ = try await performSelectOTP(id: pending.id)
-        return try await performOTPSubmit(id: pending.id, secret: secret, persistOnSuccess: false)
+        // The school's clock may differ from this device's. Submit the current step's code, then
+        // the next and previous steps' codes, so a clock skew of up to one step still signs in.
+        // At most `maxAutomaticOTPAttempts` submissions, about one second apart (two seconds in
+        // total). Transport errors, cancellation and an expired challenge propagate unchanged.
+        for (attempt, stepOffset) in Self.automaticOTPStepOffsets.enumerated() {
+            if attempt > 0 { try await automaticOTPSleep(Self.automaticOTPRetryDelay) }
+            try checkActive(version)
+            guard pendingReAuth?.id == pending.id else { throw CancellationError() }
+            do {
+                return try await performOTPSubmit(id: pending.id, secret: secret, persistOnSuccess: false, stepOffset: stepOffset)
+            } catch OTPVerificationError.rejectedByServer {
+                continue
+            } catch OTPVerificationError.attemptsExhausted {
+                break
+            }
+        }
+        // The challenge stays pending: the App may show SMS / WeCom or a typed code.
+        throw OTPVerificationError.rejectedByServer
     }
+
+    private static let automaticOTPAttempts = 3
+    private static let automaticOTPStepOffsets = [0, 1, -1]
+    private static let automaticOTPRetryDelay = Duration.seconds(1)
 
     public var pendingReAuthChallenge: AuthServerReAuthChallenge? { pendingReAuth?.challenge }
 
@@ -995,14 +1021,14 @@ public actor WUSTLoginClient {
         now.addingTimeInterval(pendingReAuth?.otpBinding?.clockOffset ?? 0)
     }
 
-    private func performOTPSubmit(id: UUID, secret: OTPSecret, persistOnSuccess: Bool) async throws -> WUSTLoginResult {
+    private func performOTPSubmit(id: UUID, secret: OTPSecret, persistOnSuccess: Bool, stepOffset: Int = 0) async throws -> WUSTLoginResult {
         guard var held = pendingReAuth, held.id == id else { throw WUSTLoginClientError.verificationNotPending }
         guard held.challenge.currentMethod == .otp else { throw AuthServerReAuthError.methodNotSupported(held.challenge.currentMethod) }
         guard held.otpAttempts < Self.maxOTPAttempts else { throw OTPVerificationError.attemptsExhausted }
         held.otpAttempts += 1
         pendingReAuth = held
         let expectedVersion = version
-        let code = try secret.code(at: otpReferenceDate())
+        let code = try secret.code(at: otpReferenceDate().addingTimeInterval(TimeInterval(stepOffset) * secret.parameters.period))
         let outcome: AuthServerReAuthOutcome
         do {
             outcome = try await AuthServerReAuthService().submit(code, for: held.challenge, using: held.session, sessionDiagnostics: sessionDiagnostics)
