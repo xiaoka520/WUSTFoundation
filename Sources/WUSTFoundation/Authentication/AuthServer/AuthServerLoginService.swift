@@ -129,6 +129,9 @@ public struct AuthServerLoginService: Sendable {
             for: submission, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
         )
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completedResponse, body: data, diagnostics: sessionDiagnostics)
+        if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
+            data: data, response: completedResponse, service: value.service, using: session
+        ) { return .completed }
         return try AuthServerPasswordResponse.resolve(data: data, response: completedResponse, loginURL: value.loginURL, service: value.service)
     }
 
@@ -169,6 +172,9 @@ public struct AuthServerLoginService: Sendable {
         let (data, response) = try await session.data(for: request,
             delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
+        if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
+            data: data, response: response, service: preparation.service, using: session
+        ) { return .completed }
         return try AuthServerPasswordResponse.resolve(data: data, response: response, loginURL: preparation.loginURL, service: preparation.service)
     }
 

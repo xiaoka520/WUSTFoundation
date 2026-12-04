@@ -25,7 +25,7 @@ public enum UndergraduateAuthServiceError: Error, Equatable, Sendable, Localized
         case .cookieMissing: "校验前没有适用于学生信息页的教务 Cookie。"
         case .invalidEncoding: "教务会话响应无法按 UTF-8 解码。"
         case .invalidSession: "教务会话校验未通过，需要重新登录。"
-        case .systemUnavailable: "教务系统提示服务被禁用。"
+        case .systemUnavailable: "教务系统提示服务正在维护或已停用。"
         case .studentRecordNotFound: "教务系统提示学生记录不存在。"
         case .remoteSystemError: "教务系统返回服务异常页面。"
         case .cookieStorageUnavailable: "当前会话没有可用的 Cookie 容器。"
@@ -63,6 +63,18 @@ public struct UndergraduateAuthService {
         }
 
         LoginSessionDiagnostic.record(.copiedCookies, using: session, diagnostics: diagnostics)
+    }
+
+    func requireImportedTeachingCookie(
+        _ cookies: [HTTPCookie],
+        in session: URLSession,
+        diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
+    ) throws {
+        let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/grxx/xsxx")!
+        let undergraduateCookies = cookies.filter(LoginSessionDiagnostic.isUndergraduateDomain)
+        guard let storage = session.configuration.httpCookieStorage else {
+            throw UndergraduateAuthServiceError.cookieStorageUnavailable
+        }
         if storage.cookies(for: url)?.isEmpty != false {
             LoginSessionDiagnostic.record(.cookieReadBeforeValidation, using: session, diagnostics: diagnostics)
             if undergraduateCookies.isEmpty { throw UndergraduateAuthServiceError.teachingCookieNotReceived }
@@ -71,6 +83,24 @@ public struct UndergraduateAuthService {
             }
             throw UndergraduateAuthServiceError.cookieCopyFailed
         }
+    }
+
+    func establishSession(using session: URLSession) async throws {
+        let service = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
+        var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
+        components.queryItems = [URLQueryItem(name: "service", value: service.absoluteString)]
+        let request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn"))
+        try AuthServerNavigation.checkGateway(data: data, url: response.url)
+        guard let http = response as? HTTPURLResponse,
+              let url = http.url, url.scheme == "https",
+              url.host == service.host, (url.port ?? 443) == 443 else {
+            throw UndergraduateAuthServiceError.sessionRedirected
+        }
+        guard http.statusCode == 200 else {
+            throw UndergraduateAuthServiceError.unexpectedStatusCode(http.statusCode)
+        }
+        try AuthServerNavigation.checkServiceLanding(data: data, url: url)
     }
 
     private func validateSession(using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?) async throws {
@@ -106,7 +136,9 @@ public struct UndergraduateAuthService {
         }
 
         if html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
-        if html.contains("禁用") { throw UndergraduateAuthServiceError.systemUnavailable }
+        if ["禁用", "系统维护", "服务维护", "维护中"].contains(where: html.contains) {
+            throw UndergraduateAuthServiceError.systemUnavailable
+        }
         if html.contains("不存在") { throw UndergraduateAuthServiceError.studentRecordNotFound }
         if html.contains("500") { throw UndergraduateAuthServiceError.remoteSystemError }
         if html.lowercased().contains("script") { throw UndergraduateAuthServiceError.invalidSession }

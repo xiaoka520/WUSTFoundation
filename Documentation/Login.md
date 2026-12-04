@@ -234,26 +234,29 @@ let result = try await UndergraduateWebLogin.complete(in: webView, using: client
 
 ## 登录结果和业务查询
 
-`WUSTLoginResult` 现在只有两个状态：
+`WUSTLoginResult` 区分学校登录与教务会话：
 
 | 状态 | 含义 |
 |---|---|
 | `.authenticated(cookie:)` | 当前 client 的教务会话已验证；Cookie 是敏感数据，不要打印 |
-| `.loginRequired` | 缺少有效教务会话，App 需要展示新版登录入口 |
+| `.schoolAuthenticated` | 已独立确认统一认证仍有效，教务会话尚未就绪。App 可继续开放其他业务，保留当前 client 并稍后检查教务 |
+| `.loginRequired` | 当前无可用的教务会话，也没有已确认可用于本次恢复的学校会话。App 可以展示登录入口 |
 
 ```swift
 switch try await client.ensureSession() {
 case .authenticated:
     let student = try await client.fetchStudentInfo()
     let terms = try await client.fetchAcademicTerms()
+case .schoolAuthenticated:
+    break // 保留 client，展示教务暂不可用，其他业务按各自会话继续
 case .loginRequired:
     break // App 展示登录界面
 }
 ```
 
-`ensureSession()` 检查现有 Cookie 和教务会话，不获取新凭据，不自动发短信，不再调用任何旧接口。会话缺失或明确失效返回 `.loginRequired`；网络错误、TLS 错误、未知响应、服务器异常向上传递，不直接清空会话。多次并发检查共享同一操作。
+`ensureSession()` 检查当前会话。处于 `.schoolAuthenticated` 时，会复用当前 Cookie 重试教务校验，必要时通过官方 CAS 入口尝试建立教务会话。这个过程无需重新提交密码或验证码。明确的教务维护或服务端错误发生时，WF 通过统一认证个人中心的受保护接口确认学校会话；只有确认成功才返回 `.schoolAuthenticated`。其他网络错误、TLS 错误和未知响应向上传递。并发检查共享同一操作。
 
-业务查询复用当前会话。明确的业务认证失败转换为 `WUSTLoginClientError.notAuthenticated` 并标记当前会话不可用，后续由 App 展示登录。不再进行旧 TGT 换票或自动重试整个登录流程。
+教务查询遇到 `.schoolAuthenticated` 时抛出 `WUSTLoginClientError.teachingSessionUnavailable`，App 可保留现有缓存并提示稍后重试。业务查询复用当前会话。明确的业务认证失败转换为 `WUSTLoginClientError.notAuthenticated` 并标记当前会话不可用，后续由 App 展示登录。不再进行旧 TGT 换票或自动重试整个登录流程。
 
 已有教务会话可以通过 `withUndergraduateSession(perform:)` 执行自定义只读请求。闭包收到 Cookie 和同一 URLSession；调用方不应长期持有它们，退出或换账号后不能继续使用。Demo 的课表原始页面采集也复用此入口。
 
@@ -261,7 +264,7 @@ case .loginRequired:
 
 手机号或学号只是首次认证时的登录标识，不应作为每次业务请求或换票的必填凭据。CAS 的会话复用依赖首次认证后建立的统一认证会话：在服务器仍接受该会话时，才能静默申请业务票据。当前 client 接管会话时保留教务域、统一认证域与允许的学校父域 Cookie，可供同一 Client 中的按需 SSO 使用；这不等于后台定时换票；使用手机号也不会自动触发发短信。学校若要求重新认证或新的验证，应由 App 提示用户完成，不能承诺永久免验证码。
 
-当前登录成功仍以教务业务校验为准。统一认证 Cookie 可在同一 Client 中供按需 SSO 使用，但包尚未提供其导出导入或跨启动恢复，也没有后台定时保活。Cookie 有效时可以继续查询，失效后需重新登录；不能把本地时间或 HTTP 200 当作有效凭据证明。
+教务会话就绪以教务业务校验为准。统一认证 Cookie 可在同一 Client 中供按需 SSO 使用，但包尚未提供其导出导入或跨启动恢复，也没有后台定时保活。Cookie 有效时可以继续查询，失效后需重新登录；不能把本地时间或 HTTP 200 当作有效凭据证明。
 
 图书馆、门户校车和学工第二课堂各自校验目标站点的会话，查询前不调用教务的 `ensureSession()`。教务会话失效时，这些查询仍可使用目标站点的会话或尝试 CAS SSO。第二课堂查询现在会在未认证时，复用当前 URLSession 的统一认证 Cookie，访问官方入口完成正常 CAS 重定向后重试一次；以业务 JSON 读取成功确认会话。统一认证已过期或要求交互时仍抛 `SecondClassError.authenticationRequired`，不会将教务会话判失效。调用方式不变，详见 [第二课堂](SecondClass.md)。校车查询也会在门户未认证时，通过官方 `/auth?service=…` 尝试一次 CAS SSO，并从门户 `tokenId` Cookie 初始化用户信息，随后读取卡片和解析表格；详见 [校车查询](CampusShuttle.md)。图书馆查询现也会按需使用精确的 `https://libsys.wust.edu.cn:443/meta-local/opac/cas/rosetta` service 发起 CAS SSO，并以借阅统计验证，失效最多恢复一次；详见 [图书馆](Library.md)。
 
@@ -394,7 +397,7 @@ HTTP 200 或落到教务域名不代表登录完成。库仍要求有效教务 C
 | `unexpectedStatusCode` / `invalidResponse` / `invalidEncoding` | HTTP、响应结构或编码异常，不归为凭据错误 |
 | `URLError` / `CancellationError` | 保留原始网络错误或取消，不转成密码错误 |
 
-`ensureSession()` 对现有会话缺 Cookie、校验跳转、校验后丢失 Cookie 或明确无效会话返回 `.loginRequired`；登录/导入会话则保留上表具体错误。aTrust 要求验证时保留 `gatewayVerificationRequired`，供 App 展示网页登录，不静默反复提交密码。
+`ensureSession()` 对未进入学校会话恢复流程的教务会话，遇到缺 Cookie、校验跳转或明确失效时返回 `.loginRequired`。登录或导入过程中，如果可通过个人中心确认学校会话，则按上文返回 `.schoolAuthenticated`；其他失败保留对应错误。aTrust 要求验证时保留 `gatewayVerificationRequired`，供 App 展示网页登录，不静默反复提交密码。
 
 `AuthServerLoginError` 和 `UndergraduateAuthServiceError` 实现 `LocalizedError`，可用 `error.localizedDescription` 展示固定提示。短信服务返回的原始业务码不插入该提示。
 

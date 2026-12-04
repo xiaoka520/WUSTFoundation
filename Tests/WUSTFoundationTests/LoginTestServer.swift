@@ -10,6 +10,7 @@ final class LoginTestServer: @unchecked Sendable {
     struct Scenario {
         var offline = false
         var blankPageBody = ""
+        var blankPageStatus = 200
         var blankPageRedirect = false
         var delay: TimeInterval = 0
         var studentID = "test-account"
@@ -32,6 +33,7 @@ final class LoginTestServer: @unchecked Sendable {
         if scenario.offline { throw URLError(.notConnectedToInternet) }
         let url = request.url!
         var finalURL = url
+        var status = 200
         let text: String
         switch (url.host, url.path) {
         case ("auth.wust.edu.cn", "/authserver/login"):
@@ -40,6 +42,7 @@ final class LoginTestServer: @unchecked Sendable {
         case ("bkjx.wust.edu.cn", "/jsxsd/framework/blankPage.jsp"):
             if scenario.blankPageRedirect { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
             text = scenario.blankPageBody
+            status = scenario.blankPageStatus
         case ("bkjx.wust.edu.cn", "/jsxsd/grxx/xsxx"):
             var rows = Array(repeating: Array(repeating: "synthetic", count: 5), count: 50)
             rows[2] = ["院系：示例院系", "专业：示例专业", "", "班级：示例班级", "学号：" + scenario.studentID]
@@ -66,7 +69,7 @@ final class LoginTestServer: @unchecked Sendable {
         default: throw URLError(.unsupportedURL)
         }
         let headers = url.path.hasSuffix("/queryUserData") ? ["Content-Type": "application/json"] : nil
-        return (HTTPURLResponse(url: finalURL, statusCode: 200, httpVersion: nil, headerFields: headers)!, Data(text.utf8), scenario.delay)
+        return (HTTPURLResponse(url: finalURL, statusCode: status, httpVersion: nil, headerFields: headers)!, Data(text.utf8), scenario.delay)
     }
 }
 

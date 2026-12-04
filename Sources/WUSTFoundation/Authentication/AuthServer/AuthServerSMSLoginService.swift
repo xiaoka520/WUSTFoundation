@@ -65,6 +65,9 @@ public struct AuthServerSMSLoginService: Sendable {
             for: request, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
         )
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
+        if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
+            data: data, response: response, service: context.service, using: session
+        ) { return .authenticated }
         let http = try AuthServerLoginService.http(response)
         try AuthServerNavigation.checkGateway(data: data, url: http.url)
         if http.url?.scheme == context.service.scheme, http.url?.host == context.service.host,
