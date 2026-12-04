@@ -370,6 +370,11 @@ struct PasskeyRegistrationTests {
     @Test func applicationIdentityValidatesHeadersAndRandomizesFlows() throws {
         let first = try PasskeyApplicationIdentity(applicationName: "FiveEggs")
         let second = try PasskeyApplicationIdentity(applicationName: "FiveEggs")
+        // Device management rejects mobile UAs ("当前设备不支持此功能"); every platform must
+        // send the desktop-compatible prefix, with the app name/UUID kept as origin label.
+        #expect(first.userAgent.hasPrefix("Mozilla/5.0 (Macintosh;"))
+        #expect(!first.userAgent.contains("Mobile/"))
+        #expect(!first.userAgent.contains("iPhone;"))
         #expect(first.userAgent.contains(" FiveEggs/"))
         #expect(first.userAgent != second.userAgent)
         #expect(UUID(uuidString: String(first.sourceIdentifier.dropFirst("FiveEggs/".count))) != nil)
