@@ -419,7 +419,7 @@ struct PasskeyRegistrationTests {
         #expect(finish.value(forHTTPHeaderField: "X-XSRF-TOKEN") == "synthetic-xsrf")
         let finishBody = try #require(finish.httpBody)
         let body = try #require(JSONSerialization.jsonObject(with: finishBody) as? [String: Any])
-        #expect((body["deviceName"] as? String)?.hasPrefix("FiveEggs · FiveEggs ") == true)
+        #expect((body["deviceName"] as? String) == String(finish.value(forHTTPHeaderField: "User-Agent")!.suffix(15)))
         #expect(body["anonbiometricsd"] is NSNull)
         let response = try #require(body["response"] as? String)
         let envelope = try #require(JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])

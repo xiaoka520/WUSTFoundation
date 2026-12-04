@@ -27,14 +27,13 @@ public actor AuthServerPasskeyRegistration {
     init(deviceName: String, applicationName: String? = nil, allowsRegistration: Bool = true, session: URLSession,
          validateOwner: @escaping @Sendable () async throws -> Void,
          otpCode: @escaping @Sendable (Date) async throws -> String?) throws {
-        let name = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.count <= 64, !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-            throw PasskeyRegistrationError.invalidDeviceName
-        }
+        // `deviceName` is accepted for API compatibility but no longer shown: the school's
+        // device list truncates long names, so the name is exactly the client label
+        // ("FiveEggs K7M2QX"), which also matches the UA suffix.
         let identity = try PasskeyApplicationIdentity(applicationName: applicationName)
         self.userAgent = identity.userAgent
         self.allowsRegistration = allowsRegistration
-        self.deviceName = String(name.prefix(16)) + " · " + identity.sourceIdentifier
+        self.deviceName = identity.sourceIdentifier
         self.session = session
         self.validateOwner = validateOwner
         self.otpCode = otpCode
