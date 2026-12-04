@@ -732,8 +732,12 @@ public actor WUSTLoginClient {
 
     private func checkSession() async throws -> WUSTLoginResult {
         let expectedVersion = version
-        if signInState == .schoolOnly { return try await retryTeachingSession(expectedVersion: expectedVersion) }
-        guard !sessionInvalidated else { return .loginRequired }
+        if signInState == .schoolOnly {
+            return try await retryTeachingSession(expectedVersion: expectedVersion, requiresCAS: sessionInvalidated)
+        }
+        if sessionInvalidated {
+            return try await recoverExpiredTeachingSession(expectedVersion: expectedVersion)
+        }
         do {
             let cookie = try await UndergraduateAuthService().currentSessionCookie(using: session, diagnostics: sessionDiagnostics)
             try checkActive(expectedVersion)
@@ -749,40 +753,44 @@ public actor WUSTLoginClient {
             try checkActive(expectedVersion)
             signInState = .schoolOnly
             return .schoolAuthenticated
-        } catch UndergraduateAuthServiceError.cookieMissing {
-            try checkActive(expectedVersion)
-            return .loginRequired
-        } catch UndergraduateAuthServiceError.cookieLostDuringValidation {
-            try checkActive(expectedVersion)
-            sessionInvalidated = true
-            return .loginRequired
-        } catch UndergraduateAuthServiceError.sessionRedirected {
-            try checkActive(expectedVersion)
-            sessionInvalidated = true
-            return .loginRequired
-        } catch UndergraduateAuthServiceError.invalidSession {
-            try checkActive(expectedVersion)
-            sessionInvalidated = true
-            return .loginRequired
+        } catch UndergraduateAuthServiceError.cookieMissing,
+                UndergraduateAuthServiceError.cookieLostDuringValidation,
+                UndergraduateAuthServiceError.sessionRedirected,
+                UndergraduateAuthServiceError.invalidSession {
+            return try await recoverExpiredTeachingSession(expectedVersion: expectedVersion)
         }
     }
 
-    private func retryTeachingSession(expectedVersion: Int) async throws -> WUSTLoginResult {
+    private func recoverExpiredTeachingSession(expectedVersion: Int) async throws -> WUSTLoginResult {
+        try checkActive(expectedVersion)
+        sessionInvalidated = true
+        guard signInState == .teachingReady, Self.hasSchoolCookies(in: session) else {
+            return .loginRequired
+        }
+        return try await retryTeachingSession(expectedVersion: expectedVersion, requiresCAS: true)
+    }
+
+    private func retryTeachingSession(expectedVersion: Int, requiresCAS: Bool = false) async throws -> WUSTLoginResult {
         let current = session
         do {
-            let cookie: String
-            do {
-                cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion)
-            } catch UndergraduateAuthServiceError.cookieMissing,
-                    UndergraduateAuthServiceError.cookieLostDuringValidation,
-                    UndergraduateAuthServiceError.sessionRedirected,
-                    UndergraduateAuthServiceError.invalidSession {
-                try checkActive(expectedVersion)
-                try await UndergraduateAuthService().establishSession(using: current)
-                try checkActive(expectedVersion)
-                cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion)
+            if !requiresCAS {
+                do {
+                    let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion)
+                    signInState = .teachingReady
+                    sessionInvalidated = false
+                    return .authenticated(cookie: cookie)
+                } catch UndergraduateAuthServiceError.cookieMissing,
+                        UndergraduateAuthServiceError.cookieLostDuringValidation,
+                        UndergraduateAuthServiceError.sessionRedirected,
+                        UndergraduateAuthServiceError.invalidSession {
+                    try checkActive(expectedVersion)
+                }
             }
+            try await UndergraduateAuthService().establishSession(using: current)
+            try checkActive(expectedVersion)
+            let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion)
             signInState = .teachingReady
+            sessionInvalidated = false
             return .authenticated(cookie: cookie)
         } catch where Self.canDeferTeachingSession(error) {
             try checkActive(expectedVersion)
@@ -794,6 +802,7 @@ public actor WUSTLoginClient {
                 return .loginRequired
             }
             try checkActive(expectedVersion)
+            signInState = .schoolOnly
             return .schoolAuthenticated
         }
     }

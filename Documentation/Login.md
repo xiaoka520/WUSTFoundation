@@ -254,7 +254,7 @@ case .loginRequired:
 }
 ```
 
-`ensureSession()` 检查当前会话。处于 `.schoolAuthenticated` 时，会复用当前 Cookie 重试教务校验，必要时通过官方 CAS 入口尝试建立教务会话。这个过程无需重新提交密码或验证码。明确的教务维护或服务端错误发生时，WF 通过统一认证个人中心的受保护接口确认学校会话；只有确认成功才返回 `.schoolAuthenticated`。其他网络错误、TLS 错误和未知响应向上传递。并发检查共享同一操作。
+`ensureSession()` 检查当前会话。处于 `.schoolAuthenticated` 时，会复用当前 Cookie 重试教务校验，必要时通过官方 CAS 入口尝试建立教务会话。教务会话普通过期或被业务标记失效时，如果当前会话仍有统一认证 Cookie，也会尝试一次 CAS。这个过程无需重新提交密码或验证码。明确的教务维护或服务端错误发生时，WF 通过统一认证个人中心的受保护接口确认学校会话；只有确认成功才返回 `.schoolAuthenticated`。其他网络错误、TLS 错误和未知响应向上传递。并发检查共享同一操作。
 
 教务查询遇到 `.schoolAuthenticated` 时抛出 `WUSTLoginClientError.teachingSessionUnavailable`，App 可保留现有缓存并提示稍后重试。业务查询复用当前会话。明确的业务认证失败转换为 `WUSTLoginClientError.notAuthenticated` 并标记当前会话不可用，后续由 App 展示登录。不再进行旧 TGT 换票或自动重试整个登录流程。
 
@@ -397,7 +397,7 @@ HTTP 200 或落到教务域名不代表登录完成。库仍要求有效教务 C
 | `unexpectedStatusCode` / `invalidResponse` / `invalidEncoding` | HTTP、响应结构或编码异常，不归为凭据错误 |
 | `URLError` / `CancellationError` | 保留原始网络错误或取消，不转成密码错误 |
 
-`ensureSession()` 对未进入学校会话恢复流程的教务会话，遇到缺 Cookie、校验跳转或明确失效时返回 `.loginRequired`。登录或导入过程中，如果可通过个人中心确认学校会话，则按上文返回 `.schoolAuthenticated`；其他失败保留对应错误。aTrust 要求验证时保留 `gatewayVerificationRequired`，供 App 展示网页登录，不静默反复提交密码。
+`ensureSession()` 教务会话失效后，如果没有可用于恢复的学校 Cookie，或恢复时学校要求重新认证，则返回 `.loginRequired`。登录或导入过程中，如果可通过个人中心确认学校会话，则按上文返回 `.schoolAuthenticated`；其他失败保留对应错误。aTrust 要求验证时保留 `gatewayVerificationRequired`，供 App 展示网页登录，不静默反复提交密码。
 
 `AuthServerLoginError` 和 `UndergraduateAuthServiceError` 实现 `LocalizedError`，可用 `error.localizedDescription` 展示固定提示。短信服务返回的原始业务码不插入该提示。
 

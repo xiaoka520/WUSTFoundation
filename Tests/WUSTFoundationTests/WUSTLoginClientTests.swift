@@ -177,6 +177,58 @@ struct WUSTLoginClientTests {
         #expect(LoginTestServer.shared.count("/jsxsd/grxx/xsxx") == 0)
     }
 
+    @Test func expiredTeachingSessionUsesCASAndClearsInvalidatedState() async throws {
+        let client = try testClient()
+        let schoolCookie = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), schoolCookie])
+        LoginTestServer.shared.update {
+            $0.blankPageRedirect = true
+            $0.teachingCASStatus = 200
+        }
+        #expect(isAuthenticated(try await client.ensureSession()))
+        #expect(isAuthenticated(try await client.ensureSession()))
+        #expect(LoginTestServer.shared.count("/authserver/login") == 1)
+    }
+
+    @Test func expiredSchoolAndTeachingSessionsRequireLoginAfterOneCASAttempt() async throws {
+        let client = try testClient()
+        let schoolCookie = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), schoolCookie])
+        LoginTestServer.shared.update {
+            $0.blankPageRedirect = true
+            $0.avatarLoginRequired = true
+        }
+        guard case .loginRequired = try await client.ensureSession(),
+              case .loginRequired = try await client.ensureSession() else {
+            Issue.record("Expected expired school sign-in to require login")
+            return
+        }
+        #expect(LoginTestServer.shared.count("/authserver/login") == 1)
+    }
+
+    @Test func invalidatedTeachingSessionKeepsSchoolSignInDuringCASOutage() async throws {
+        let client = try testClient()
+        let schoolCookie = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), schoolCookie])
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+            try await client.withUndergraduateSession(authenticationFailure: { $0 is TimetableError }) { _, _ -> String in
+                throw TimetableError.authenticationRequired
+            }
+        }
+        LoginTestServer.shared.update { $0.teachingCASStatus = 503 }
+        guard case .schoolAuthenticated = try await client.ensureSession() else {
+            Issue.record("Expected school sign-in to survive the teaching CAS outage")
+            return
+        }
+        #expect(LoginTestServer.shared.count("/authserver/login") == 1)
+    }
+
     @Test func teachingMaintenanceKeepsSchoolSessionAndRecoversWithoutNewLogin() async throws {
         let client = try testClient()
         let schoolCookie = try #require(HTTPCookie(properties: [
