@@ -221,8 +221,16 @@ public actor AuthServerPasskeyRegistration {
             }
         } else {
             try await preparePage()
-            let owner = try await deviceOwner(deviceID: binding.deviceID)
-            removalTarget = (binding.userID, binding.deviceID, owner)
+            do {
+                let owner = try await deviceOwner(deviceID: binding.deviceID)
+                removalTarget = (binding.userID, binding.deviceID, owner)
+            } catch PasskeyRegistrationError.deviceNotFound {
+                // An authoritative complete list confirms the credential was already revoked,
+                // for example on the school's web page. Allow the app to finish local cleanup.
+                removalTarget = (binding.userID, binding.deviceID, "")
+                removed = true
+                return .removed
+            }
         }
         if removed { return .removed }
         if let challenge = try await prepareVerification() { return .verificationRequired(challenge) }
@@ -248,9 +256,10 @@ public actor AuthServerPasskeyRegistration {
                 guard let owner = Self.identifier(row["userId"]) else { throw PasskeyRegistrationError.invalidResponse }
                 return owner
             }
-            if rows.count < 10 { break }
+            if rows.count < 10 { throw PasskeyRegistrationError.deviceNotFound }
         }
-        throw PasskeyRegistrationError.deviceNotFound
+        // Reaching a pagination cap is not proof of absence.
+        throw PasskeyRegistrationError.invalidResponse
     }
 
     private func preparePage() async throws {
