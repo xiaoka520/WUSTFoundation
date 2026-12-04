@@ -614,3 +614,12 @@ submitVerification 成功后不再调用 isUserRecheckNecessary 或 queryAllDevi
 
 只读现场对照：已有 Safari 学校会话的 queryAllDevices 返回 code=0；去掉 refererToken 仍为 0；
 完全无 Cookie 时返回 2106040302，不是 -1。尚无真实 iPhone 响应证明 -1 的根因，不能把这一初始化补全表述为已实测修复。
+
+### 真实配置响应大小
+
+2026-12-04 在现有 Safari 学校会话中按 WF 顺序只读复现：个人中心 HTML 为 4,664 字符，
+getUserConf 为 2,232,903 字符、code=0、datas 为对象；queryAllDevices 为 559 字符、code=0、datas 为数组。
+设备 id/userId 均为非空字符串。没有输出原始配置或用户标识，也没有执行删除。
+原来的普通 JSON 1 MB 限制会拒绝这份正常配置，导致初始化后报 invalidResponse。
+现仅将 getUserConf 的限制提高到 8 MB，其他普通 JSON 仍为 1 MB、验证码图片仍为 2 MB。
+回归以合成 2.3 MB 配置验证移除链路能继续，并保留超过 8 MB 时停止操作的检查。
