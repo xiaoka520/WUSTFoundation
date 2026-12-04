@@ -60,9 +60,9 @@ public enum AuthServerPasskeyError: Error, Sendable, Equatable, LocalizedError {
 /// Registration is deliberately left to the official site; no credential is created or replaced.
 struct AuthServerPasskeyService {
     static let host = "auth.wust.edu.cn"
-    static let userAgent = "FiveEggs"
+    static var userAgent: String { "WUSTFoundation/" + UUID().uuidString.lowercased() }
 
-    func login(binding: AuthServerPasskeyBinding, using session: URLSession,
+    func login(binding: AuthServerPasskeyBinding, using session: URLSession, userAgent: String = Self.userAgent,
                authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion)
         async throws -> AuthServerPasswordOutcome {
         guard !binding.userID.isEmpty, !binding.deviceID.isEmpty,
@@ -77,7 +77,7 @@ struct AuthServerPasskeyService {
         request.httpMethod = "POST"
         request.timeoutInterval = 30
         AuthServerRequestHeaders.apply(to: &request, ajax: true, referer: preparation.loginURL)
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json;charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["userId": binding.userID, "id": binding.deviceID])
         let (bytes, response) = try await session.data(for: request,
@@ -91,7 +91,7 @@ struct AuthServerPasskeyService {
         let assertion = try await authenticate(context.options)
         try Task.checkCancellation()
         let submission = try Self.submission(assertion, context: context, fields: fields,
-                                              binding: binding, loginURL: preparation.loginURL)
+                                              binding: binding, loginURL: preparation.loginURL, userAgent: userAgent)
         let (data, completed) = try await session.data(for: submission,
             delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: nil))
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
@@ -172,7 +172,7 @@ struct AuthServerPasskeyService {
     }
 
     static func submission(_ assertion: AuthServerPasskeyAssertion, context: Context, fields: [String: String],
-                           binding: AuthServerPasskeyBinding, loginURL: URL) throws -> URLRequest {
+                           binding: AuthServerPasskeyBinding, loginURL: URL, userAgent: String = Self.userAgent) throws -> URLRequest {
         try validate(assertion, for: context.options)
         var response: [String: Any] = ["authenticatorData": encode(assertion.authenticatorData),
             "clientDataJSON": encode(assertion.clientDataJSON), "signature": encode(assertion.signature),
@@ -192,7 +192,7 @@ struct AuthServerPasskeyService {
         request.httpMethod = "POST"
         request.timeoutInterval = 30
         AuthServerRequestHeaders.apply(to: &request, ajax: false, referer: loginURL)
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/x-www-form-urlencoded;charset=UTF-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(encoded.replacingOccurrences(of: "+", with: "%2B").utf8)
         return request

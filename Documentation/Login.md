@@ -568,3 +568,19 @@ App 应提示核对学校设备记录，不能自动重新登记。成功对象�
 - `withUndergraduateSession` 继续要求可用教务会话；下游不能将 `teachingSessionUnavailable` 改写为密码错误或清空学校会话。
 - 首次登录若还不能取得真实学号，应保留已成功的 client，恢复后重试读取资料，不能把手机号作为学号或重复发送验证码。已有、按账号隔离的学生资料可用于维护期间显示。
 - 认证器仍默认 `.system`。下游显式登记 `.silentExperiment` 时应按账号保存模式；旧密钥不自动转为静默密钥，私钥不导出。短信和邮箱发送始终由用户主动触发。
+
+### App 来源与密钥移除
+
+宿主在 `makePasskeyRegistration(deviceName:applicationName:)` 和
+`loginWithPasskey(binding:applicationName:authenticate:)` 传入 `applicationName: "FiveEggs"`。
+名称为 1–128 字节可打印 ASCII；WF 默认名称为 WUSTFoundation，不再写死 FiveEggs。
+WF 为每个登记/移除流程或登录操作生成 `AppName/随机UUID` UA，同一流程内保持一致。
+UA 仅用于区分来源，不是鉴权或归属证明。
+
+保留 `.registered` 返回的 binding 与 credentialID。需要撤销时，用已登录 client 创建上述
+flow，调用 `flow.remove(binding: savedBinding)`；返回 `.verificationRequired` 时沿用
+`sendVerificationCode` / `submitVerification`，再调用 remove。不会自动发送短信/邮件。
+删除协议来自学校官方 personCenter 脚本：POST `/personalInfo/accountSecurity/deleteDevice`，
+JSON 为 `id=deviceID`、`response=userID`。仅删除传入的已保存登记，不扫描 UA 或批量删除。
+只有返回 `.removed` 后才使用 `LocalPasskeyAuthenticator.removeCredential(id:)` 清除本机私钥和关联。
+失败、取消、响应不确定时保留本机记录；不要自动重发删除。旧记录没有 credentialID 时只能撤销学校登记和关联，不能声称已清除私钥。

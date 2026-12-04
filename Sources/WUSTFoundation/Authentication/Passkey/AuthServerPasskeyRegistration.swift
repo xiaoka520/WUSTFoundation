@@ -7,6 +7,7 @@ public actor AuthServerPasskeyRegistration {
     private static let page = URL(string: "https://auth.wust.edu.cn/personalInfo/personCenter/index.html")!
     private let session: URLSession
     private let deviceName: String
+    private let userAgent: String
     private let validateOwner: @Sendable () async throws -> Void
     private let otpCode: @Sendable (Date) async throws -> String?
     private var prepared = false
@@ -17,13 +18,14 @@ public actor AuthServerPasskeyRegistration {
     private var completed: PasskeyRegistrationResult?
     private var uncertain = false
 
-    init(deviceName: String, session: URLSession,
+    init(deviceName: String, applicationName: String = "WUSTFoundation", session: URLSession,
          validateOwner: @escaping @Sendable () async throws -> Void,
          otpCode: @escaping @Sendable (Date) async throws -> String?) throws {
         let name = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 64, !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw PasskeyRegistrationError.invalidDeviceName
         }
+        self.userAgent = try PasskeyApplicationIdentity(applicationName: applicationName).userAgent
         self.deviceName = name
         self.session = session
         self.validateOwner = validateOwner
@@ -119,43 +121,7 @@ public actor AuthServerPasskeyRegistration {
         try await checkActive()
         if let completed { return .registered(completed) }
         guard !uncertain else { throw PasskeyRegistrationError.completionUncertain }
-        if let challenge { return .verificationRequired(challenge) }
-        if !prepared {
-            _ = try await load(path: nil, method: "GET")
-            prepared = true
-        }
-        let necessity = try await json(path: "/common/isUserRecheckNecessary", method: "GET")
-        let necessityCode = try Self.businessCode(necessity)
-        if necessityCode == "2106010002" {
-            let pending = try await makeChallenge()
-            challenge = pending
-            if pending.methods.contains(.otp), !automaticOTPAttempted {
-                automaticOTPAttempted = true
-                let code: String?
-                do {
-                    let now = try await referenceDate()
-                    code = try await otpCode(now)
-                }
-                catch is CancellationError { throw CancellationError() }
-                catch PasskeyRegistrationError.authenticationRequired { throw PasskeyRegistrationError.authenticationRequired }
-                catch { return .verificationRequired(pending) }
-                if let code {
-                    do {
-                        try await verify(method: .otp, code: code, password: nil)
-                        challenge = nil
-                    } catch PasskeyRegistrationError.rejected {
-                        let rejected = PasskeyRegistrationChallenge(id: pending.id, methods: pending.methods,
-                            unsupportedMethods: pending.unsupportedMethods, maskedPhone: pending.maskedPhone,
-                            maskedEmail: pending.maskedEmail, automaticOTPRejected: true)
-                        challenge = rejected
-                        return .verificationRequired(rejected)
-                    }
-                }
-            }
-            if let challenge { return .verificationRequired(challenge) }
-        } else {
-            try Self.requireSuccess(necessity)
-        }
+        if let challenge = try await prepareVerification() { return .verificationRequired(challenge) }
 
         let start = try await json(path: "/accountSecurity/startRegister")
         try Self.requireSuccess(start)
@@ -207,6 +173,66 @@ public actor AuthServerPasskeyRegistration {
             await discardCredential(credentialID)
             throw error
         }
+    }
+
+    /// Deletes exactly the saved school binding. No UA-based matching or bulk deletion.
+    /// Keep local keys until this returns removed; an interrupted response is not success.
+    public func remove(binding: AuthServerPasskeyBinding) async throws -> PasskeyRemovalOutcome {
+        try await perform { try await self.performRemoval(binding: binding) }
+    }
+
+    private func performRemoval(binding: AuthServerPasskeyBinding) async throws -> PasskeyRemovalOutcome {
+        guard !binding.userID.isEmpty, binding.userID.utf8.count <= 16384,
+              !binding.deviceID.isEmpty, binding.deviceID.utf8.count <= 16384 else {
+            throw PasskeyRegistrationError.invalidInput
+        }
+        if let challenge = try await self.prepareVerification() { return .verificationRequired(challenge) }
+        let response = try await self.json(path: "/accountSecurity/deleteDevice",
+            fields: ["id": binding.deviceID, "response": binding.userID])
+        try Self.requireSuccess(response)
+        return .removed
+    }
+
+    private func prepareVerification() async throws -> PasskeyRegistrationChallenge? {
+        if let challenge { return challenge }
+        if !prepared {
+            _ = try await load(path: nil, method: "GET")
+            prepared = true
+        }
+        let necessity = try await json(path: "/common/isUserRecheckNecessary", method: "GET")
+        let necessityCode = try Self.businessCode(necessity)
+        if necessityCode == "2106010002" {
+            let pending = try await makeChallenge()
+            challenge = pending
+            if pending.methods.contains(.otp), !automaticOTPAttempted {
+                automaticOTPAttempted = true
+                let code: String?
+                do {
+                    let now = try await referenceDate()
+                    code = try await otpCode(now)
+                }
+                catch is CancellationError { throw CancellationError() }
+                catch PasskeyRegistrationError.authenticationRequired { throw PasskeyRegistrationError.authenticationRequired }
+                catch { return pending }
+                if let code {
+                    do {
+                        try await verify(method: .otp, code: code, password: nil)
+                        challenge = nil
+                    } catch PasskeyRegistrationError.rejected {
+                        let rejected = PasskeyRegistrationChallenge(id: pending.id, methods: pending.methods,
+                            unsupportedMethods: pending.unsupportedMethods, maskedPhone: pending.maskedPhone,
+                            maskedEmail: pending.maskedEmail, automaticOTPRejected: true)
+                        challenge = rejected
+                        return rejected
+                    }
+                }
+            }
+            if let challenge { return challenge }
+        } else {
+            try Self.requireSuccess(necessity)
+        }
+
+        return nil
     }
 
     private func makeChallenge() async throws -> PasskeyRegistrationChallenge {
@@ -295,7 +321,7 @@ public actor AuthServerPasskeyRegistration {
         let url = components.url!
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.httpMethod = method
-        request.setValue(AuthServerPasskeyService.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(Self.page.absoluteString, forHTTPHeaderField: "Referer")
         if path != nil {
             request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
