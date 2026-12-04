@@ -12,6 +12,7 @@ final class LoginTestServer: @unchecked Sendable {
         var blankPageBody = ""
         var blankPageStatus = 200
         var blankPageRedirect = false
+        var teachingCASStatus: Int?
         var delay: TimeInterval = 0
         var studentID = "test-account"
         var academicTermIDs = ["2027-2028-1", "2026-2027-2", "2026-2027-1", "2025-2026-2", "2025-2026-1"]
@@ -37,7 +38,15 @@ final class LoginTestServer: @unchecked Sendable {
         let text: String
         switch (url.host, url.path) {
         case ("auth.wust.edu.cn", "/authserver/login"):
-            text = "<form id='pwdFromId'></form>"
+            if let casStatus = scenario.teachingCASStatus,
+               url.query?.contains("bkjx.wust.edu.cn") == true {
+                finalURL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
+                status = casStatus
+                if status == 200 { scenario.blankPageRedirect = false }
+                text = "teaching service"
+            } else {
+                text = "<form id='pwdFromId'></form>"
+            }
 
         case ("bkjx.wust.edu.cn", "/jsxsd/framework/blankPage.jsp"):
             if scenario.blankPageRedirect { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
