@@ -1,0 +1,284 @@
+import Foundation
+
+// The actor owns this value. A replacement or reset always closes the old transport.
+struct SessionManager {
+    enum SignInState { case signedOut, schoolOnly, teachingReady }
+
+    private(set) var session: URLSession
+    private(set) var signInState: SignInState = .signedOut
+    private(set) var teachingInvalidated = false
+
+    mutating func replace(with replacement: URLSession, state: SignInState) {
+        session.invalidateAndCancel()
+        session = replacement
+        signInState = state
+        teachingInvalidated = false
+    }
+
+    mutating func invalidateTeaching() { teachingInvalidated = true }
+    mutating func markSchoolOnly() { signInState = .schoolOnly }
+
+    mutating func markTeachingReady() {
+        signInState = .teachingReady
+        teachingInvalidated = false
+    }
+
+    mutating func markSchoolSessionExpired() {
+        signInState = .signedOut
+        teachingInvalidated = true
+    }
+}
+
+extension WUSTLoginClient {
+    public func ensureSession() async throws -> WUSTLoginResult {
+        try await run(kind: .check) { try await self.checkSession() }
+    }
+
+    func adoptUndergraduateWebSession(_ cookies: [HTTPCookie]) async throws -> WUSTLoginResult {
+        try await run(kind: .login) { try await self.validateUndergraduateWebSession(cookies) }
+    }
+
+    func completeSchoolLogin(
+        using authenticatedSession: URLSession,
+        requiringPendingReAuthID requiredID: UUID? = nil
+    ) async throws -> WUSTLoginResult {
+        let cookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
+        return try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: requiredID)
+    }
+
+    func validateUndergraduateWebSession(_ cookies: [HTTPCookie],
+                                                 requiringPendingReAuthID requiredID: UUID? = nil) async throws -> WUSTLoginResult {
+        let expectedVersion = version
+        let candidate = Self.makeSession(configuration: configuration)
+        var accepted = false
+        defer { if !accepted { candidate.invalidateAndCancel() } }
+        let auth = UndergraduateAuthService()
+        try auth.importSessionCookies(cookies, into: candidate, diagnostics: sessionDiagnostics)
+        let result: WUSTLoginResult
+        do {
+            try auth.requireImportedTeachingCookie(cookies, in: candidate, diagnostics: sessionDiagnostics)
+            result = .authenticated(cookie: try await validateTeachingSession(using: candidate, expectedVersion: expectedVersion))
+        } catch where Self.canDeferTeachingSession(error) && Self.hasSchoolCookies(in: candidate) {
+            try checkActive(expectedVersion)
+            // Confirm SSO independently. A teaching error or a Cookie alone cannot prove sign-in.
+            do { _ = try await PersonalCenterService().fetchNickname(using: candidate) }
+            catch PersonalCenterError.authenticationRequired {
+                try checkActive(expectedVersion)
+                throw WUSTLoginClientError.notAuthenticated
+            }
+            result = .schoolAuthenticated
+        }
+        try checkActive(expectedVersion)
+        // A cancelled or replaced challenge must not adopt a session it started.
+        if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
+
+        version += 1
+        authentication.cancelAll()
+        let state: SessionManager.SignInState
+        if case .schoolAuthenticated = result { state = .schoolOnly }
+        else { state = .teachingReady }
+        sessions.replace(with: candidate, state: state)
+        accepted = true
+        return result
+    }
+
+    private func validateTeachingSession(using session: URLSession, expectedVersion: Int) async throws -> String {
+        let cookie = try await UndergraduateAuthService().currentSessionCookie(using: session, diagnostics: sessionDiagnostics)
+        try checkActive(expectedVersion)
+        _ = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session, diagnostics: sessionDiagnostics)
+        try checkActive(expectedVersion)
+        return cookie
+    }
+
+    private static func hasSchoolCookies(in session: URLSession) -> Bool {
+        let login = URL(string: "https://auth.wust.edu.cn/authserver/login")!
+        let personalCenter = URL(string: "https://auth.wust.edu.cn/personalInfo/personalMobile/index.html")!
+        let storage = session.configuration.httpCookieStorage
+        return [login, personalCenter].contains { storage?.cookies(for: $0)?.isEmpty == false }
+    }
+
+    private static func isTeachingOutage(_ error: any Error) -> Bool {
+        switch error {
+        case UndergraduateAuthServiceError.systemUnavailable, UndergraduateAuthServiceError.remoteSystemError:
+            return true
+        case UndergraduateAuthServiceError.unexpectedStatusCode(let status),
+             StudentInfoServiceError.unexpectedStatusCode(let status):
+            return (500..<600).contains(status)
+        default:
+            return false
+        }
+    }
+
+    private static func isExpiredTeachingSession(_ error: any Error) -> Bool {
+        switch error {
+        case UndergraduateAuthServiceError.cookieMissing,
+             UndergraduateAuthServiceError.cookieLostDuringValidation,
+             UndergraduateAuthServiceError.sessionRedirected,
+             UndergraduateAuthServiceError.invalidSession:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func canDeferTeachingSession(_ error: any Error) -> Bool {
+        switch error {
+        case UndergraduateAuthServiceError.teachingCookieNotReceived,
+             UndergraduateAuthServiceError.teachingCookieScopeMismatch,
+             AuthServerLoginError.teachingSessionNotEstablished:
+            return true
+        default:
+            return isTeachingOutage(error) || isExpiredTeachingSession(error)
+        }
+    }
+
+    public func fetchStudentInfo() async throws -> StudentInfo {
+        let expectedVersion = version
+        let diagnostics = sessionDiagnostics
+        let info = try await withUndergraduateSession { cookie, session in
+            try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session, diagnostics: diagnostics)
+        }
+        try checkActive(expectedVersion)
+        return info
+    }
+
+    public func fetchStudentInfo(includeAvatar: Bool) async throws -> StudentInfo {
+        let expectedVersion = version
+        var info = try await fetchStudentInfo()
+        if includeAvatar { info.avatarData = try await fetchStudentAvatar() }
+        try checkActive(expectedVersion)
+        return info
+    }
+
+    public func fetchStudentAvatar() async throws -> Data? {
+        try await withPersonalSession { session in
+            try await StudentAvatarService().fetchAvatar(using: session)
+        }
+    }
+
+    public func withUndergraduateSession<Value: Sendable>(
+        authenticationFailure: @Sendable (any Error) -> Bool = { _ in false },
+        perform request: @Sendable (String, URLSession) async throws -> Value
+    ) async throws -> Value {
+        let expectedVersion = version
+        let cookie: String
+        switch try await ensureSession() {
+        case .authenticated(let value): cookie = value
+        case .schoolAuthenticated: throw WUSTLoginClientError.teachingSessionUnavailable
+        case .loginRequired: throw WUSTLoginClientError.notAuthenticated
+        }
+        try checkActive(expectedVersion)
+        do {
+            let value = try await request(cookie, sessions.session)
+            try checkActive(expectedVersion)
+            return value
+        } catch {
+            try checkActive(expectedVersion)
+            if authenticationFailure(error) {
+                sessions.invalidateTeaching()
+                throw WUSTLoginClientError.notAuthenticated
+            }
+            throw error
+        }
+    }
+
+    func withPersonalSession<Value: Sendable>(
+        perform request: @Sendable (URLSession) async throws -> Value
+    ) async throws -> Value {
+        try await withSchoolSession(perform: request)
+    }
+
+    /// Uses a previously confirmed school session without probing teaching availability.
+    /// Suitable for school-cookie snapshots and independent personal-center services.
+    /// The request must validate its own site's response; this is not a session refresh.
+    public func withSchoolSession<Value: Sendable>(
+        perform request: @Sendable (URLSession) async throws -> Value
+    ) async throws -> Value {
+        guard sessions.signInState != .signedOut else { throw WUSTLoginClientError.notAuthenticated }
+        return try await withSiteSession(perform: request)
+    }
+
+    // Each site validates its own session and can use the shared SSO cookies.
+    func withSiteSession<Value: Sendable>(
+        perform request: @Sendable (URLSession) async throws -> Value
+    ) async throws -> Value {
+        let expectedVersion = version
+        try checkActive(expectedVersion)
+        do {
+            let value = try await request(sessions.session)
+            try checkActive(expectedVersion)
+            return value
+        } catch {
+            try checkActive(expectedVersion)
+            throw error
+        }
+    }
+
+    private func checkSession() async throws -> WUSTLoginResult {
+        let expectedVersion = version
+        if sessions.signInState == .schoolOnly {
+            return try await retryTeachingSession(expectedVersion: expectedVersion, requiresCAS: sessions.teachingInvalidated)
+        }
+        if sessions.teachingInvalidated {
+            return try await recoverExpiredTeachingSession(expectedVersion: expectedVersion)
+        }
+        do {
+            let cookie = try await UndergraduateAuthService().currentSessionCookie(using: sessions.session, diagnostics: sessionDiagnostics)
+            try checkActive(expectedVersion)
+            return .authenticated(cookie: cookie)
+        } catch where Self.isTeachingOutage(error) && Self.hasSchoolCookies(in: sessions.session) {
+            let teachingError = error
+            try checkActive(expectedVersion)
+            do { _ = try await PersonalCenterService().fetchNickname(using: sessions.session) }
+            catch PersonalCenterError.authenticationRequired {
+                try checkActive(expectedVersion)
+                throw teachingError
+            }
+            try checkActive(expectedVersion)
+            sessions.markSchoolOnly()
+            return .schoolAuthenticated
+        } catch where Self.isExpiredTeachingSession(error) {
+            return try await recoverExpiredTeachingSession(expectedVersion: expectedVersion)
+        }
+    }
+
+    private func recoverExpiredTeachingSession(expectedVersion: Int) async throws -> WUSTLoginResult {
+        try checkActive(expectedVersion)
+        sessions.invalidateTeaching()
+        guard sessions.signInState == .teachingReady, Self.hasSchoolCookies(in: sessions.session) else {
+            return .loginRequired
+        }
+        return try await retryTeachingSession(expectedVersion: expectedVersion, requiresCAS: true)
+    }
+
+    private func retryTeachingSession(expectedVersion: Int, requiresCAS: Bool = false) async throws -> WUSTLoginResult {
+        let current = sessions.session
+        do {
+            if !requiresCAS {
+                do {
+                    let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion)
+                    sessions.markTeachingReady()
+                    return .authenticated(cookie: cookie)
+                } catch where Self.isExpiredTeachingSession(error) {
+                    try checkActive(expectedVersion)
+                }
+            }
+            try await UndergraduateAuthService().establishSession(using: current)
+            try checkActive(expectedVersion)
+            let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion)
+            sessions.markTeachingReady()
+            return .authenticated(cookie: cookie)
+        } catch where Self.canDeferTeachingSession(error) {
+            try checkActive(expectedVersion)
+            do { _ = try await PersonalCenterService().fetchNickname(using: current) }
+            catch PersonalCenterError.authenticationRequired {
+                try checkActive(expectedVersion)
+                sessions.markSchoolSessionExpired()
+                return .loginRequired
+            }
+            try checkActive(expectedVersion)
+            sessions.markSchoolOnly()
+            return .schoolAuthenticated
+        }
+    }
+}
