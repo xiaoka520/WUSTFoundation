@@ -47,14 +47,8 @@ public struct NoticeService: Sendable {
     private func fetchHTML(_ url: URL, using session: URLSession) async throws -> (html: String, url: URL) {
         guard NoticeURL.isUniversityURL(url) else { throw NoticeError.unsupportedURL }
         let request = makeRequest(url)
-        let (data, response) = try await session.data(for: request)
-        try Task.checkCancellation()
-        guard let response = response as? HTTPURLResponse, let finalURL = response.url else { throw NoticeError.invalidResponse }
-        if response.statusCode == 401 || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(finalURL.host ?? "") {
-            throw NoticeError.authenticationRequired
-        }
-        guard response.statusCode == 200 else { throw NoticeError.unexpectedStatusCode(response.statusCode) }
-        guard NoticeURL.isUniversityURL(finalURL) else { throw NoticeError.unexpectedRedirect }
+        let result = try await fetchResponse(request, using: session)
+        let (data, response, finalURL) = (result.data, result.http, result.url)
         if let html = String(data: data, encoding: .utf8) { return (html, finalURL) }
         let charset = response.textEncodingName?.lowercased() ?? ""
         if ["gbk", "gb2312", "gb18030"].contains(charset) {
@@ -72,26 +66,26 @@ public struct NoticeService: Sendable {
         }
         var request = makeRequest(document.url)
         request.setValue(document.sourceURL.absoluteString, forHTTPHeaderField: "Referer")
-        let (data, response) = try await session.data(for: request)
-        try Task.checkCancellation()
-        guard let response = response as? HTTPURLResponse, let finalURL = response.url else {
-            throw NoticeError.invalidResponse
-        }
-        if response.statusCode == 401 || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(finalURL.host ?? "") {
-            throw NoticeError.authenticationRequired
-        }
-        guard response.statusCode == 200 else { throw NoticeError.unexpectedStatusCode(response.statusCode) }
-        guard NoticeURL.isUniversityURL(finalURL) else { throw NoticeError.unexpectedRedirect }
+        let result = try await fetchResponse(request, using: session)
+        let data = result.data
         guard data.count <= maximumPDFBytes else { throw NoticeError.documentTooLarge }
         guard data.starts(with: Data("%PDF-".utf8)) else { throw NoticeError.invalidDocument }
         return data
     }
 
+    private func fetchResponse(_ request: URLRequest, using session: URLSession) async throws -> HTTPResponse {
+        let result: HTTPResponse
+        do { result = try await HTTPTransport().send(request, using: session, replay: .readOnly) }
+        catch is HTTPError { throw NoticeError.invalidResponse }
+        if result.http.statusCode == 401 || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(result.url.host ?? "") {
+            throw NoticeError.authenticationRequired
+        }
+        guard result.http.statusCode == 200 else { throw NoticeError.unexpectedStatusCode(result.http.statusCode) }
+        guard NoticeURL.isUniversityURL(result.url) else { throw NoticeError.unexpectedRedirect }
+        return result
+    }
+
     private func makeRequest(_ url: URL) -> URLRequest {
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 30
-        return request
+        SiteConfiguration(timeout: 30).request(url: url)
     }
 }

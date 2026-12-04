@@ -5,10 +5,7 @@ struct ExamRequestFactory {
     func listURL() throws -> URL { try url(path: "/jsxsd/xsks/xsksap_list") }
 
     func makeEntryRequest(cookie: String) throws -> URLRequest {
-        var request = URLRequest(url: try entryURL())
-        request.httpMethod = "GET"
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        let request = SiteConfiguration.teaching.request(url: try entryURL(), method: "GET", cookie: cookie)
         return request
     }
 
@@ -29,10 +26,7 @@ struct ExamRequestFactory {
         var components = URLComponents()
         components.queryItems = fields
         guard let encoded = components.percentEncodedQuery else { throw ExamError.invalidFormEncoding }
-        var request = URLRequest(url: try listURL())
-        request.httpMethod = "POST"
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        var request = SiteConfiguration.teaching.request(url: try listURL(), method: "POST", cookie: cookie)
         request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
         request.setValue(try entryURL().absoluteString, forHTTPHeaderField: "Referer")
         request.httpBody = Data(encoded.replacingOccurrences(of: "+", with: "%2B").utf8)

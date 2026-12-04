@@ -4,13 +4,15 @@ struct LibraryPageLoader: Sendable {
     func fetch(
         _ request: URLRequest, using session: URLSession, followsRedirects: Bool = false
     ) async throws -> Data {
-        let delegate: (any URLSessionTaskDelegate)? = followsRedirects ? nil : LibraryReadRedirectDelegate()
-        let (data, response) = try await session.data(for: request, delegate: delegate)
-        guard let httpResponse = response as? HTTPURLResponse,
-              let requestedURL = request.url,
-              let finalURL = httpResponse.url else {
-            throw LibraryError.invalidResponse
-        }
+        let response: HTTPResponse
+        do {
+            response = try await HTTPTransport().send(request, using: session, replay: .readOnly,
+                                                      redirect: followsRedirects ? .follow : .reject)
+        } catch is HTTPError { throw LibraryError.invalidResponse }
+        guard let requestedURL = request.url else { throw LibraryError.invalidResponse }
+        let httpResponse = response.http
+        let finalURL = response.url
+        let data = response.data
         if httpResponse.statusCode == 401 ||
             (!followsRedirects && (300..<400).contains(httpResponse.statusCode)) ||
             finalURL.host == "auth.wust.edu.cn" {
@@ -26,17 +28,5 @@ struct LibraryPageLoader: Sendable {
         }
         if httpResponse.mimeType == "text/html" { throw LibraryError.authenticationRequired }
         return data
-    }
-}
-
-private final class LibraryReadRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void
-    ) {
-        completionHandler(nil)
     }
 }

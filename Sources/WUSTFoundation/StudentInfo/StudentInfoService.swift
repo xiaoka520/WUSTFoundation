@@ -21,18 +21,18 @@ public struct StudentInfoService {
     func fetchHTML(url: URL, cookie: String, using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> String {
         let request = makeRequest(url: url, cookie: cookie)
         LoginSessionDiagnostic.record(.studentInfoRequest, using: session, url: url, diagnostics: diagnostics)
-        let (data, response) = try await session.data(for: request)
-        LoginSessionDiagnostic.record(.studentInfoResponse, using: session, response: response, diagnostics: diagnostics)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw StudentInfoServiceError.invalidResponse
+        do {
+            let response = try await HTTPTransport().send(request, using: session, replay: .readOnly)
+            LoginSessionDiagnostic.record(.studentInfoResponse, using: session, response: response.http, diagnostics: diagnostics)
+            try response.validate(requestedURL: url)
+            return try response.text()
+        } catch let error as HTTPError {
+            switch error {
+            case .unacceptableStatus(let code): throw StudentInfoServiceError.unexpectedStatusCode(code)
+            case .invalidEncoding: throw StudentInfoServiceError.invalidEncoding
+            default: throw StudentInfoServiceError.invalidResponse
+            }
         }
-        guard httpResponse.statusCode == 200 else {
-            throw StudentInfoServiceError.unexpectedStatusCode(httpResponse.statusCode)
-        }
-        guard let html = String(data: data, encoding: .utf8) else {
-            throw StudentInfoServiceError.invalidEncoding
-        }
-        return html
     }
     
     public func fetchStudentInfo(cookie: String, using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> StudentInfo {

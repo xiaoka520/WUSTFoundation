@@ -5,10 +5,7 @@ struct TimetableRequestFactory {
         guard let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/xskb/xskb_list.do") else {
             throw TimetableError.invalidURL
         }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        let request = SiteConfiguration.teaching.request(url: url, method: "GET", cookie: cookie)
         return request
     }
 
@@ -53,10 +50,7 @@ struct TimetableRequestFactory {
         }
 
         let body = query.replacingOccurrences(of: "+", with: "%2B")
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        var request = SiteConfiguration.teaching.request(url: url, method: "POST", cookie: cookie)
         request.setValue(
             "application/x-www-form-urlencoded; charset=UTF-8",
             forHTTPHeaderField: "Content-Type"
