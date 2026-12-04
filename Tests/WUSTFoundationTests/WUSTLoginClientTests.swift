@@ -6,6 +6,49 @@ import Testing
 struct WUSTLoginClientTests {
     init() { LoginTestServer.shared.reset() }
 
+    @Test func signInResultsKeepSchoolAndTeachingReadinessSeparate() {
+        #expect(WUSTLoginResult.authenticated(cookie: "fixture").isSignedIn)
+        #expect(WUSTLoginResult.authenticated(cookie: "fixture").isTeachingReady)
+        #expect(WUSTLoginResult.schoolAuthenticated.isSignedIn)
+        #expect(!WUSTLoginResult.schoolAuthenticated.isTeachingReady)
+        #expect(!WUSTLoginResult.loginRequired.isSignedIn)
+        #expect(!WUSTLoginResult.loginRequired.isTeachingReady)
+    }
+
+    @Test func schoolOnlySessionSupportsCookieSnapshotAndRegistrationWithoutTeachingProbe() async throws {
+        let client = try testClient()
+        let schoolCookie = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        LoginTestServer.shared.update { $0.blankPageStatus = 503 }
+        let result = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), schoolCookie])
+        #expect(result.isSignedIn && !result.isTeachingReady)
+        let checks = LoginTestServer.shared.count("/jsxsd/framework/blankPage.jsp")
+        let names = try await client.withSchoolSession { session in
+            session.configuration.httpCookieStorage?.cookies?.map(\.name) ?? []
+        }
+        #expect(names.contains("synthetic-sso"))
+        let registration = try await client.makePasskeyRegistration()
+        await registration.cancel()
+        #expect(LoginTestServer.shared.count("/jsxsd/framework/blankPage.jsp") == checks)
+        #expect(LoginTestServer.shared.count("/authserver/login") == 0)
+        try await client.logout()
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+            try await client.withSchoolSession { _ in true }
+        }
+    }
+
+    @Test func signedOutClientCannotUseSchoolServicesOrCreateRegistration() async throws {
+        let client = try testClient()
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+            try await client.withSchoolSession { _ in true }
+        }
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+            try await client.makePasskeyRegistration()
+        }
+        #expect(LoginTestServer.shared.requests().isEmpty)
+    }
+
     @Test func publicSuffixCookieIsNeverApplicableToStudentInfo() async throws {
         let recorder = SessionDiagnosticRecorder()
         let cookie = try #require(HTTPCookie(properties: [

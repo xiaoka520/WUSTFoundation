@@ -586,6 +586,15 @@ public actor WUSTLoginClient {
     func withPersonalSession<Value: Sendable>(
         perform request: @Sendable (URLSession) async throws -> Value
     ) async throws -> Value {
+        try await withSchoolSession(perform: request)
+    }
+
+    /// Uses a previously confirmed school session without probing teaching availability.
+    /// Suitable for school-cookie snapshots and independent personal-center services.
+    /// The request must validate its own site's response; this is not a session refresh.
+    public func withSchoolSession<Value: Sendable>(
+        perform request: @Sendable (URLSession) async throws -> Value
+    ) async throws -> Value {
         guard signInState != .signedOut else { throw WUSTLoginClientError.notAuthenticated }
         return try await withSiteSession(perform: request)
     }
@@ -611,7 +620,7 @@ public actor WUSTLoginClient {
     /// becomes unusable after logout or adoption of a different session generation.
     public func makePasskeyRegistration(deviceName: String = "FiveEggs") async throws -> AuthServerPasskeyRegistration {
         let expectedVersion = version
-        guard case .authenticated = try await ensureSession() else { throw WUSTLoginClientError.notAuthenticated }
+        guard signInState != .signedOut else { throw WUSTLoginClientError.notAuthenticated }
         try checkActive(expectedVersion)
         let copy = (session.configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
         copy.httpCookieStorage = URLSessionConfiguration.ephemeral.httpCookieStorage
