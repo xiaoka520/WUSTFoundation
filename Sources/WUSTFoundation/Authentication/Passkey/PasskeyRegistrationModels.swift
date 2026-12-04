@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 public enum PasskeyRegistrationVerificationMethod: String, Sendable, Codable, CaseIterable {
     case phone, email, otp, password
@@ -32,6 +35,7 @@ public enum PasskeyRegistrationOutcome: Sendable {
 }
 
 public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError {
+    case invalidOperation
     case deviceNotFound
     case invalidApplicationName
     case invalidDeviceName, invalidResponse, authenticationRequired, operationInProgress
@@ -43,6 +47,7 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
 
     public var errorDescription: String? {
         switch self {
+        case .invalidOperation: "移除流程不能登记新密钥。"
         case .deviceNotFound: "学校设备列表中未找到当前密钥，请检查学校登记记录。"
         case .invalidApplicationName: "App 名称须为 1–128 字节的可打印 ASCII 文本。"
         case .invalidDeviceName: "设备名称不能为空或超过 64 个字符。"
@@ -61,6 +66,7 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
 
 /// Source label only, never proof of credential ownership. One random suffix per operation flow.
 public struct PasskeyApplicationIdentity: Sendable {
+    public let sourceIdentifier: String
     public let userAgent: String
     public init(applicationName: String) throws {
         let name = applicationName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,8 +74,27 @@ public struct PasskeyApplicationIdentity: Sendable {
               name.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value <= 126 }) else {
             throw PasskeyRegistrationError.invalidApplicationName
         }
-        userAgent = name + "/" + UUID().uuidString.lowercased()
+        sourceIdentifier = name + "/" + UUID().uuidString.lowercased()
+        userAgent = Self.platformUserAgent + " " + sourceIdentifier
     }
+
+    private static var platformUserAgent: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        #if os(iOS)
+        let osVersion = "\(version.majorVersion)_\(version.minorVersion)"
+        var hardware = utsname()
+        uname(&hardware)
+        let model = withUnsafeBytes(of: &hardware.machine) { bytes in
+            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+        let isPad = (ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? model).hasPrefix("iPad")
+        let device = isPad ? "iPad; CPU OS" : "iPhone; CPU iPhone OS"
+        return "Mozilla/5.0 (\(device) \(osVersion) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(version.majorVersion).0 Mobile/15E148 Safari/604.1"
+        #else
+        return AuthServerRequestHeaders.userAgent
+        #endif
+    }
+
 }
 
 public enum PasskeyRemovalOutcome: Sendable {
