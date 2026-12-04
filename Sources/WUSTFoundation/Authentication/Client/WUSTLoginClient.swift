@@ -4,7 +4,7 @@ public actor WUSTLoginClient {
     private let sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
     private let username: String
     private let otpSecretStore: OTPSecretStore
-    private let automaticOTPSleep: @Sendable (Duration) async throws -> Void
+    private let automaticOTPSleep: @Sendable (TimeInterval) async throws -> Void
     static let otpHost = "auth.wust.edu.cn"
     private let ipv4Tunnel: IPv4Tunnel?
     private let configuration: URLSessionConfiguration
@@ -63,7 +63,7 @@ public actor WUSTLoginClient {
                 allowsIPv6: Bool = false,
                 otpSecretStore: OTPSecretStore = KeychainOTPSecretStore(),
                 sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
-                automaticOTPSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) throws {
+                automaticOTPSleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }) throws {
         guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw WUSTLoginClientError.invalidConfiguration
         }
@@ -297,7 +297,7 @@ public actor WUSTLoginClient {
 
     private static let automaticOTPAttempts = 3
     private static let automaticOTPStepOffsets = [0, 1, -1]
-    private static let automaticOTPRetryDelay = Duration.nanoseconds(1_000_000_000)
+    private static let automaticOTPRetryDelay: TimeInterval = 1
 
     public var pendingReAuthChallenge: AuthServerReAuthChallenge? { pendingReAuth?.challenge }
 
