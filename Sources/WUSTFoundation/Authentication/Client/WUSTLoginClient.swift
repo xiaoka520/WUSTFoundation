@@ -166,23 +166,11 @@ public actor WUSTLoginClient {
             // Re-auth needs the session alive; complete() hands it over instead of cancelling.
             guard let session = await verification.detachTransport() else { throw AuthServerLoginError.loginNotCompleted }
             // Cross-actor await: logout may have run meanwhile. Never revive a stale login.
-            guard version == expectedVersion, !loggingOut, pendingManualLogin?.id == verification.id else {
+            guard !Task.isCancelled, version == expectedVersion, !loggingOut, pendingManualLogin?.id == verification.id else {
                 session.invalidateAndCancel()
                 throw CancellationError()
             }
-            pendingReAuth = PendingReAuth(id: UUID(), session: session, challenge: challenge)
-            if challenge.availableMethods.contains(.otp), let secret = try? otpSecretStore.load(account: username, host: Self.otpHost) {
-                let id = pendingReAuth!.id
-                do {
-                    _ = try await performSelectOTP(id: id)
-                    return try await performOTPSubmit(id: id, secret: secret, persistOnSuccess: false)
-                } catch let failure as OTPVerificationError {
-                    throw failure
-                } catch let failure as AuthServerReAuthError {
-                    throw failure
-                }
-            }
-            throw AuthServerLoginError.reAuthRequired(challenge)
+            return try await continueWithReAuth(challenge, using: session)
         case .completed:
             break
         }
@@ -226,20 +214,11 @@ public actor WUSTLoginClient {
         defer { if !retained { candidate.invalidateAndCancel() } }
         let outcome = try await AuthServerPasskeyService().login(binding: binding, using: candidate, authenticate: authenticate)
         try checkActive(expectedVersion)
-        try Task.checkCancellation()
         if case .reAuthRequired(let challenge) = outcome {
-            pendingReAuth = PendingReAuth(id: UUID(), session: candidate, challenge: challenge)
             retained = true
-            if challenge.availableMethods.contains(.otp),
-               let secret = try? otpSecretStore.load(account: username, host: Self.otpHost) {
-                let id = pendingReAuth!.id
-                _ = try await performSelectOTP(id: id)
-                return try await performOTPSubmit(id: id, secret: secret, persistOnSuccess: false)
-            }
-            throw AuthServerLoginError.reAuthRequired(challenge)
+            return try await continueWithReAuth(challenge, using: candidate)
         }
-        let cookies = candidate.configuration.httpCookieStorage?.cookies ?? []
-        return try await validateUndergraduateWebSession(cookies)
+        return try await completeSchoolLogin(using: candidate)
     }
 
     private func performAuthServerLogin(password: String, maxSliderAttempts: Int,
@@ -270,37 +249,27 @@ public actor WUSTLoginClient {
         let outcome = try await service.login(username: username, password: password, preparation: preparation, using: candidate,
                                                maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics, sessionDiagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
-        switch outcome {
-        case .reAuthRequired(let challenge):
-            // Hand the still-authenticated session over; it must not be invalidated below.
-            try Task.checkCancellation()
-            pendingReAuth = PendingReAuth(id: UUID(), session: candidate, challenge: challenge)
+        if case .reAuthRequired(let challenge) = outcome {
             retained = true
-            // OTP first: a confirmed stored secret is tried automatically (no message is sent).
-            // On failure the challenge stays pending and a typed OTP error is thrown so the App
-            // can offer SMS/WeCom via the same client.
-            if challenge.availableMethods.contains(.otp), let secret = try? otpSecretStore.load(account: username, host: Self.otpHost) {
-                let id = pendingReAuth!.id
-                do {
-                    _ = try await performSelectOTP(id: id)
-                    return try await performOTPSubmit(id: id, secret: secret, persistOnSuccess: false)
-                } catch let failure as OTPVerificationError {
-                    throw failure
-                } catch let failure as AuthServerReAuthError {
-                    throw failure
-                }
-            }
-            throw AuthServerLoginError.reAuthRequired(challenge)
-        case .completed:
-            break
+            return try await continueWithReAuth(challenge, using: candidate)
         }
-        let cookies = candidate.configuration.httpCookieStorage?.cookies ?? []
-        return try await validateUndergraduateWebSession(cookies)
+        return try await completeSchoolLogin(using: candidate)
     }
 
-    // MARK: - Secondary verification (reAuth)
+    private func continueWithReAuth(
+        _ challenge: AuthServerReAuthChallenge,
+        using session: URLSession
+    ) async throws -> WUSTLoginResult {
+        let pending = PendingReAuth(id: UUID(), session: session, challenge: challenge)
+        pendingReAuth = pending
+        guard challenge.availableMethods.contains(.otp),
+              let secret = try? otpSecretStore.load(account: username, host: Self.otpHost) else {
+            throw AuthServerLoginError.reAuthRequired(challenge)
+        }
+        _ = try await performSelectOTP(id: pending.id)
+        return try await performOTPSubmit(id: pending.id, secret: secret, persistOnSuccess: false)
+    }
 
-    /// The pending secondary-verification challenge, if any, for display (method list, hint).
     public var pendingReAuthChallenge: AuthServerReAuthChallenge? { pendingReAuth?.challenge }
 
     /// Requests one SMS for the pending challenge. Switches the server-side method to SMS first
@@ -381,10 +350,7 @@ public actor WUSTLoginClient {
         case .rejected:
             throw AuthServerReAuthError.rejected(.invalidCode)
         case .verified:
-            let cookies = pending.session.configuration.httpCookieStorage?.cookies ?? []
-            let result = try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: id)
-            if pendingReAuth?.id == id { clearPendingReAuth() }
-            return result
+            return try await completeSchoolLogin(using: pending.session, requiringPendingReAuthID: id)
         }
     }
 
@@ -451,8 +417,7 @@ public actor WUSTLoginClient {
             self.pendingSMSLogin = (refreshed, pendingSMSLogin.session)
             throw AuthServerLoginError.loginNotCompleted
         }
-        let cookies = pendingSMSLogin.session.configuration.httpCookieStorage?.cookies ?? []
-        return try await validateUndergraduateWebSession(cookies)
+        return try await completeSchoolLogin(using: pendingSMSLogin.session)
     }
 
     private func clearPendingSMSLogin() {
@@ -475,37 +440,23 @@ public actor WUSTLoginClient {
         try await run(kind: .login) { try await self.validateUndergraduateWebSession(cookies) }
     }
 
+    private func completeSchoolLogin(
+        using authenticatedSession: URLSession,
+        requiringPendingReAuthID requiredID: UUID? = nil
+    ) async throws -> WUSTLoginResult {
+        let cookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
+        return try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: requiredID)
+    }
+
     private func validateUndergraduateWebSession(_ cookies: [HTTPCookie],
                                                  requiringPendingReAuthID requiredID: UUID? = nil) async throws -> WUSTLoginResult {
         let expectedVersion = version
-        LoginSessionDiagnostic.record(.receivedCookies, cookies: cookies, diagnostics: sessionDiagnostics)
-        let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/grxx/xsxx")!
         let candidate = Self.makeSession(configuration: configuration)
         var accepted = false
         defer { if !accepted { candidate.invalidateAndCancel() } }
-
-        let undergraduateCookies = cookies.filter(LoginSessionDiagnostic.isUndergraduateDomain)
-        guard let storage = candidate.configuration.httpCookieStorage else {
-            throw UndergraduateAuthServiceError.cookieStorageUnavailable
-        }
-        storage.setCookies(undergraduateCookies, for: url, mainDocumentURL: url)
-        for cookie in cookies {
-            let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
-            if ["auth.wust.edu.cn", "wust.edu.cn"].contains(domain.lowercased()) {
-                storage.setCookie(cookie)
-            }
-        }
-
-        LoginSessionDiagnostic.record(.copiedCookies, using: candidate, diagnostics: sessionDiagnostics)
-        if storage.cookies(for: url)?.isEmpty != false {
-            LoginSessionDiagnostic.record(.cookieReadBeforeValidation, using: candidate, diagnostics: sessionDiagnostics)
-            if undergraduateCookies.isEmpty { throw UndergraduateAuthServiceError.teachingCookieNotReceived }
-            if !undergraduateCookies.contains(where: { LoginSessionDiagnostic.scope($0).appliesToStudentInfo }) {
-                throw UndergraduateAuthServiceError.teachingCookieScopeMismatch
-            }
-            throw UndergraduateAuthServiceError.cookieCopyFailed
-        }
-        let cookie = try await UndergraduateAuthService().currentSessionCookie(using: candidate, diagnostics: sessionDiagnostics)
+        let auth = UndergraduateAuthService()
+        try auth.importSessionCookies(cookies, into: candidate, diagnostics: sessionDiagnostics)
+        let cookie = try await auth.currentSessionCookie(using: candidate, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
         _ = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: candidate, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
@@ -583,6 +534,22 @@ public actor WUSTLoginClient {
         let value = try await request(session)
         try checkActive(expectedVersion)
         return value
+    }
+
+    // Each site validates its own session and can use the shared SSO cookies.
+    func withSiteSession<Value: Sendable>(
+        perform request: @Sendable (URLSession) async throws -> Value
+    ) async throws -> Value {
+        let expectedVersion = version
+        try checkActive(expectedVersion)
+        do {
+            let value = try await request(session)
+            try checkActive(expectedVersion)
+            return value
+        } catch {
+            try checkActive(expectedVersion)
+            throw error
+        }
     }
 
     /// Creates a native personal-center registration flow from the authenticated client.
@@ -934,12 +901,9 @@ public actor WUSTLoginClient {
             throw OTPVerificationError.rejectedByServer
         case .verified:
             if persistOnSuccess { try otpSecretStore.save(secret, account: username, host: Self.otpHost) }
-            let cookies = current.session.configuration.httpCookieStorage?.cookies ?? []
             current.importedOTP = nil
             pendingReAuth = current
-            let result = try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: id)
-            if pendingReAuth?.id == id { clearPendingReAuth() }
-            return result
+            return try await completeSchoolLogin(using: current.session, requiringPendingReAuthID: id)
         }
     }
 

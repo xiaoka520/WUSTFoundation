@@ -319,10 +319,17 @@ struct WUSTLoginClientTests {
         #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.host == "bkjx.wust.edu.cn" })
     }
 
-    @Test func libraryUsesCASAndReportsInteractionWhenAuthenticationExpired() async throws {
+    @Test func libraryUsesCASEvenWhenUndergraduateSessionIsInvalid() async throws {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        LoginTestServer.shared.update { $0.blankPageRedirect = true }
+        guard case .loginRequired = try await client.ensureSession() else {
+            Issue.record("Expected the undergraduate session to be invalid")
+            return
+        }
+        let teachingChecks = LoginTestServer.shared.count("/jsxsd/framework/blankPage.jsp")
         await #expect(throws: LibraryError.authenticationRequired) { try await client.fetchLibraryDashboard() }
+        #expect(LoginTestServer.shared.count("/jsxsd/framework/blankPage.jsp") == teachingChecks)
         #expect(LoginTestServer.shared.count("/authserver/login") == 1)
         #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.path.contains("/v1/tickets") != true })
     }
