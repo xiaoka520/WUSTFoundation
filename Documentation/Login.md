@@ -263,7 +263,7 @@ case .loginRequired:
 
 当前登录成功仍以教务业务校验为准。统一认证 Cookie 可在同一 Client 中供按需 SSO 使用，但包尚未提供其导出导入或跨启动恢复，也没有后台定时保活。Cookie 有效时可以继续查询，失效后需重新登录；不能把本地时间或 HTTP 200 当作有效凭据证明。
 
-图书馆、门户校车和学工第二课堂需要各自有效的会话，旧 TGT 自动建会话分支已移除。第二课堂查询现在会在未认证时，复用当前 URLSession 的统一认证 Cookie，访问官方入口完成正常 CAS 重定向后重试一次；以业务 JSON 读取成功确认会话。统一认证已过期或要求交互时仍抛 `SecondClassError.authenticationRequired`，不会将教务会话判失效。调用方式不变，详见 [第二课堂](SecondClass.md)。校车查询也会在门户未认证时，通过官方 `/auth?service=…` 尝试一次 CAS SSO，并从门户 `tokenId` Cookie 初始化用户信息，随后读取卡片和解析表格；详见 [校车查询](CampusShuttle.md)。图书馆查询现也会按需使用精确的 `https://libsys.wust.edu.cn:443/meta-local/opac/cas/rosetta` service 发起 CAS SSO，并以借阅统计验证，失效最多恢复一次；详见 [图书馆](Library.md)。
+图书馆、门户校车和学工第二课堂各自校验目标站点的会话，查询前不调用教务的 `ensureSession()`。教务会话失效时，这些查询仍可使用目标站点的会话或尝试 CAS SSO。第二课堂查询现在会在未认证时，复用当前 URLSession 的统一认证 Cookie，访问官方入口完成正常 CAS 重定向后重试一次；以业务 JSON 读取成功确认会话。统一认证已过期或要求交互时仍抛 `SecondClassError.authenticationRequired`，不会将教务会话判失效。调用方式不变，详见 [第二课堂](SecondClass.md)。校车查询也会在门户未认证时，通过官方 `/auth?service=…` 尝试一次 CAS SSO，并从门户 `tokenId` Cookie 初始化用户信息，随后读取卡片和解析表格；详见 [校车查询](CampusShuttle.md)。图书馆查询现也会按需使用精确的 `https://libsys.wust.edu.cn:443/meta-local/opac/cas/rosetta` service 发起 CAS SSO，并以借阅统计验证，失效最多恢复一次；详见 [图书馆](Library.md)。
 
 ## 退出和并发
 

@@ -43,6 +43,36 @@ public struct UndergraduateAuthService {
 
     public init() {}
 
+    func importSessionCookies(
+        _ cookies: [HTTPCookie],
+        into session: URLSession,
+        diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
+    ) throws {
+        LoginSessionDiagnostic.record(.receivedCookies, cookies: cookies, diagnostics: diagnostics)
+        let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/grxx/xsxx")!
+        let undergraduateCookies = cookies.filter(LoginSessionDiagnostic.isUndergraduateDomain)
+        guard let storage = session.configuration.httpCookieStorage else {
+            throw UndergraduateAuthServiceError.cookieStorageUnavailable
+        }
+        storage.setCookies(undergraduateCookies, for: url, mainDocumentURL: url)
+        for cookie in cookies {
+            let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
+            if ["auth.wust.edu.cn", "wust.edu.cn"].contains(domain.lowercased()) {
+                storage.setCookie(cookie)
+            }
+        }
+
+        LoginSessionDiagnostic.record(.copiedCookies, using: session, diagnostics: diagnostics)
+        if storage.cookies(for: url)?.isEmpty != false {
+            LoginSessionDiagnostic.record(.cookieReadBeforeValidation, using: session, diagnostics: diagnostics)
+            if undergraduateCookies.isEmpty { throw UndergraduateAuthServiceError.teachingCookieNotReceived }
+            if !undergraduateCookies.contains(where: { LoginSessionDiagnostic.scope($0).appliesToStudentInfo }) {
+                throw UndergraduateAuthServiceError.teachingCookieScopeMismatch
+            }
+            throw UndergraduateAuthServiceError.cookieCopyFailed
+        }
+    }
+
     private func validateSession(using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?) async throws {
         guard let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/framework/blankPage.jsp") else {
             throw UndergraduateAuthServiceError.invalidURL
