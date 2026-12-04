@@ -30,6 +30,7 @@ struct AuthServerPasskeyTests {
             fields: ["cllt": "fidoLogin", "execution": "e1s1", "_eventId": "submit"],
             binding: AuthServerPasskeyBinding(userID: "synthetic-user", deviceID: "synthetic-device"),
             loginURL: URL(string: "https://auth.wust.edu.cn/authserver/login")!)
+        #expect(submission.value(forHTTPHeaderField: "User-Agent") == "FiveEggs")
         var form = URLComponents()
         form.percentEncodedQuery = String(decoding: submission.httpBody!, as: UTF8.self)
         let fields = Dictionary(uniqueKeysWithValues: form.queryItems!.map { ($0.name, $0.value!) })
@@ -43,7 +44,7 @@ struct AuthServerPasskeyTests {
         let response = credential["response"] as! [String: Any]
         #expect(response["userHandle"] is NSNull)
         for invalid in [try assertion(origin: "https://example.com"),
-                        try assertion(challenge: Data(repeating: 2, count: 32)), try assertion(flags: 1)] {
+                        try assertion(challenge: Data(repeating: 2, count: 32)), try assertion(flags: 1), try assertion(flags: 0)] {
             #expect(throws: AuthServerPasskeyError.invalidAssertion) {
                 try AuthServerPasskeyService.validate(invalid, for: request)
             }
@@ -71,3 +72,26 @@ struct AuthServerPasskeyTests {
             == "AuthServerPasskeyBinding(<redacted>)")
     }
 }
+
+#if canImport(LocalAuthentication)
+extension AuthServerPasskeyTests {
+    @Test @MainActor func localRegistrationRejectsForeignRPBeforeCreatingAnyKey() async throws {
+        let authenticator = LocalPasskeyAuthenticator()
+        let options: [String: Any] = ["rp": ["id": "example.com"],
+            "user": ["id": "AQID"], "challenge": AuthServerPasskeyService.encode(Data(repeating: 1, count: 32)),
+            "pubKeyCredParams": [["type": "public-key", "alg": -7]]]
+        do {
+            _ = try await authenticator.create(optionsJSON: JSONSerialization.data(withJSONObject: options))
+            Issue.record("A foreign relying party must be rejected before OS authorization")
+        } catch LocalPasskeyAuthenticator.Failure.unsupportedAlgorithm { }
+    }
+
+    @Test func coseEncodingUsesCBORNegativeAlgorithmAndCoordinateLengths() {
+        #expect(CBOR.integer(-7) == Data([0x26]))
+        #expect(CBOR.bytes(Data(repeating: 1, count: 32)).prefix(2) == Data([0x58, 0x20]))
+        #expect(CBOR.map([(CBOR.integer(1), CBOR.integer(2)),
+                          (CBOR.integer(3), CBOR.integer(-7)),
+                          (CBOR.integer(-1), CBOR.integer(1))]) == Data([0xA3, 1, 2, 3, 0x26, 0x20, 1]))
+    }
+}
+#endif

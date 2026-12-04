@@ -95,6 +95,10 @@ struct WUSTDemo {
 
     private static func run() async throws {
         #if os(macOS)
+        if CommandLine.arguments.contains("--local-passkey") || CommandLine.arguments.contains("--local-passkey-silent") {
+            await LocalPasskeyDemo.run()
+            return
+        }
         if CommandLine.arguments.contains("--manual-slider-preview") {
             try await ManualSliderLoginDemo.preview()
             return
