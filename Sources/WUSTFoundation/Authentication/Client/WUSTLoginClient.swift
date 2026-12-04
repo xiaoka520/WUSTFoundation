@@ -620,6 +620,15 @@ public actor WUSTLoginClient {
     /// The returned object copies cookies, retains this client's transport lifetime, and
     /// becomes unusable after logout or adoption of a different session generation.
     public func makePasskeyRegistration(deviceName: String = "WUSTFoundation", applicationName: String = "WUSTFoundation") async throws -> AuthServerPasskeyRegistration {
+        try await makePasskeyFlow(deviceName: deviceName, applicationName: applicationName, allowsRegistration: true)
+    }
+
+    /// A removal-only flow: attempting registration on it fails before any school request.
+    public func makePasskeyRemoval(applicationName: String = "WUSTFoundation") async throws -> AuthServerPasskeyRegistration {
+        try await makePasskeyFlow(deviceName: applicationName, applicationName: applicationName, allowsRegistration: false)
+    }
+
+    private func makePasskeyFlow(deviceName: String, applicationName: String, allowsRegistration: Bool) async throws -> AuthServerPasskeyRegistration {
         let expectedVersion = version
         guard signInState != .signedOut else { throw WUSTLoginClientError.notAuthenticated }
         try checkActive(expectedVersion)
@@ -632,7 +641,7 @@ public actor WUSTLoginClient {
         }
         let candidate = URLSession(configuration: copy)
         do {
-            return try AuthServerPasskeyRegistration(deviceName: deviceName, applicationName: applicationName, session: candidate,
+            return try AuthServerPasskeyRegistration(deviceName: deviceName, applicationName: applicationName, allowsRegistration: allowsRegistration, session: candidate,
                 validateOwner: { try await self.checkActive(expectedVersion) },
                 otpCode: { date in
                     try await self.passkeyRegistrationOTP(at: date, expectedVersion: expectedVersion)

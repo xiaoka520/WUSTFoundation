@@ -574,7 +574,7 @@ App 应提示核对学校设备记录，不能自动重新登记。成功对象�
 宿主在 `makePasskeyRegistration(deviceName:applicationName:)` 和
 `loginWithPasskey(binding:applicationName:authenticate:)` 传入 `applicationName: "FiveEggs"`。
 名称为 1–128 字节可打印 ASCII；WF 默认名称为 WUSTFoundation，不再写死 FiveEggs。
-WF 为每个登记/移除流程或登录操作生成 `AppName/随机UUID` UA，同一流程内保持一致。
+WF 为每个登记/移除流程或登录操作生成包含 `AppName/随机UUID` 的平台兼容 UA，同一流程内保持一致。
 UA 仅用于区分来源，不是鉴权或归属证明。
 
 保留 `.registered` 返回的 binding 与 credentialID。需要撤销时，用已登录 client 创建上述
@@ -584,3 +584,12 @@ flow，调用 `flow.remove(binding: savedBinding)`；返回 `.verificationRequir
 先查询 `queryAllDevices`，仅匹配已保存的 deviceID；JSON 为 `id=deviceID`、`response=该设备行的userId`。登录 binding.userID 不是此处的 userId，不得混用。仅删除传入的已保存登记，不扫描 UA 或批量删除。
 只有返回 `.removed` 后才使用 `LocalPasskeyAuthenticator.removeCredential(id:)` 清除本机私钥和关联。
 失败、取消、响应不确定时保留本机记录；不要自动重发删除。旧记录没有 credentialID 时只能撤销学校登记和关联，不能声称已清除私钥。
+
+### 移除流程隔离与 UA 显示
+
+删除请使用 `makePasskeyRemoval(applicationName:)`。该工厂创建只允许移除的 flow；
+对它调用 register 会在任何网络请求/私钥创建前抛出 invalidOperation。
+App 应以 `.sheet(item:)` 的操作枚举绑定登记和移除，避免分离的展示 Bool 与操作 Bool 读取旧值。
+HTTP UA 使用平台兼容前缀加 `AppName/随机UUID`，同一流程内固定；
+学校列表的 ua 字段由服务器解析，不保证展示 HTTP UA 原文。
+登记设备名附带 App 名称与同一 UUID 的后 12 位，长度不超过 64 字符，便于在列表中区分登记。
