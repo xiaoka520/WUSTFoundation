@@ -42,6 +42,8 @@ public actor AuthServerPasskeyRegistration {
     deinit { session.invalidateAndCancel() }
 
     public var pendingChallenge: PasskeyRegistrationChallenge? { challenge }
+    /// The label this flow will register under, e.g. "FiveEggs K7M2QX".
+    public var label: String { deviceName }
 
     /// Automatically attempts a confirmed local TOTP once, only when the personal center
     /// actually offers OTP. SMS/email are sent only through sendVerificationCode().
@@ -171,7 +173,7 @@ public actor AuthServerPasskeyRegistration {
                 throw PasskeyRegistrationError.invalidResponse
             }
             let result = PasskeyRegistrationResult(binding: AuthServerPasskeyBinding(userID: userID, deviceID: deviceID),
-                credentialID: credentialID)
+                credentialID: credentialID, label: deviceName)
             completed = result
             return .registered(result)
         } catch {
