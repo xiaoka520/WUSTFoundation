@@ -13,6 +13,7 @@ private final class RegistrationServer: @unchecked Sendable {
         var finishCode = "0"
         var finishStatus = 200
         var disconnectOnFinish = false
+        var rejectPostVerificationProbes = false
         var deleteCode = "0"
         var listedDevice = "saved-device"
         var listedOwner: String? = "personal-center-owner"
@@ -49,6 +50,7 @@ private final class RegistrationServer: @unchecked Sendable {
             case "/personalInfo/personCenter/index.html":
                 return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/html"])!, Data("<html>personal center</html>".utf8))
             case "/personalInfo/common/isUserRecheckNecessary":
+                if state.verified && state.rejectPostVerificationProbes { object["code"] = "-1"; break }
                 object["code"] = state.needsVerification && !state.verified ? "2106010002" : "0"
             case "/personalInfo/common/recheckApproach":
                 object["datas"] = ["approachName": state.methods, "approachType": "1"]
@@ -64,6 +66,7 @@ private final class RegistrationServer: @unchecked Sendable {
                 if state.verifyCode == "0" { state.verified = true }
             case "/personalInfo/captcha/checkCode": image = true
             case "/personalInfo/accountSecurity/queryAllDevices":
+                if state.verified && state.rejectPostVerificationProbes { object["code"] = "-1"; break }
                 var row = ["id": state.listedDevice]
                 row["userId"] = state.listedOwner
                 object["datas"] = [row]
@@ -149,7 +152,7 @@ struct PasskeyRegistrationTests {
 
     @Test func removalWaitsForVerificationAndDeletesOnlyTheSavedBinding() async throws {
         let server = RegistrationServer.shared
-        server.reset()
+        server.reset { $0.rejectPostVerificationProbes = true }
         let flow = try registration()
         let binding = AuthServerPasskeyBinding(userID: "saved-user", deviceID: "saved-device")
         guard case .verificationRequired(let challenge) = try await flow.remove(binding: binding) else {
@@ -167,6 +170,12 @@ struct PasskeyRegistrationTests {
         #expect(body["id"] as? String == "saved-device")
         #expect(body["response"] as? String == "personal-center-owner")
         #expect(server.requests("startRegister").isEmpty)
+        #expect(server.requests("isUserRecheckNecessary").count == 1)
+        #expect(server.requests("queryAllDevices").count == 1)
+        guard case .removed = try await flow.remove(binding: binding) else { Issue.record("Expected idempotent removal"); return }
+        #expect(server.requests("deleteDevice").count == 1)
+        let paths = server.requests("").compactMap { $0.url?.lastPathComponent }
+        #expect(Array(paths.suffix(2)) == ["recheckUserInfo", "deleteDevice"])
         let ua = try #require(request.value(forHTTPHeaderField: "User-Agent"))
         #expect(ua.contains(" FiveEggs/"))
         #expect(server.requests("isUserRecheckNecessary").allSatisfy { $0.value(forHTTPHeaderField: "User-Agent") == ua })
@@ -205,13 +214,34 @@ struct PasskeyRegistrationTests {
         #expect(server.requests("deleteDevice").isEmpty)
     }
 
+    @Test func minusOneIdentifiesVerificationFailureVersusDeletionFailure() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.verifyCode = "-1" }
+        let flow = try registration(allowsRegistration: false)
+        let binding = AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device")
+        guard case .verificationRequired(let challenge) = try await flow.remove(binding: binding) else {
+            Issue.record("Expected verification"); return
+        }
+        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/common/recheckUserInfo", code: "-1")) {
+            try await flow.submitVerification(method: .email, code: "123456", challengeID: challenge.id)
+        }
+        #expect(server.requests("deleteDevice").isEmpty)
+        server.reset { $0.needsVerification = false; $0.deleteCode = "-1" }
+        let deletion = try registration(allowsRegistration: false)
+        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/accountSecurity/deleteDevice", code: "-1")) {
+            try await deletion.remove(binding: binding)
+        }
+        #expect(server.requests("deleteDevice").count == 1)
+        #expect(server.requests("finishRegister").isEmpty)
+    }
+
     @Test func removalRejectionAndLogoutAreNotReportedAsSuccess() async throws {
         let server = RegistrationServer.shared
         server.reset { $0.needsVerification = false; $0.deleteCode = "DENIED" }
         let record = RegistrationRecord()
         let flow = try registration(record: record)
         let binding = AuthServerPasskeyBinding(userID: "saved-user", deviceID: "saved-device")
-        await #expect(throws: PasskeyRegistrationError.rejected(code: "DENIED")) {
+        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/accountSecurity/deleteDevice", code: "DENIED")) {
             try await flow.remove(binding: binding)
         }
         await record.deactivate()
@@ -417,7 +447,7 @@ struct PasskeyRegistrationTests {
         server.reset { $0.needsVerification = false; $0.finishCode = "DEVICE_REJECTED" }
         let record = RegistrationRecord()
         let rejected = try registration(record: record)
-        await #expect(throws: PasskeyRegistrationError.rejected(code: "DEVICE_REJECTED")) {
+        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/accountSecurity/finishRegister", code: "DEVICE_REJECTED")) {
             try await rejected.register(createCredential: { _ in try await record.create() }, discardCredential: { _ in await record.discard() })
         }
         #expect(await record.discarded == 1)
@@ -432,7 +462,7 @@ struct PasskeyRegistrationTests {
         server.reset { $0.verifyCode = "BAD_CODE" }
         let flow = try registration()
         guard case .verificationRequired(let challenge) = try await flow.register(createCredential: { _ in Data() }) else { return }
-        await #expect(throws: PasskeyRegistrationError.rejected(code: "BAD_CODE")) {
+        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/common/recheckUserInfo", code: "BAD_CODE")) {
             try await flow.submitVerification(method: .phone, code: "000000", challengeID: challenge.id)
         }
         #expect(await flow.pendingChallenge?.id == challenge.id)
