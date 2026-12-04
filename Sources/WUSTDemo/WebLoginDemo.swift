@@ -54,7 +54,7 @@ final class WebLoginDemo: NSObject, NSWindowDelegate {
 
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
-            webView.load(URLRequest(url: UndergraduateWebLogin.entryURL))
+            webView.load(URLRequest(url: UndergraduateWebLogin.url))
             window.center()
             window.makeKeyAndOrderFront(nil)
             app.activate()

@@ -645,6 +645,9 @@ public struct AuthServerReAuthService: Sendable {
         AuthServerRequestHeaders.apply(to: &request, ajax: false, referer: Self.viewURL(challenge))
         let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
+        if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
+            data: data, response: response, service: challenge.service, using: session
+        ) { return }
         let http = try AuthServerLoginService.http(response)
         guard let final = http.url else { throw AuthServerLoginError.invalidResponse }
         try AuthServerNavigation.checkGateway(data: data, url: final)

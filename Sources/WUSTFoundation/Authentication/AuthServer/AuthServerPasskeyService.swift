@@ -94,6 +94,9 @@ struct AuthServerPasskeyService {
                                               binding: binding, loginURL: preparation.loginURL)
         let (data, completed) = try await session.data(for: submission,
             delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: nil))
+        if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
+            data: data, response: completed, service: preparation.service, using: session
+        ) { return .completed }
         return try AuthServerPasswordResponse.resolve(data: data, response: completed,
             loginURL: preparation.loginURL, service: preparation.service)
     }
