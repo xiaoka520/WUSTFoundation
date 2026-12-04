@@ -134,6 +134,69 @@ struct WUSTLoginClientTests {
         #expect(LoginTestServer.shared.count("/jsxsd/grxx/xsxx") == 0)
     }
 
+    @Test func teachingMaintenanceKeepsSchoolSessionAndRecoversWithoutNewLogin() async throws {
+        let client = try testClient()
+        let schoolCookie = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        LoginTestServer.shared.update { $0.blankPageStatus = 503 }
+
+        guard case .schoolAuthenticated = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), schoolCookie]) else {
+            Issue.record("School session was not retained during teaching maintenance")
+            return
+        }
+        #expect(try await client.fetchStudentNickname() == "测试昵称")
+        await #expect(throws: WUSTLoginClientError.teachingSessionUnavailable) {
+            try await client.fetchAcademicTerms()
+        }
+
+        LoginTestServer.shared.update { $0.blankPageStatus = 200 }
+        #expect(isAuthenticated(try await client.ensureSession()))
+        #expect(LoginTestServer.shared.count("/authserver/login") == 0)
+    }
+
+    @Test func teachingLandingOutageIsClassifiedSeparatelyFromSchoolAuthFailure() async throws {
+        let session = URLSession(configuration: {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [LoginTestURLProtocol.self]
+            return configuration
+        }())
+        defer { session.invalidateAndCancel() }
+        let service = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
+        let teachingOutage = try #require(HTTPURLResponse(url: service, statusCode: 503, httpVersion: nil, headerFields: nil))
+        let authURL = URL(string: "https://auth.wust.edu.cn/authserver/login")!
+        let authOutage = try #require(HTTPURLResponse(url: authURL, statusCode: 503, httpVersion: nil, headerFields: nil))
+        #expect(try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
+            data: Data(), response: teachingOutage, service: service, using: session
+        ))
+        #expect(try await !AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
+            data: Data(), response: authOutage, service: service, using: session
+        ))
+
+        LoginTestServer.shared.update { $0.avatarLoginRequired = true }
+        #expect(try await !AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
+            data: Data(), response: teachingOutage, service: service, using: session
+        ))
+    }
+
+    @Test func teachingFailureDoesNotProveSchoolSignIn() async throws {
+        let client = try testClient()
+        let schoolCookie = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        LoginTestServer.shared.update {
+            $0.blankPageStatus = 503
+            $0.avatarLoginRequired = true
+        }
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+            try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), schoolCookie])
+        }
+        guard case .loginRequired = try await client.ensureSession() else {
+            Issue.record("An unverified school session was retained")
+            return
+        }
+    }
+
     @Test func academicTermsUseRealStudentIDWhenLoginUsesPhone() async throws {
         LoginTestServer.shared.update { $0.studentID = "202600000001" }
         let client = try testClient(username: "13800000000")

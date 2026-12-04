@@ -10,6 +10,19 @@ public enum AuthServerCredentialError: Error, Sendable, Equatable, LocalizedErro
 }
 
 enum AuthServerPasswordResponse {
+    static func verifiedSchoolSessionDuringTeachingOutage(
+        data: Data, response: URLResponse, service: URL, using session: URLSession
+    ) async throws -> Bool {
+        guard let http = response as? HTTPURLResponse, (500..<600).contains(http.statusCode),
+              service.host == "bkjx.wust.edu.cn", let url = http.url,
+              url.scheme == "https", url.host == service.host, (url.port ?? 443) == 443,
+              url.path == "/jsxsd" || url.path.hasPrefix("/jsxsd/") else { return false }
+        try AuthServerNavigation.checkGateway(data: data, url: url)
+        do { _ = try await PersonalCenterService().fetchNickname(using: session) }
+        catch PersonalCenterError.authenticationRequired { return false }
+        return true
+    }
+
     /// Void form for the public service: a secondary-verification challenge is surfaced as
     /// `AuthServerLoginError.reAuthRequired` rather than silently reported as success.
     static func validate(data: Data, response: URLResponse, loginURL: URL, service: URL) throws {

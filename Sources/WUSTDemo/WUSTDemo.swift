@@ -196,9 +196,11 @@ struct WUSTDemo {
                 #endif
             }
             guard describe(result) else { return }
-            _ = try await client.fetchStudentInfo()
-            outcome = "短信登录及学生信息读取完成"
-            log("短信登录及学生信息读取成功。")
+            if case .authenticated = result {
+                _ = try await client.fetchStudentInfo()
+                outcome = "短信登录及学生信息读取完成"
+                log("短信登录及学生信息读取成功。")
+            }
             try await runSessionMenu(client: client, username: username)
             return
         }
@@ -230,8 +232,10 @@ struct WUSTDemo {
                 }
             }
             guard describe(result) else { return }
-            _ = try await client.fetchStudentInfo()
-            log("新版登录与学生信息读取成功。")
+            if case .authenticated = result {
+                _ = try await client.fetchStudentInfo()
+                log("新版登录与学生信息读取成功。")
+            }
             try await runSessionMenu(client: client, username: username)
             return
         }
@@ -261,8 +265,10 @@ struct WUSTDemo {
             try await CampusShuttleDemo.run(using: client)
             return
         }
-        _ = try await client.fetchStudentInfo()
-        log("学生信息读取成功。")
+        if case .authenticated = result {
+            _ = try await client.fetchStudentInfo()
+            log("学生信息读取成功。")
+        }
         try await runSessionMenu(client: client, username: username)
     }
 
@@ -274,40 +280,44 @@ struct WUSTDemo {
             case "1":
                 let restored = try makeClient(username: username)
                 #if os(macOS)
-                guard describe(try await WebLoginDemo.run(using: restored)) else { return }
+                let result = try await WebLoginDemo.run(using: restored)
+                guard describe(result) else { continue }
+                activeClient = restored
                 #else
                 throw WUSTLoginClientError.notAuthenticated
                 #endif
-                _ = try await restored.fetchStudentInfo()
-                activeClient = restored
-                log("全新 client 登录与学生信息读取成功；后续查询使用这个新会话。")
+                log("后续查询使用新会话。")
             case "2":
-                guard describe(try await activeClient.ensureSession()) else { return }
-                _ = try await activeClient.fetchStudentInfo()
-                log("当前教务会话复用及学生信息读取成功。")
+                _ = describe(try await activeClient.ensureSession())
             case "3":
                 try await activeClient.logout()
                 log("当前 client 会话已清除。")
                 return
             case "4":
-                log("正在使用当前教务会话请求课表入口……")
-                let captured = try await TimetablePageCapture.capture(
-                    using: activeClient,
-                    choose: chooseTimetableQuery,
-                    onSaved: { url in log("已保存原始响应：\(url.path)") }
-                )
-                log("入口原始响应：\(captured.entryURL.path)")
-                log("整学期 POST 响应：\(captured.semesterURL.path)")
-                if let weekURL = captured.weekURL {
-                    log("指定周次 POST 响应：\(weekURL.path)")
-                    log("筛选条件已在响应表单中确认；详细课表内容\(captured.weeklyContentChanged == true ? "有变化" : "相同，仍需结合该周课程核对")。")
+                do {
+                    log("正在使用当前教务会话请求课表入口……")
+                    let captured = try await TimetablePageCapture.capture(
+                        using: activeClient,
+                        choose: chooseTimetableQuery,
+                        onSaved: { url in log("已保存原始响应：\(url.path)") }
+                    )
+                    log("入口原始响应：\(captured.entryURL.path)")
+                    log("整学期 POST 响应：\(captured.semesterURL.path)")
+                    if let weekURL = captured.weekURL {
+                        log("指定周次 POST 响应：\(weekURL.path)")
+                        log("筛选条件已在响应表单中确认；详细课表内容\(captured.weeklyContentChanged == true ? "有变化" : "相同，仍需结合该周课程核对")。")
+                    }
+                    log("原始 HTML 与请求条件、编码及摘要均已保存在本地。解析查询请使用菜单 5。")
+                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                    log("教务暂不可用，学校会话已保留。")
                 }
-                log("原始 HTML 与请求条件、编码及摘要均已保存在本地。解析查询请使用菜单 5。")
             case "5":
                 do {
                     try await TimetableDemo.run(using: activeClient)
                 } catch let error as TimetableError {
                     log(TimetableDemo.errorMessage(for: error))
+                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                    log("教务暂不可用，学校会话已保留。")
                 } catch WUSTLoginClientError.notAuthenticated {
                     log("课表查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
@@ -318,6 +328,8 @@ struct WUSTDemo {
                     try await TeachingCalendarDemo.run(using: activeClient)
                 } catch let error as TimetableError {
                     log(TimetableDemo.errorMessage(for: error))
+                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                    log("教务暂不可用，学校会话已保留。")
                 } catch WUSTLoginClientError.notAuthenticated {
                     log("教学周查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
@@ -330,6 +342,8 @@ struct WUSTDemo {
                     try await TrainingPlanDemo.run(using: activeClient)
                 } catch let error as TrainingPlanError {
                     log(TrainingPlanDemo.errorMessage(for: error))
+                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                    log("教务暂不可用，学校会话已保留。")
                 } catch WUSTLoginClientError.notAuthenticated {
                     log("培养方案查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
@@ -340,6 +354,8 @@ struct WUSTDemo {
                     try await GradeDemo.run(using: activeClient)
                 } catch let error as GradeError {
                     log(GradeDemo.errorMessage(for: error))
+                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                    log("教务暂不可用，学校会话已保留。")
                 } catch WUSTLoginClientError.notAuthenticated {
                     log("成绩查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
@@ -350,6 +366,8 @@ struct WUSTDemo {
                     try await ExamDemo.run(using: activeClient)
                 } catch let error as ExamError {
                     log(ExamDemo.errorMessage(for: error))
+                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                    log("教务暂不可用，学校会话已保留。")
                 } catch WUSTLoginClientError.notAuthenticated {
                     log("考试安排查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
@@ -360,6 +378,8 @@ struct WUSTDemo {
                     try await CreditProgressDemo.run(using: activeClient)
                 } catch let error as CreditProgressError {
                     log(CreditProgressDemo.errorMessage(for: error))
+                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                    log("教务暂不可用，学校会话已保留。")
                 } catch WUSTLoginClientError.notAuthenticated {
                     log("学分查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
@@ -449,7 +469,8 @@ struct WUSTDemo {
     private static func describe(_ result: WUSTLoginResult) -> Bool {
         switch result {
         case .authenticated: log("教务会话已就绪。") ; return true
-        case .loginRequired: log("教务会话不可用，需要重新登录。")
+        case .schoolAuthenticated: log("学校账号已登录，教务暂不可用。可继续使用其他业务，稍后选择 2 重试教务。") ; return true
+        case .loginRequired: log("当前没有可用的教务会话，需要登录。")
         }
         return false
     }
