@@ -1,0 +1,407 @@
+import Foundation
+
+// Client-owned state for login attempts, including the transport needed for second-factor verification.
+struct AuthenticationCoordinator {
+    var pendingSMSLogin: (context: AuthServerSMSLoginContext, session: URLSession)?
+    var pendingReAuth: PendingReAuth?
+    var pendingPasswordPreparation: PasswordPreparation?
+    var pendingManualLogin: ManualSliderCaptchaSession?
+
+    /// A secondary verification in progress. The session is the one that submitted the
+    /// password; it stays alive until verification completes, is cancelled, or logout.
+    struct PendingReAuth {
+        let id: UUID
+        let session: URLSession
+        var challenge: AuthServerReAuthChallenge
+        /// Result of the most recent `sendReAuthSMSCode()` on this challenge.
+        var lastSending: AuthServerReAuthSMSSending?
+        /// Server-side OTP state, known once the method was switched to OTP.
+        var otpBinding: AuthServerReAuthService.OTPBindingState?
+        /// A secret imported for this challenge and awaiting local + school confirmation.
+        /// Memory only; dropped with the challenge.
+        var importedOTP: OTPSecret?
+        /// Attempts to submit an OTP for this challenge (bounded).
+        var otpAttempts = 0
+    }
+
+    struct PasswordPreparation: Sendable {
+        let id: UUID
+        let session: URLSession
+        let task: Task<AuthServerLoginPreparation, Error>
+    }
+
+    mutating func clearPendingReAuth() {
+        pendingReAuth?.session.invalidateAndCancel()
+        pendingReAuth = nil
+    }
+
+    mutating func clearPendingSMSLogin() {
+        pendingSMSLogin?.session.invalidateAndCancel()
+        pendingSMSLogin = nil
+    }
+
+    mutating func clearPendingManualLogin() {
+        pendingManualLogin?.cancel()
+        pendingManualLogin = nil
+    }
+
+    mutating func clearPendingPasswordPreparation() {
+        pendingPasswordPreparation?.task.cancel()
+        pendingPasswordPreparation?.session.invalidateAndCancel()
+        pendingPasswordPreparation = nil
+    }
+
+    mutating func cancelAll() {
+        clearPendingManualLogin()
+        clearPendingPasswordPreparation()
+        clearPendingSMSLogin()
+        clearPendingReAuth()
+    }
+}
+
+extension WUSTLoginClient {
+    /// Fetches the form and prepares one trajectory without submitting a CAPTCHA or password.
+    /// Start from the login view's task; loginWithAuthServer consumes the same session once.
+    public func prepareAuthServerLogin(
+        diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
+    ) async throws {
+        try requireIdleOperation()
+        try Task.checkCancellation()
+        authentication.clearPendingManualLogin()
+        authentication.clearPendingReAuth()
+        let expectedVersion = version
+        let pending: AuthenticationCoordinator.PasswordPreparation
+        if let existing = authentication.pendingPasswordPreparation { pending = existing }
+        else {
+            authentication.clearPendingSMSLogin()
+            let candidate = Self.makeSession(configuration: configuration)
+            let task = Task { try await AuthServerLoginService().prepare(using: candidate, diagnostics: diagnostics) }
+            pending = AuthenticationCoordinator.PasswordPreparation(id: UUID(), session: candidate, task: task)
+            authentication.pendingPasswordPreparation = pending
+        }
+        do {
+            _ = try await withTaskCancellationHandler {
+                try await pending.task.value
+            } onCancel: {
+                pending.task.cancel()
+                pending.session.invalidateAndCancel()
+            }
+            try checkActive(expectedVersion)
+        } catch {
+            if authentication.pendingPasswordPreparation?.id == pending.id { authentication.clearPendingPasswordPreparation() }
+            throw error
+        }
+    }
+
+    /// Discards unused preparation when the login view closes or switches methods.
+    public func cancelAuthServerLoginPreparation() {
+        authentication.clearPendingPasswordPreparation()
+    }
+
+    /// Creates a user-operated CAPTCHA session. Its view loads the form/challenge without a password.
+    public func prepareManualAuthServerLogin() throws -> ManualSliderCaptchaSession {
+        try requireIdleOperation()
+        try Task.checkCancellation()
+        authentication.clearPendingPasswordPreparation()
+        authentication.clearPendingSMSLogin()
+        authentication.clearPendingManualLogin()
+        authentication.clearPendingReAuth()
+        let value = ManualSliderCaptchaSession(using: Self.makeSession(configuration: configuration))
+        authentication.pendingManualLogin = value
+        return value
+    }
+
+    public func cancelManualAuthServerLogin() { authentication.clearPendingManualLogin() }
+
+    /// Continues the same session after ManualSliderCaptchaView reports server-confirmed success.
+    public func loginWithManualAuthServer(password: String, verification: ManualSliderCaptchaSession) async throws -> WUSTLoginResult {
+        try await withTaskCancellationHandler {
+            try await run(kind: .login, cancelOnCallerCancellation: true) {
+                try await self.performManualAuthServerLogin(password: password, verification: verification)
+            }
+        } onCancel: { verification.cancel() }
+    }
+
+    private func performManualAuthServerLogin(password: String, verification: ManualSliderCaptchaSession) async throws -> WUSTLoginResult {
+        guard !password.isEmpty else { throw AuthServerLoginError.invalidInput }
+        guard authentication.pendingManualLogin?.id == verification.id else { throw WUSTLoginClientError.verificationNotPending }
+        authentication.clearPendingReAuth()
+        let expectedVersion = version
+        // Keep the reference until completion so logout/switching modes can invalidate it immediately.
+        defer {
+            if authentication.pendingManualLogin?.id == verification.id { authentication.pendingManualLogin = nil }
+            verification.cancel()
+        }
+        let completion = try await verification.complete(username: username, password: password, sessionDiagnostics: sessionDiagnostics)
+        try checkActive(expectedVersion)
+        switch completion.outcome {
+        case .reAuthRequired(let challenge):
+            // Re-auth needs the session alive; complete() hands it over instead of cancelling.
+            guard let session = await verification.detachTransport() else { throw AuthServerLoginError.loginNotCompleted }
+            // Cross-actor await: logout may have run meanwhile. Never revive a stale login.
+            guard !Task.isCancelled, version == expectedVersion, !loggingOut, authentication.pendingManualLogin?.id == verification.id else {
+                session.invalidateAndCancel()
+                throw CancellationError()
+            }
+            return try await continueWithReAuth(challenge, using: session)
+        case .completed:
+            break
+        }
+        return try await validateUndergraduateWebSession(completion.cookies)
+    }
+
+    /// Password login. Throws `AuthServerLoginError.reAuthRequired(challenge)` when the server
+    /// demands secondary verification; the client keeps that session so the App can call
+    /// `sendReAuthSMSCode()` / `submitReAuthCode(_:)` on the same client. This is a distinct,
+    /// expected step, not a password error.
+    public func loginWithAuthServer(password: String, maxSliderAttempts: Int = 3,
+                                    diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> WUSTLoginResult {
+        try await run(kind: .login) {
+            try await self.performAuthServerLogin(password: password, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics)
+        }
+    }
+
+    /// Signs in using an existing school passkey binding and a real WebAuthn authenticator.
+    /// The authenticator owns the private key and obtains user verification; WF only exchanges
+    /// the one-time assertion. Apple's associated-domain requirements still apply to the caller.
+    public func loginWithPasskey(
+        binding: AuthServerPasskeyBinding, applicationName: String? = nil,
+        authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
+    ) async throws -> WUSTLoginResult {
+        try await run(kind: .login, cancelOnCallerCancellation: true) {
+            try await self.performPasskeyLogin(binding: binding, applicationName: applicationName, authenticate: authenticate)
+        }
+    }
+
+    private func performPasskeyLogin(
+        binding: AuthServerPasskeyBinding, applicationName: String?,
+        authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
+    ) async throws -> WUSTLoginResult {
+        authentication.clearPendingManualLogin()
+        authentication.clearPendingSMSLogin()
+        authentication.clearPendingReAuth()
+        authentication.clearPendingPasswordPreparation()
+        let expectedVersion = version
+        let candidate = Self.makeSession(configuration: configuration)
+        var retained = false
+        defer { if !retained { candidate.invalidateAndCancel() } }
+        let identity = try PasskeyApplicationIdentity(applicationName: applicationName)
+        let outcome = try await AuthServerPasskeyService().login(binding: binding, using: candidate, userAgent: identity.userAgent, authenticate: authenticate)
+        try checkActive(expectedVersion)
+        if case .reAuthRequired(let challenge) = outcome {
+            retained = true
+            return try await continueWithReAuth(challenge, using: candidate)
+        }
+        return try await completeSchoolLogin(using: candidate)
+    }
+
+    private func performAuthServerLogin(password: String, maxSliderAttempts: Int,
+                                        diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws -> WUSTLoginResult {
+        guard !password.isEmpty else { throw AuthServerLoginError.invalidInput }
+        guard (1...5).contains(maxSliderAttempts) else { throw SliderCaptchaError.invalidAttempts }
+        authentication.clearPendingManualLogin()
+        authentication.clearPendingSMSLogin()
+        authentication.clearPendingReAuth()
+        let expectedVersion = version
+        let pending = authentication.pendingPasswordPreparation
+        authentication.pendingPasswordPreparation = nil
+        let candidate = pending?.session ?? Self.makeSession(configuration: configuration)
+        var retained = false
+        defer { if !retained { candidate.invalidateAndCancel() } }
+        let service = AuthServerLoginService()
+        let preparation: AuthServerLoginPreparation
+        if let pending {
+            preparation = try await withTaskCancellationHandler {
+                try await pending.task.value
+            } onCancel: {
+                pending.task.cancel()
+                candidate.invalidateAndCancel()
+            }
+        }
+        else { preparation = try await service.prepare(using: candidate, diagnostics: diagnostics) }
+        try checkActive(expectedVersion)
+        let outcome = try await service.login(username: username, password: password, preparation: preparation, using: candidate,
+                                               maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics, sessionDiagnostics: sessionDiagnostics)
+        try checkActive(expectedVersion)
+        if case .reAuthRequired(let challenge) = outcome {
+            retained = true
+            return try await continueWithReAuth(challenge, using: candidate)
+        }
+        return try await completeSchoolLogin(using: candidate)
+    }
+
+    private func continueWithReAuth(
+        _ challenge: AuthServerReAuthChallenge,
+        using session: URLSession
+    ) async throws -> WUSTLoginResult {
+        let pending = AuthenticationCoordinator.PendingReAuth(id: UUID(), session: session, challenge: challenge)
+        authentication.pendingReAuth = pending
+        guard challenge.availableMethods.contains(.otp),
+              let secret = try? otp.load() else {
+            throw AuthServerLoginError.reAuthRequired(challenge)
+        }
+        _ = try await performSelectOTP(id: pending.id)
+        // The school's clock may differ from this device's. Submit the current step's code, then
+        // the next and previous steps' codes, so a clock skew of up to one step still signs in.
+        // At most `maxAutomaticOTPAttempts` submissions, about one second apart (two seconds in
+        // total). Transport errors, cancellation and an expired challenge propagate unchanged.
+        for (attempt, stepOffset) in Self.automaticOTPStepOffsets.enumerated() {
+            if attempt > 0 { try await automaticOTPSleep(Self.automaticOTPRetryDelay) }
+            try checkActive(version)
+            guard authentication.pendingReAuth?.id == pending.id else { throw CancellationError() }
+            do {
+                return try await performOTPSubmit(id: pending.id, secret: secret, persistOnSuccess: false, stepOffset: stepOffset)
+            } catch OTPVerificationError.rejectedByServer {
+                continue
+            } catch OTPVerificationError.attemptsExhausted {
+                break
+            }
+        }
+        // The challenge stays pending: the App may show SMS / WeCom or a typed code.
+        throw OTPVerificationError.rejectedByServer
+    }
+
+    private static let automaticOTPAttempts = 3
+    private static let automaticOTPStepOffsets = [0, 1, -1]
+    private static let automaticOTPRetryDelay: TimeInterval = 1
+
+    public var pendingReAuthChallenge: AuthServerReAuthChallenge? { authentication.pendingReAuth?.challenge }
+
+    /// Requests one SMS for the pending challenge. Switches the server-side method to SMS first
+    /// if the page opened on another method. A cooldown is reported, not treated as success.
+    public func sendReAuthSMSCode() async throws -> AuthServerReAuthSMSSending {
+        try await sendReAuthCode(method: .sms)
+    }
+
+    /// Requests one Enterprise WeChat code (`reAuthType=4`) for the pending challenge and
+    /// switches the server-side method to it first when needed. Secondary verification only;
+    /// the code still arrives in the WeCom app and is entered with `submitReAuthCode`.
+    public func sendReAuthWeComCode() async throws -> AuthServerReAuthSMSSending {
+        try await sendReAuthCode(method: .weCom)
+    }
+
+    private func sendReAuthCode(method: AuthServerReAuthMethod) async throws -> AuthServerReAuthSMSSending {
+        guard let id = authentication.pendingReAuth?.id else { throw WUSTLoginClientError.verificationNotPending }
+        _ = try await run(kind: .login, cancelOnCallerCancellation: true) { try await self.performSendReAuth(id: id, method: method) }
+        guard let sending = authentication.pendingReAuth?.lastSending else { throw WUSTLoginClientError.verificationNotPending }
+        return sending
+    }
+
+    private func performSendReAuth(id: UUID, method: AuthServerReAuthMethod) async throws -> WUSTLoginResult {
+        guard let pending = authentication.pendingReAuth, pending.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        let expectedVersion = version
+        if method == .otp { throw AuthServerReAuthError.methodNotSupported(.otp) }
+        let sending = try await AuthServerReAuthService().send(method, for: pending.challenge, using: pending.session, sessionDiagnostics: sessionDiagnostics)
+        try checkActive(expectedVersion)
+        guard var held = authentication.pendingReAuth, held.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        held.lastSending = sending
+        // The server has switched methods for the send (also on cooldown: a code already exists
+        // and must be submitted with that method's `reAuthType`).
+        if held.challenge.currentMethod != method {
+            var hint: String? = nil
+            if case .sent(let receipt) = sending { hint = receipt.maskedMobile }
+            held.challenge = Self.asMethod(held.challenge, method: method, hint: hint)
+        }
+        authentication.pendingReAuth = held
+        return .loginRequired
+    }
+
+    static func asMethod(_ challenge: AuthServerReAuthChallenge, method: AuthServerReAuthMethod,
+                                 hint: String?) -> AuthServerReAuthChallenge {
+        AuthServerReAuthChallenge(service: challenge.service, isMultifactor: challenge.isMultifactor,
+            availableMethods: challenge.availableMethods, currentMethod: method,
+            accountHint: hint ?? challenge.accountHint, reason: challenge.reason, userID: challenge.userID)
+    }
+
+    /// Submits the SMS code. Wrong code throws `AuthServerReAuthError.rejected(.invalidCode)` and
+    /// the challenge stays pending for a retry; success continues the original login (CAS
+    /// follow-up, business session, account check) and returns `.authenticated`.
+    public func submitReAuthCode(_ code: String) async throws -> WUSTLoginResult {
+        try await run(kind: .login, cancelOnCallerCancellation: true) { try await self.performSubmitReAuth(code: code) }
+    }
+
+    private func performSubmitReAuth(code: String) async throws -> WUSTLoginResult {
+        guard let pending = authentication.pendingReAuth else { throw WUSTLoginClientError.verificationNotPending }
+        let id = pending.id
+        let expectedVersion = version
+        let outcome: AuthServerReAuthOutcome
+        do {
+            outcome = try await AuthServerReAuthService().submit(code, for: pending.challenge, using: pending.session, sessionDiagnostics: sessionDiagnostics)
+        } catch AuthServerReAuthError.rejected(.invalidCode) {
+            try checkActive(expectedVersion)
+            // Wrong code: same challenge stays pending so the App can retry.
+            guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.verificationNotPending }
+            throw AuthServerReAuthError.rejected(.invalidCode)
+        } catch let failure as AuthServerReAuthError {
+            // `.unauthorized` / `.challengeExpired`: the server forgot the challenge.
+            // Drop it; the App must restart login.
+            if authentication.pendingReAuth?.id == id { authentication.clearPendingReAuth() }
+            throw failure
+        }
+        try checkActive(expectedVersion)
+        // Must still be the same pending challenge before and after business validation.
+        guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        switch outcome {
+        case .rejected:
+            throw AuthServerReAuthError.rejected(.invalidCode)
+        case .verified:
+            return try await completeSchoolLogin(using: pending.session, requiringPendingReAuthID: id)
+        }
+    }
+
+    /// Abandons the pending secondary verification and discards its session. Any in-flight
+    /// send/submit for it is cancelled and cannot revive the login afterwards.
+    public func cancelReAuthLogin() async {
+        guard authentication.pendingReAuth != nil else { return }
+        version += 1
+        authentication.clearPendingReAuth()
+        let task = cancelOperation()
+        if let task { _ = await task.result }
+    }
+
+    public func sendLoginSMSCode(
+        to account: String, maxSliderAttempts: Int = 3,
+        diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
+    ) async throws -> Int? {
+        _ = try await run(kind: .login) {
+            try await self.performSendLoginSMS(account: account, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics)
+        }
+        return authentication.pendingSMSLogin?.context.resendAfterSeconds
+    }
+
+    public func loginWithSMSCode(_ code: String) async throws -> WUSTLoginResult {
+        try await run(kind: .login) {
+            try await self.performSMSLogin(code: code)
+        }
+    }
+
+    private func performSendLoginSMS(
+        account: String, maxSliderAttempts: Int,
+        diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?
+    ) async throws -> WUSTLoginResult {
+        authentication.cancelAll()
+        let expectedVersion = version
+        let candidate = Self.makeSession(configuration: configuration)
+        var prepared = false
+        defer { if !prepared { candidate.invalidateAndCancel() } }
+        let context = try await AuthServerSMSLoginService().sendCode(
+            account: account, using: candidate, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics
+        )
+        try checkActive(expectedVersion)
+        authentication.pendingSMSLogin = (context, candidate)
+        prepared = true
+        return .loginRequired
+    }
+
+    private func performSMSLogin(code: String) async throws -> WUSTLoginResult {
+        guard let pendingSMSLogin = authentication.pendingSMSLogin else { throw WUSTLoginClientError.verificationNotPending }
+        let expectedVersion = version
+        let result = try await AuthServerSMSLoginService().login(code: code, context: pendingSMSLogin.context, using: pendingSMSLogin.session, sessionDiagnostics: sessionDiagnostics)
+        try checkActive(expectedVersion)
+        if case .loginNotCompleted(let refreshed) = result {
+            self.authentication.pendingSMSLogin = (refreshed, pendingSMSLogin.session)
+            throw AuthServerLoginError.loginNotCompleted
+        }
+        return try await completeSchoolLogin(using: pendingSMSLogin.session)
+    }
+}
