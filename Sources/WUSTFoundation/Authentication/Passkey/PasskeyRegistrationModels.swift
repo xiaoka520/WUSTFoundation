@@ -24,6 +24,8 @@ public struct PasskeyRegistrationCodeReceipt: Sendable {
 public struct PasskeyRegistrationResult: Sendable, CustomStringConvertible {
     public let binding: AuthServerPasskeyBinding
     public let credentialID: Data
+    /// The label shown on the school's device list, e.g. "FiveEggs K7M2QX". Not sensitive.
+    public let label: String
     public var description: String { "PasskeyRegistrationResult(<redacted>)" }
 }
 
