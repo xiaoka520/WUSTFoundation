@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import WUSTFoundation
 
@@ -6,6 +7,34 @@ import Testing
 struct OTPTests {
     private let seed = Data("12345678901234567890".utf8)
     private let parameters = TOTPParameters(digits: 8, period: 30, algorithm: .sha1)
+
+    @Test func failedKeychainMigrationLeavesPreviousRecord() {
+        var removedPrevious = false
+        #expect(throws: OTPSecretStoreError.keychain(errSecInteractionNotAllowed)) {
+            try KeychainOTPSecretStore.writeBeforeRemovingPrevious(
+                update: { errSecItemNotFound },
+                add: { errSecInteractionNotAllowed },
+                removePrevious: { removedPrevious = true }
+            )
+        }
+        #expect(!removedPrevious)
+    }
+
+    @Test func successfulKeychainMigrationWritesBeforeCleanup() throws {
+        var operations: [String] = []
+        try KeychainOTPSecretStore.writeBeforeRemovingPrevious(
+            update: {
+                operations.append("update")
+                return errSecItemNotFound
+            },
+            add: {
+                operations.append("add")
+                return errSecSuccess
+            },
+            removePrevious: { operations.append("remove") }
+        )
+        #expect(operations == ["update", "add", "remove"])
+    }
 
     @Test(arguments: [(59, "94287082"), (1_111_111_109, "07081804"), (1_234_567_890, "89005924"),
                        (2_000_000_000, "69279037"), (20_000_000_000, "65353130")])

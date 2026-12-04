@@ -347,39 +347,57 @@ public enum OTPSecretStoreError: Error, Sendable, Equatable, LocalizedError {
 public struct KeychainOTPSecretStore: OTPSecretStore {
     public init(synchronised: Bool = true) { self.synchronised = synchronised }
 
+    private static let lock = NSLock()
     private let synchronised: Bool
     private var accessible: CFString { synchronised ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
 
     public func load(account: String, host: String) throws -> OTPSecret? {
-        if let secret = try loadItem(baseQuery: baseQuery(account: account, host: host, synchronised: synchronised)) { return secret }
-        // Not in the requested store: pick up a record left by the other setting or an older build.
-        guard let secret = try loadItem(baseQuery: baseQuery(account: account, host: host, synchronised: !synchronised))
-                ?? (try loadItem(baseQuery: legacyQuery(account: account, host: host))) else { return nil }
-        try save(secret, account: account, host: host)
-        try? deleteOther(account: account, host: host)
-        return secret
+        try Self.lock.withLock {
+            if let secret = try loadItem(baseQuery: baseQuery(account: account, host: host, synchronised: synchronised)) { return secret }
+            // Older device-only items are covered by the explicit false query.
+            guard let secret = try loadItem(baseQuery: baseQuery(account: account, host: host, synchronised: !synchronised)) else { return nil }
+            try? replace(secret, account: account, host: host)
+            return secret
+        }
     }
 
     public func save(_ secret: OTPSecret, account: String, host: String) throws {
-        try deleteOther(account: account, host: host)
+        try Self.lock.withLock { try replace(secret, account: account, host: host) }
+    }
+
+    private func replace(_ secret: OTPSecret, account: String, host: String) throws {
         let record = try Record(secret: secret).encoded()
         let base = baseQuery(account: account, host: host, synchronised: synchronised)
-        let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: record] as CFDictionary)
+        let attributes = [kSecValueData as String: record] as CFDictionary
+        try Self.writeBeforeRemovingPrevious(
+            update: { SecItemUpdate(base as CFDictionary, attributes) },
+            add: {
+                var item = base
+                item[kSecValueData as String] = record
+                item[kSecAttrAccessible as String] = accessible
+                return SecItemAdd(item as CFDictionary, nil)
+            },
+            removePrevious: { try deleteItem(account: account, host: host, synchronised: !synchronised) }
+        )
+    }
+
+    static func writeBeforeRemovingPrevious(
+        update: () -> OSStatus, add: () -> OSStatus, removePrevious: () throws -> Void
+    ) throws {
+        var status = update()
         if status == errSecItemNotFound {
-            var item = base
-            item[kSecValueData as String] = record
-            item[kSecAttrAccessible as String] = accessible
-            let add = SecItemAdd(item as CFDictionary, nil)
-            guard add == errSecSuccess else { throw OTPSecretStoreError.keychain(add) }
-            return
+            status = add()
+            if status == errSecDuplicateItem { status = update() }
         }
         guard status == errSecSuccess else { throw OTPSecretStoreError.keychain(status) }
+        try removePrevious()
     }
 
     public func delete(account: String, host: String) throws {
-        try deleteOther(account: account, host: host)
-        let status = SecItemDelete(baseQuery(account: account, host: host, synchronised: synchronised) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw OTPSecretStoreError.keychain(status) }
+        try Self.lock.withLock {
+            try deleteItem(account: account, host: host, synchronised: !synchronised)
+            try deleteItem(account: account, host: host, synchronised: synchronised)
+        }
     }
 
     private func loadItem(baseQuery: [String: Any]) throws -> OTPSecret? {
@@ -393,26 +411,17 @@ public struct KeychainOTPSecretStore: OTPSecretStore {
         return try Record(data: data).secret
     }
 
-    /// Removes records outside the current setting: the opposite synchronised flag, and the
-    /// unflagged item written by builds predating synchronisation (no-op when there is none).
-    private func deleteOther(account: String, host: String) throws {
-        for query in [baseQuery(account: account, host: host, synchronised: !synchronised), legacyQuery(account: account, host: host)] {
-            let status = SecItemDelete(query as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw OTPSecretStoreError.keychain(status) }
-        }
+    private func deleteItem(account: String, host: String, synchronised: Bool) throws {
+        let query = baseQuery(account: account, host: host, synchronised: synchronised)
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw OTPSecretStoreError.keychain(status) }
     }
 
     private func baseQuery(account: String, host: String, synchronised: Bool) -> [String: Any] {
-        var query = legacyQuery(account: account, host: host)
-        query[kSecAttrSynchronizable as String] = synchronised
-        return query
-    }
-
-    /// Query without the synchronisable flag; matches only items that carry no flag at all.
-    private func legacyQuery(account: String, host: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "WUSTFoundation.OTP." + host.lowercased(),
-         kSecAttrAccount as String: account]
+         kSecAttrAccount as String: account,
+         kSecAttrSynchronizable as String: synchronised]
     }
 
     /// Versioned binary record, every length checked before it is read:
