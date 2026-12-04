@@ -1,27 +1,19 @@
 import Foundation
 
-struct GradePageLoader {
+struct GradePageLoader: Sendable {
     func fetch(_ request: URLRequest, using session: URLSession) async throws -> String {
-        let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse,
-              let finalURL = httpResponse.url, let originalURL = request.url else {
-            throw GradeError.invalidResponse
-        }
-        if httpResponse.statusCode == 401 ||
-            ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(finalURL.host ?? "") {
+        do {
+            let page = try await TeachingPageLoader().fetch(request, using: session)
+            return page.html
+        } catch TeachingPageLoader.Failure.authenticationRequired {
             throw GradeError.authenticationRequired
+        } catch let error as HTTPError {
+            switch error {
+            case .unacceptableStatus(let status): throw GradeError.unexpectedStatusCode(status)
+            case .unexpectedRedirect: throw GradeError.unexpectedRedirect
+            case .invalidEncoding: throw GradeError.invalidEncoding
+            case .invalidResponse, .responseTooLarge: throw GradeError.invalidResponse
+            }
         }
-        guard httpResponse.statusCode == 200 else {
-            throw GradeError.unexpectedStatusCode(httpResponse.statusCode)
-        }
-        guard finalURL.scheme == originalURL.scheme, finalURL.host == originalURL.host,
-              finalURL.port == originalURL.port, finalURL.path == originalURL.path else {
-            throw GradeError.unexpectedRedirect
-        }
-        if AuthServerNavigation.redirectsToAuthentication(data: data, url: finalURL) {
-            throw GradeError.authenticationRequired
-        }
-        guard let html = String(data: data, encoding: .utf8) else { throw GradeError.invalidEncoding }
-        return html
     }
 }
