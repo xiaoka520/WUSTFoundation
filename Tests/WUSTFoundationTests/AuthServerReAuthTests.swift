@@ -27,6 +27,9 @@ private final class ReAuthServer: @unchecked Sendable {
     let lock = NSLock()
     struct Scenario {
         var submitCode = "success"
+        /// When > 0, the first N reAuthSubmit answers are "reAuth_failed", then `submitCode`.
+        var rejectedSubmits = 0
+        var submittedOTPCodes: [String] = []
         var sendResponse = #"{"res":"success","codeTime":60,"mobile":"138****0000"}"#
         var passwordNeedsReAuth = true
         var requests: [String] = []   // "METHOD path"
@@ -35,6 +38,8 @@ private final class ReAuthServer: @unchecked Sendable {
     var scenario = Scenario()
     func reset() { lock.lock(); scenario = Scenario(); lock.unlock() }
     func setSubmitCode(_ code: String) { lock.lock(); scenario.submitCode = code; lock.unlock() }
+    func rejectFirstSubmits(_ count: Int) { lock.lock(); scenario.rejectedSubmits = count; lock.unlock() }
+    func submittedOTPCodes() -> [String] { lock.lock(); defer { lock.unlock() }; return scenario.submittedOTPCodes }
     func requests() -> [String] { lock.lock(); defer { lock.unlock() }; return scenario.requests }
     func body(_ path: String) -> [String: String]? { lock.lock(); defer { lock.unlock() }; return scenario.bodies[path] }
 
@@ -89,7 +94,11 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
         server.scenario.requests.append("\(request.httpMethod ?? "GET") \(url.path)")
         if let body = captured.httpBody, !body.isEmpty {
             var components = URLComponents(); components.percentEncodedQuery = String(decoding: body, as: UTF8.self)
-            server.scenario.bodies[url.path] = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+            let fields = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+            server.scenario.bodies[url.path] = fields
+            if url.path == "/authserver/reAuthCheck/reAuthSubmit.do", let otp = fields["otpCode"], !otp.isEmpty {
+                server.scenario.submittedOTPCodes.append(otp)
+            }
         }
         server.lock.unlock()
 
@@ -113,9 +122,20 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
             data = try! JSONSerialization.data(withJSONObject: ["bigImage": challenge.bigImage, "smallImage": challenge.smallImage,
                 "tagWidth": challenge.tagWidth, "yHeight": challenge.yHeight])
         case ("/authserver/common/verifySliderCaptcha.htl", _): data = Data(#"{"errorCode":1}"#.utf8)
-        case ("/authserver/reAuthCheck/changeReAuthType.do", _): data = Data(#"{"code":1,"data":{"reAuthType":"3"}}"#.utf8)
+        case ("/authserver/reAuthCheck/changeReAuthType.do", _):
+            // Echo the requested method, as the school does. OTP answers carry the server clock.
+            let requested = server.body("/authserver/reAuthCheck/changeReAuthType.do")?["reAuthType"] ?? "3"
+            let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"; formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+            let systemTime = requested == "10" ? ",\"systemTime\":\"\(formatter.string(from: Date()))\"" : ""
+            data = Data("{\"code\":1,\"data\":{\"reAuthType\":\"\(requested)\"\(systemTime)}}".utf8)
         case ("/authserver/dynamicCode/getDynamicCodeByReauth.do", _): data = Data(scenario.sendResponse.utf8)
-        case ("/authserver/reAuthCheck/reAuthSubmit.do", _): data = Data("{\"code\":\"\(scenario.submitCode)\"}".utf8)
+        case ("/authserver/reAuthCheck/reAuthSubmit.do", _):
+            server.lock.lock()
+            let rejected = server.scenario.rejectedSubmits > 0
+            if rejected { server.scenario.rejectedSubmits -= 1 }
+            server.lock.unlock()
+            data = Data("{\"code\":\"\(rejected ? "reAuth_failed" : scenario.submitCode)\"}".utf8)
         default:
             if let (response, body, _) = try? LoginTestServer.shared.response(captured), response.url?.host == url.host {
                 client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -129,6 +149,13 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }
+}
+
+private final class DelayRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [Duration] = []
+    func append(_ value: Duration) { lock.lock(); stored.append(value); lock.unlock() }
+    var values: [Duration] { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
 private func reAuthClient() throws -> WUSTLoginClient {
@@ -201,6 +228,55 @@ struct AuthServerReAuthTests {
         let expected = ["service": "https://bkjx.wust.edu.cn/jsxsd/", "reAuthType": "3", "isMultifactor": "true",
                         "password": "", "dynamicCode": "123456", "uuid": "", "answer1": "", "answer2": "", "otpCode": ""]
         #expect(ReAuthServer.shared.body("/authserver/reAuthCheck/reAuthSubmit.do") == expected)
+    }
+
+    @Test func automaticOTPRetriesAtMostThreeTimesWithinTwoSeconds() async throws {
+        ReAuthServer.shared.reset()
+        let store = InMemoryOTPSecretStore()
+        let secret = try OTPSecret(seed: Data(repeating: 0x2a, count: 20))
+        try store.save(secret, account: "100000000000", host: WUSTLoginClient.otpHost)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ReAuthProtocol.self]
+        configuration.httpCookieAcceptPolicy = .always
+        let delays = DelayRecorder()
+        let client = try WUSTLoginClient(username: "100000000000", sessionConfiguration: configuration, allowsIPv6: true,
+                                         otpSecretStore: store, automaticOTPSleep: { duration in
+            delays.append(duration)
+        })
+        // The school rejects the first two codes (clock skew of one step), accepts the third.
+        ReAuthServer.shared.rejectFirstSubmits(2)
+        do {
+            _ = try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
+            Issue.record("Synthetic fixture cannot store teaching cookies; expected the cookie check")
+        } catch UndergraduateAuthServiceError.teachingCookieNotReceived {}
+        // An accepted third code continued the original login (CAS follow-up) without a new password post.
+        let paths = ReAuthServer.shared.requests()
+        #expect(paths.filter { $0 == "POST /authserver/login" }.count == 1)
+        #expect(paths.lastIndex(of: "GET /authserver/login")! > paths.lastIndex(of: "POST /authserver/reAuthCheck/reAuthSubmit.do")!)
+        let codes = ReAuthServer.shared.submittedOTPCodes()
+        #expect(codes.count == 3)
+        #expect(Set(codes).count == 3)   // current, next and previous step: never the same code twice
+        // Two pauses of one second each: three submissions within two seconds, not a burst.
+        #expect(delays.values == [Duration.seconds(1), Duration.seconds(1)])
+    }
+
+    @Test func automaticOTPStopsAfterThreeRejectionsAndKeepsTheChallengeForTheUser() async throws {
+        ReAuthServer.shared.reset()
+        let store = InMemoryOTPSecretStore()
+        try store.save(try OTPSecret(seed: Data(repeating: 0x2a, count: 20)), account: "100000000000", host: WUSTLoginClient.otpHost)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ReAuthProtocol.self]
+        configuration.httpCookieAcceptPolicy = .always
+        let client = try WUSTLoginClient(username: "100000000000", sessionConfiguration: configuration, allowsIPv6: true,
+                                         otpSecretStore: store, automaticOTPSleep: { _ in })
+        ReAuthServer.shared.rejectFirstSubmits(10)
+        await #expect(throws: WUSTLoginClient.OTPVerificationError.rejectedByServer) {
+            _ = try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
+        }
+        #expect(ReAuthServer.shared.submittedOTPCodes().count == 3)
+        // The challenge is still pending so the App can show SMS / WeCom or a typed code.
+        #expect(await client.pendingReAuthChallenge != nil)
+        #expect(ReAuthServer.shared.requests().filter { $0 == "GET /authserver/login" }.count == 1)
     }
 
     @Test func wrongCodeStaysPendingAndCancellationDoesNotReviveTheLogin() async throws {
