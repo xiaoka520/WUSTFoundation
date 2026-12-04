@@ -30,7 +30,7 @@ struct AuthServerPasskeyTests {
             fields: ["cllt": "fidoLogin", "execution": "e1s1", "_eventId": "submit"],
             binding: AuthServerPasskeyBinding(userID: "synthetic-user", deviceID: "synthetic-device"),
             loginURL: URL(string: "https://auth.wust.edu.cn/authserver/login")!)
-        #expect(submission.value(forHTTPHeaderField: "User-Agent") == "FiveEggs")
+        #expect(submission.value(forHTTPHeaderField: "User-Agent")?.hasPrefix("WUSTFoundation/") == true)
         var form = URLComponents()
         form.percentEncodedQuery = String(decoding: submission.httpBody!, as: UTF8.self)
         let fields = Dictionary(uniqueKeysWithValues: form.queryItems!.map { ($0.name, $0.value!) })

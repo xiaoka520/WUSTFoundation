@@ -194,16 +194,16 @@ public actor WUSTLoginClient {
     /// The authenticator owns the private key and obtains user verification; WF only exchanges
     /// the one-time assertion. Apple's associated-domain requirements still apply to the caller.
     public func loginWithPasskey(
-        binding: AuthServerPasskeyBinding,
+        binding: AuthServerPasskeyBinding, applicationName: String = "WUSTFoundation",
         authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
     ) async throws -> WUSTLoginResult {
         try await run(kind: .login, cancelOnCallerCancellation: true) {
-            try await self.performPasskeyLogin(binding: binding, authenticate: authenticate)
+            try await self.performPasskeyLogin(binding: binding, applicationName: applicationName, authenticate: authenticate)
         }
     }
 
     private func performPasskeyLogin(
-        binding: AuthServerPasskeyBinding,
+        binding: AuthServerPasskeyBinding, applicationName: String,
         authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
     ) async throws -> WUSTLoginResult {
         clearPendingManualLogin()
@@ -214,7 +214,8 @@ public actor WUSTLoginClient {
         let candidate = Self.makeSession(configuration: configuration)
         var retained = false
         defer { if !retained { candidate.invalidateAndCancel() } }
-        let outcome = try await AuthServerPasskeyService().login(binding: binding, using: candidate, authenticate: authenticate)
+        let identity = try PasskeyApplicationIdentity(applicationName: applicationName)
+        let outcome = try await AuthServerPasskeyService().login(binding: binding, using: candidate, userAgent: identity.userAgent, authenticate: authenticate)
         try checkActive(expectedVersion)
         if case .reAuthRequired(let challenge) = outcome {
             retained = true
@@ -618,7 +619,7 @@ public actor WUSTLoginClient {
     /// Creates a native personal-center registration flow from the authenticated client.
     /// The returned object copies cookies, retains this client's transport lifetime, and
     /// becomes unusable after logout or adoption of a different session generation.
-    public func makePasskeyRegistration(deviceName: String = "FiveEggs") async throws -> AuthServerPasskeyRegistration {
+    public func makePasskeyRegistration(deviceName: String = "WUSTFoundation", applicationName: String = "WUSTFoundation") async throws -> AuthServerPasskeyRegistration {
         let expectedVersion = version
         guard signInState != .signedOut else { throw WUSTLoginClientError.notAuthenticated }
         try checkActive(expectedVersion)
@@ -631,7 +632,7 @@ public actor WUSTLoginClient {
         }
         let candidate = URLSession(configuration: copy)
         do {
-            return try AuthServerPasskeyRegistration(deviceName: deviceName, session: candidate,
+            return try AuthServerPasskeyRegistration(deviceName: deviceName, applicationName: applicationName, session: candidate,
                 validateOwner: { try await self.checkActive(expectedVersion) },
                 otpCode: { date in
                     try await self.passkeyRegistrationOTP(at: date, expectedVersion: expectedVersion)
