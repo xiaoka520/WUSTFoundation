@@ -153,9 +153,9 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
 
 private final class DelayRecorder: @unchecked Sendable {
     private let lock = NSLock()
-    private var stored: [Duration] = []
-    func append(_ value: Duration) { lock.lock(); stored.append(value); lock.unlock() }
-    var values: [Duration] { lock.lock(); defer { lock.unlock() }; return stored }
+    private var stored: [TimeInterval] = []
+    func append(_ value: TimeInterval) { lock.lock(); stored.append(value); lock.unlock() }
+    var values: [TimeInterval] { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
 private func reAuthClient() throws -> WUSTLoginClient {
@@ -257,7 +257,7 @@ struct AuthServerReAuthTests {
         #expect(codes.count == 3)
         #expect(Set(codes).count == 3)   // current, next and previous step: never the same code twice
         // Two pauses of one second each: three submissions within two seconds, not a burst.
-        #expect(delays.values == [Duration.nanoseconds(1_000_000_000), Duration.nanoseconds(1_000_000_000)])
+        #expect(delays.values == [1, 1])
     }
 
     @Test func automaticOTPStopsAfterThreeRejectionsAndKeepsTheChallengeForTheUser() async throws {
