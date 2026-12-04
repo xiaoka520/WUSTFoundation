@@ -166,6 +166,19 @@ public final class LocalPasskeyAuthenticator {
             clientDataJSON: clientData, signature: signature, userHandle: selected.user)
     }
 
+    /// Removes only this app's local credential. Does not delete the school's device record.
+    public func removeCredential(id: Data) throws {
+        guard !busy, (1...4096).contains(id.count) else { throw Failure.invalidRequest }
+        for query: [String: Any] in [
+            [kSecClass as String: kSecClassKey, kSecAttrApplicationTag as String: Self.tag(id)],
+            [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
+             kSecAttrAccount as String: AuthServerPasskeyService.encode(id)]
+        ] {
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.storage(status) }
+        }
+    }
+
     private func authenticationContext(reason: String) async throws -> LAContext {
         let context = LAContext()
         context.touchIDAuthenticationAllowableReuseDuration = 0
