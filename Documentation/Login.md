@@ -600,5 +600,17 @@ HTTP UA 使用平台兼容前缀加 `AppName/随机UUID`，同一流程内固定
 submitVerification 成功后不再调用 isUserRecheckNecessary 或 queryAllDevices，直接 deleteDevice。
 目标在同一 flow 内固定，不能用 A 设备的待验证挑战改删 B；成功移除后重复调用只返回 removed，不重发删除。
 业务拒绝以 `requestRejected(endpoint:code:)` 报告，保留实际接口路径及安全业务码，
-不包含验证码、密码、Cookie、用户标识或服务端原始消息。验证码失败与后续删除失败可据此区分。
+不包含验证码、密码、Cookie 或用户标识。服务端原因仅在过滤 HTML、URL、输入值和连续标识文本后展示。验证码失败与后续删除失败可据此区分。
 该顺序来自官方前端；尚未用真实学校响应证实它是否解决某次 -1。
+
+### 原生个人中心初始化
+
+官方 `/authserver/wustTheme/static/common/common-header.js` 的 generateFingerPrint / setBFP
+会 GET `/authserver/bfp/info?bfp=...`，由响应设置 MULTIFACTOR_BROWSER_FINGERPRINT Cookie。
+原生 HTTP 不执行该 JS，因此 WF 在缺少 Cookie 时补此握手，使用随机 32 位十六进制 App 标识，
+不读取 Safari 指纹或采集画布/硬件信息。该接口在真实匿名 authserver 会话中验证为 HTTP 200、空 body、Set-Cookie；不能按 JSON 解析。
+随后加载个人中心页面并执行官方路由守卫的 `/common/getUserConf`，才允许查询设备和进入验证。
+初始化失败会停止流程，不发送设备登记或删除请求。
+
+只读现场对照：已有 Safari 学校会话的 queryAllDevices 返回 code=0；去掉 refererToken 仍为 0；
+完全无 Cookie 时返回 2106040302，不是 -1。尚无真实 iPhone 响应证明 -1 的根因，不能把这一初始化补全表述为已实测修复。
