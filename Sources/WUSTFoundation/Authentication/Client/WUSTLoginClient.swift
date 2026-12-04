@@ -5,7 +5,7 @@ public actor WUSTLoginClient {
     private let username: String
     private let otpSecretStore: OTPSecretStore
     private let automaticOTPSleep: @Sendable (TimeInterval) async throws -> Void
-    static let otpHost = "auth.wust.edu.cn"
+    public static let otpHost = "auth.wust.edu.cn"
     private let ipv4Tunnel: IPv4Tunnel?
     private let configuration: URLSessionConfiguration
     private var session: URLSession
