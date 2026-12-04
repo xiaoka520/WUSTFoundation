@@ -444,7 +444,7 @@ let result = try await client.loginWithPasskey(binding: binding) { request in
 }
 ```
 
-此示例中的 `existingSchoolBinding` 和 `authenticator` 由宿主提供，不是 WF 的全局对象。学校浏览器绑定标识分别对应官方来源 localStorage 的 `anonbiometricsu` / `anonbiometricsd`；它们不是私钥，且前者不应擅自用学号代替。WF 不读取 Safari 数据，也不自动新建/覆盖学校通行密钥。绑定应由用户在学校官方页面完成。
+此示例中的 `existingSchoolBinding` 和 `authenticator` 由宿主提供，不是 WF 的全局对象。学校浏览器绑定标识分别对应官方来源 localStorage 的 `anonbiometricsu` / `anonbiometricsd`；它们不是私钥，且前者不应擅自用学号代替。WF 不读取 Safari 数据；该登录接口本身不新建或覆盖学校通行密钥。绑定可由下文的原生登记 API 获取，也可由用户在学校官方页面登记后提供。
 
 回调接收 `AuthServerPasskeyRequest`，返回 `AuthServerPasskeyAssertion`（credentialID、authenticatorData、clientDataJSON、signature 和可选 userHandle）。WF 检查挑战、官方 origin、RP、凭证范围及用户存在/验证标志；学校负责验证签名、凭证归属和重放。取消可传播 `CancellationError`；整个过程复用登录操作门，退出后不会采用迟到结果。若学校仍要求二次验证，抛出原有 `reAuthRequired`，在同一 client 继续 OTP / 短信 / 企业微信；本机 OTP 可用时仍优先尝试。
 
@@ -488,3 +488,71 @@ iOS 宿主还需配置 `NSFaceIDUsageDescription`。密钥绑定于宿主的系�
 网页与 HTTP `startAssertion` / `fidoLogin` 请求的原始 `User-Agent` 均为 `FiveEggs`。
 学校列表的“设备UA”可能是解析后的展示信息；用户实测显示 `unknown unknown`，不代表原始请求头是该字符串，
 也不能保证修改请求头会更新已经登记的设备条目。
+
+### 原生自动登记设备密钥
+
+`WUSTLoginClient.makePasskeyRegistration(deviceName:)` 从已登录 client 创建独立的 `AuthServerPasskeyRegistration`。
+该流程直接调用学校个人中心接口，无需宿主展示网页、点击新增设备或读取网页 localStorage。
+用户点击 App 的登记入口即可授权本次登记；系统身份验证仍由用户本人完成，短信/邮箱验证码及图片验证码仍由用户输入。
+
+```swift
+// 在 MainActor 上创建。默认 .system，不会自动启用静默实验。
+let authenticator = LocalPasskeyAuthenticator()
+let registration = try await client.makePasskeyRegistration(deviceName: "FiveEggs")
+let outcome = try await registration.register(using: authenticator)
+switch outcome {
+case .registered(let result):
+    // 学校已确认成功；由 App 按当前账号加密保存 result.binding。
+    // result.credentialID 标识宿主钥匙串中的本机密钥。
+    saveBinding(result.binding)
+case .verificationRequired(let challenge):
+    // 原生展示 challenge.methods / maskedPhone / maskedEmail。
+    showVerification(challenge)
+}
+```
+
+个人中心的身份复核与登录时的 `pendingReAuthChallenge` 是不同协议，不应混用。
+`register(using:)` 先检查是否需要复核，且仅在学校的 `recheckApproach` 实际提供 OTP 时，
+使用创建 client 时注入的、当前账号已确认的 `OTPSecretStore`，按个人中心服务器时间生成一次 TOTP。
+本机没有令牌、令牌不可读或学校拒绝该口令时，返回原生挑战，保留令牌，不重复静默尝试。
+`automaticOTPRejected` 仅在学校确实拒绝了自动 OTP 时为 true。2026-12-04 只读实测该账号的个人中心复核仅提供 `email,phone`；不能将登录支持 OTP 推断为登记也支持 OTP。
+
+短信或邮箱验证码：
+
+```swift
+let receipt = try await registration.sendVerificationCode(method: .phone, challengeID: challenge.id)
+// 展示 receipt.resendAfterSeconds，等待用户输入；不会自动发送短信或邮箱验证码。
+try await registration.submitVerification(method: .phone, code: userCode, challengeID: challenge.id)
+// 同一个对象继续；验证成功后自动获取新注册挑战、创建密钥并完成登记。
+let resumed = try await registration.register(using: authenticator)
+```
+
+`method` 还支持 `.email`、`.otp`。学校若提供 `.password`，先调用
+`fetchPasswordCaptcha(challengeID:)` 获取图片字节，在原生 UI 收集用户当前密码与图片验证码，
+再调用 `submitVerification(method: .password, code: captcha, password: password, challengeID:)`。
+密码使用个人中心 Cookie `WIS_PER_ENC` 对应的官方 AES-CBC 规则加密，不做明文回退；库不识别或自动填写图片验证码。
+过时的 challenge ID、未提供的验证方式、会话失效和业务拒绝均返回独立错误；验证码错误后可继续使用原挑战重试。
+未知的学校验证方式通过 `unsupportedMethods` 返回，不能被误认为已验证。
+
+协议来源为[官方个人中心脚本](https://auth.wust.edu.cn/personalInfo/personCenter/js/index.d0da80ad.js)的设备管理与 `SecurityCheckDialog`：
+
+- `GET /personalInfo/personCenter/index.html` 建立个人中心服务会话；随后请求携带该会话的 `refererToken`、XSRF 头及 `FiveEggs` UA。
+- `GET /personalInfo/common/isUserRecheckNecessary`：`0` 表示已完成复核；实测 `2106010002` 表示需要复核。
+- `POST /personalInfo/common/recheckApproach` 返回 `datas.approachName`；`accountSecurity/accountSetting` 提供绑定提示，库只向 UI 返回脱敏值。
+- `POST /personalInfo/common/getSign` 的 `type=1/2` 对应手机/邮箱；随后分别调用 `sendReAuthPhoneDynamicCode` / `sendReauthEmailCode`。
+- `POST /personalInfo/common/recheckUserInfo` 提交 `reauthType`、`captcha`，密码方式另加加密的 `password`。
+- `POST /personalInfo/accountSecurity/startRegister` 获取 `datas.request` 中的一次性注册参数。
+- `POST /personalInfo/accountSecurity/finishRegister` 提交 `deviceName`、`anonbiometricsd=null` 及 JSON 字符串 `response`；后者包含 `requestId`、`credential`、`sessionToken`。不覆盖已登记设备。
+- 只有 `code=0` 且 `datas.result`、`datas.anonbiometricsd` 完整时才返回 `.registered`；这两个字段分别构成登录 binding 的 `userID`、`deviceID`，不使用学号替代。
+
+同一流程不允许并发操作。取消调用方 Task 或 `await registration.cancel()` 会取消正在进行的操作；
+原 client 退出或更换会话后，此流程也会失效。默认认证器在学校明确拒绝登记、提交前取消或本地响应校验失败时清理本次候选密钥，
+不会触碰其他密钥。`LocalPasskeyAuthenticator.removeCredential(id:)` 仅删除宿主自己的本机密钥，不调用学校的删除接口。
+使用通用 `register(createCredential:discardCredential:)` 时，宿主应提供对应的本地清理回调。
+
+如果 finish 请求发出后断网、取消或收到不完整的成功响应，学校可能已经登记成功：
+返回 `PasskeyRegistrationError.completionUncertain`、保留本机密钥，并禁止同一对象再次创建或提交设备。
+App 应提示核对学校设备记录，不能自动重新登记。成功对象再次调用 `register` 则返回原结果，不会创建重复设备。
+
+验证范围：官方静态脚本、已登录个人中心的复核配置及服务器时间已只读核对；自动化测试使用合成响应覆盖原生注册、验证码续接、OTP、Cookie/CSRF、取消、账号会话失效与不确定提交。
+新的原生自动登记链路尚未以真实账号提交新设备；不能把合成测试或之前网页实验的成功当作此次原生链路已通过实测。

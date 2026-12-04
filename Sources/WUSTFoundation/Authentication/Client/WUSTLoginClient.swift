@@ -585,6 +585,40 @@ public actor WUSTLoginClient {
         return value
     }
 
+    /// Creates a native personal-center registration flow from the authenticated client.
+    /// The returned object copies cookies, retains this client's transport lifetime, and
+    /// becomes unusable after logout or adoption of a different session generation.
+    public func makePasskeyRegistration(deviceName: String = "FiveEggs") async throws -> AuthServerPasskeyRegistration {
+        let expectedVersion = version
+        guard case .authenticated = try await ensureSession() else { throw WUSTLoginClientError.notAuthenticated }
+        try checkActive(expectedVersion)
+        let copy = (session.configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        copy.httpCookieStorage = URLSessionConfiguration.ephemeral.httpCookieStorage
+        copy.urlCache = nil
+        for cookie in session.configuration.httpCookieStorage?.cookies ?? [] {
+            let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            if domain == "auth.wust.edu.cn" || domain == "wust.edu.cn" { copy.httpCookieStorage?.setCookie(cookie) }
+        }
+        let candidate = URLSession(configuration: copy)
+        do {
+            return try AuthServerPasskeyRegistration(deviceName: deviceName, session: candidate,
+                validateOwner: { try await self.checkActive(expectedVersion) },
+                otpCode: { date in
+                    try await self.passkeyRegistrationOTP(at: date, expectedVersion: expectedVersion)
+                })
+        } catch {
+            candidate.invalidateAndCancel()
+            throw error
+        }
+    }
+
+    private func passkeyRegistrationOTP(at date: Date, expectedVersion: Int) throws -> String? {
+        try checkActive(expectedVersion)
+        guard let secret = try otpSecretStore.load(account: username, host: Self.otpHost),
+              secret.parameters.digits == 6 else { return nil }
+        return try secret.code(at: date)
+    }
+
     public func logout() async throws {
         guard !loggingOut else { throw WUSTLoginClientError.operationInProgress }
         loggingOut = true
