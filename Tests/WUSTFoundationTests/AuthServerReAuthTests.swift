@@ -257,7 +257,7 @@ struct AuthServerReAuthTests {
         #expect(codes.count == 3)
         #expect(Set(codes).count == 3)   // current, next and previous step: never the same code twice
         // Two pauses of one second each: three submissions within two seconds, not a burst.
-        #expect(delays.values == [Duration.seconds(1), Duration.seconds(1)])
+        #expect(delays.values == [Duration.nanoseconds(1_000_000_000), Duration.nanoseconds(1_000_000_000)])
     }
 
     @Test func automaticOTPStopsAfterThreeRejectionsAndKeepsTheChallengeForTheUser() async throws {

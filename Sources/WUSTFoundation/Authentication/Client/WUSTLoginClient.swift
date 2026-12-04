@@ -297,7 +297,7 @@ public actor WUSTLoginClient {
 
     private static let automaticOTPAttempts = 3
     private static let automaticOTPStepOffsets = [0, 1, -1]
-    private static let automaticOTPRetryDelay = Duration.seconds(1)
+    private static let automaticOTPRetryDelay = Duration.nanoseconds(1_000_000_000)
 
     public var pendingReAuthChallenge: AuthServerReAuthChallenge? { pendingReAuth?.challenge }
 
