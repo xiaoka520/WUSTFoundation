@@ -80,26 +80,12 @@ public struct PasskeyApplicationIdentity: Sendable {
             throw PasskeyRegistrationError.invalidApplicationName
         }
         sourceIdentifier = name + "/" + UUID().uuidString.lowercased()
-        userAgent = Self.platformUserAgent + " " + sourceIdentifier
+        // The personal-center device management API rejects mobile user agents with
+        // "当前设备不支持此功能" (code -1), while the same session works with a desktop UA.
+        // Use a desktop-compatible prefix on every platform; the app name/UUID suffix
+        // still identifies the originating client.
+        userAgent = AuthServerRequestHeaders.userAgent + " " + sourceIdentifier
     }
-
-    private static var platformUserAgent: String {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        #if os(iOS)
-        let osVersion = "\(version.majorVersion)_\(version.minorVersion)"
-        var hardware = utsname()
-        uname(&hardware)
-        let model = withUnsafeBytes(of: &hardware.machine) { bytes in
-            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
-        }
-        let isPad = (ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? model).hasPrefix("iPad")
-        let device = isPad ? "iPad; CPU OS" : "iPhone; CPU iPhone OS"
-        return "Mozilla/5.0 (\(device) \(osVersion) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(version.majorVersion).0 Mobile/15E148 Safari/604.1"
-        #else
-        return AuthServerRequestHeaders.userAgent
-        #endif
-    }
-
 }
 
 public enum PasskeyRemovalOutcome: Sendable {
