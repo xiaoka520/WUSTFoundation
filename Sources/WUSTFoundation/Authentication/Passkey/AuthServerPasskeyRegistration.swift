@@ -473,7 +473,10 @@ public actor AuthServerPasskeyRegistration {
             }
             throw PasskeyRegistrationError.invalidResponse
         }
-        guard data.count <= (image ? 2_000_000 : 1_000_000) else { throw PasskeyRegistrationError.invalidResponse }
+        // getUserConf embeds image/configuration data: the live official response is about
+        // 2.23 MB. Keep ordinary device/verification responses on the smaller bound.
+        let byteLimit = image ? 2_000_000 : (path == "/common/getUserConf" ? 8_000_000 : 1_000_000)
+        guard data.count <= byteLimit else { throw PasskeyRegistrationError.invalidResponse }
         if image, http.mimeType?.hasPrefix("image/") != true { throw PasskeyRegistrationError.invalidResponse }
         return data
     }

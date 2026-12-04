@@ -6,6 +6,7 @@ private final class RegistrationServer: @unchecked Sendable {
     static let shared = RegistrationServer()
     private let lock = NSLock()
     struct Scenario {
+        var configurationPaddingBytes = 0
         var issuesFingerprintCookie = true
         var needsVerification = true
         var methods = "email,phone"
@@ -54,7 +55,7 @@ private final class RegistrationServer: @unchecked Sendable {
                 return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                     headerFields: state.issuesFingerprintCookie ? ["Set-Cookie": "MULTIFACTOR_BROWSER_FINGERPRINT=synthetic-bfp; Path=/; Secure; HttpOnly"] : [:])!, Data())
             case "/personalInfo/common/getUserConf":
-                object["datas"] = [:]
+                object["datas"] = ["syntheticImage": String(repeating: "A", count: state.configurationPaddingBytes)]
             case "/personalInfo/personCenter/index.html":
                 return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/html"])!, Data("<html>personal center</html>".utf8))
             case "/personalInfo/common/isUserRecheckNecessary":
@@ -158,6 +159,31 @@ struct PasskeyRegistrationTests {
         }
         return try AuthServerPasskeyRegistration(deviceName: "FiveEggs", applicationName: "FiveEggs", allowsRegistration: allowsRegistration, session: URLSession(configuration: configuration),
             validateOwner: { try await record.validate() }, otpCode: { _ in otp ? "123456" : nil })
+    }
+
+    @Test func realisticMultiMegabyteConfigurationDoesNotBlockRemoval() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.configurationPaddingBytes = 2_300_000; $0.needsVerification = false }
+        let flow = try registration(allowsRegistration: false)
+        guard case .removed = try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device")) else {
+            Issue.record("A configuration of the observed live size must allow removal to continue"); return
+        }
+        #expect(server.requests("queryAllDevices").count == 1)
+        #expect(server.requests("deleteDevice").count == 1)
+        #expect(server.requests("startRegister").isEmpty)
+        #expect(server.requests("finishRegister").isEmpty)
+    }
+
+    @Test func excessiveConfigurationStillStopsBeforeDeviceOperations() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.configurationPaddingBytes = 8_000_001 }
+        let flow = try registration(allowsRegistration: false)
+        await #expect(throws: PasskeyRegistrationError.invalidResponse) {
+            try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
+        }
+        #expect(server.requests("queryAllDevices").isEmpty)
+        #expect(server.requests("deleteDevice").isEmpty)
+        #expect(server.requests("startRegister").isEmpty)
     }
 
     @Test func browserBootstrapUsesEmptyBodyCookieHandshakeBeforeQueryingDevices() async throws {
