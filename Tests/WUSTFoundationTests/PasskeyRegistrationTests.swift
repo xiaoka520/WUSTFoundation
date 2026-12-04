@@ -135,7 +135,7 @@ private actor RegistrationRecord {
 
 @Suite(.serialized)
 struct PasskeyRegistrationTests {
-    private func registration(otp: Bool = false, record: RegistrationRecord = RegistrationRecord()) throws -> AuthServerPasskeyRegistration {
+    private func registration(otp: Bool = false, record: RegistrationRecord = RegistrationRecord(), allowsRegistration: Bool = true) throws -> AuthServerPasskeyRegistration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RegistrationProtocol.self]
         let page = URL(string: "https://auth.wust.edu.cn/personalInfo/personCenter/index.html")!
@@ -143,7 +143,7 @@ struct PasskeyRegistrationTests {
             let cookie = HTTPCookie(properties: [.domain: "auth.wust.edu.cn", .path: "/", .name: name, .value: value, .secure: "TRUE"])!
             configuration.httpCookieStorage?.setCookies([cookie], for: page, mainDocumentURL: page)
         }
-        return try AuthServerPasskeyRegistration(deviceName: "FiveEggs", applicationName: "FiveEggs", session: URLSession(configuration: configuration),
+        return try AuthServerPasskeyRegistration(deviceName: "FiveEggs", applicationName: "FiveEggs", allowsRegistration: allowsRegistration, session: URLSession(configuration: configuration),
             validateOwner: { try await record.validate() }, otpCode: { _ in otp ? "123456" : nil })
     }
 
@@ -168,8 +168,28 @@ struct PasskeyRegistrationTests {
         #expect(body["response"] as? String == "personal-center-owner")
         #expect(server.requests("startRegister").isEmpty)
         let ua = try #require(request.value(forHTTPHeaderField: "User-Agent"))
-        #expect(ua.hasPrefix("FiveEggs/"))
+        #expect(ua.contains(" FiveEggs/"))
         #expect(server.requests("isUserRecheckNecessary").allSatisfy { $0.value(forHTTPHeaderField: "User-Agent") == ua })
+    }
+
+    @Test func removalOnlyFlowCannotRegisterEvenWhenCallerMistakesTheOperation() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.needsVerification = false }
+        let flow = try registration(allowsRegistration: false)
+        await #expect(throws: PasskeyRegistrationError.invalidOperation) {
+            try await flow.register(createCredential: { _ in
+                Issue.record("Removal must never invoke credential creation")
+                return try RegistrationServer.credential()
+            })
+        }
+        #expect(server.requests("index.html").isEmpty)
+        #expect(server.requests("startRegister").isEmpty)
+        #expect(server.requests("finishRegister").isEmpty)
+        guard case .removed = try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device")) else {
+            Issue.record("Expected removal"); return
+        }
+        #expect(server.requests("deleteDevice").count == 1)
+        #expect(server.requests("finishRegister").isEmpty)
     }
 
     @Test func missingDeviceOrMissingOwnerNeverSendsDeletion() async throws {
@@ -202,9 +222,9 @@ struct PasskeyRegistrationTests {
     @Test func applicationIdentityValidatesHeadersAndRandomizesFlows() throws {
         let first = try PasskeyApplicationIdentity(applicationName: "FiveEggs")
         let second = try PasskeyApplicationIdentity(applicationName: "FiveEggs")
-        #expect(first.userAgent.hasPrefix("FiveEggs/"))
+        #expect(first.userAgent.contains(" FiveEggs/"))
         #expect(first.userAgent != second.userAgent)
-        #expect(UUID(uuidString: String(first.userAgent.dropFirst("FiveEggs/".count))) != nil)
+        #expect(UUID(uuidString: String(first.sourceIdentifier.dropFirst("FiveEggs/".count))) != nil)
         for name in ["", "App\r\nInjected: x", String(repeating: "a", count: 129)] {
             #expect(throws: PasskeyRegistrationError.invalidApplicationName) {
                 try PasskeyApplicationIdentity(applicationName: name)
@@ -233,12 +253,12 @@ struct PasskeyRegistrationTests {
         #expect(result.binding.deviceID == "synthetic-device")
         #expect(result.credentialID == Data([1, 2, 3]))
         let finish = try #require(server.requests("finishRegister").last)
-        #expect(finish.value(forHTTPHeaderField: "User-Agent")?.hasPrefix("FiveEggs/") == true)
+        #expect(finish.value(forHTTPHeaderField: "User-Agent")?.contains(" FiveEggs/") == true)
         #expect(finish.value(forHTTPHeaderField: "refererToken") == "synthetic-csrf")
         #expect(finish.value(forHTTPHeaderField: "X-XSRF-TOKEN") == "synthetic-xsrf")
         let finishBody = try #require(finish.httpBody)
         let body = try #require(JSONSerialization.jsonObject(with: finishBody) as? [String: Any])
-        #expect(body["deviceName"] as? String == "FiveEggs")
+        #expect((body["deviceName"] as? String)?.hasPrefix("FiveEggs · FiveEggs/") == true)
         #expect(body["anonbiometricsd"] is NSNull)
         let response = try #require(body["response"] as? String)
         let envelope = try #require(JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any])
@@ -366,6 +386,15 @@ struct PasskeyRegistrationTests {
         let cookie = try #require(HTTPCookie(properties: [.domain: "bkjx.wust.edu.cn", .path: "/jsxsd",
             .name: "JSESSIONID", .value: "synthetic-teaching", .secure: "TRUE"]))
         _ = try await client.adoptUndergraduateWebSession([cookie])
+        let removal = try await client.makePasskeyRemoval(applicationName: "FiveEggs")
+        await #expect(throws: PasskeyRegistrationError.invalidOperation) {
+            try await removal.register(createCredential: { _ in
+                Issue.record("The public removal factory must forbid registration")
+                return Data()
+            })
+        }
+        #expect(server.requests("startRegister").isEmpty)
+        #expect(server.requests("finishRegister").isEmpty)
         let flow = try await client.makePasskeyRegistration()
         guard case .registered = try await flow.register(createCredential: { _ in try RegistrationServer.credential() }) else {
             Issue.record("The factory should use this account's confirmed OTP"); return
@@ -375,6 +404,9 @@ struct PasskeyRegistrationTests {
         let date = try #require(AuthServerReAuthService.parseServerTime("2026-12-04 13:16:49", now: Date()))
         #expect(body["captcha"] as? String == (try secret.code(at: date)))
         try await client.logout()
+        await #expect(throws: CancellationError.self) {
+            try await removal.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
+        }
         await #expect(throws: CancellationError.self) {
             try await flow.register(createCredential: { _ in Issue.record("Logout must prevent a new credential"); return Data() })
         }

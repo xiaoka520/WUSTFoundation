@@ -60,7 +60,9 @@ public enum AuthServerPasskeyError: Error, Sendable, Equatable, LocalizedError {
 /// Registration is deliberately left to the official site; no credential is created or replaced.
 struct AuthServerPasskeyService {
     static let host = "auth.wust.edu.cn"
-    static var userAgent: String { "WUSTFoundation/" + UUID().uuidString.lowercased() }
+    static var userAgent: String {
+        (try? PasskeyApplicationIdentity(applicationName: "WUSTFoundation").userAgent) ?? AuthServerRequestHeaders.userAgent
+    }
 
     func login(binding: AuthServerPasskeyBinding, using session: URLSession, userAgent: String = Self.userAgent,
                authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion)
