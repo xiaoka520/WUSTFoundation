@@ -187,10 +187,31 @@ public actor AuthServerPasskeyRegistration {
             throw PasskeyRegistrationError.invalidInput
         }
         if let challenge = try await self.prepareVerification() { return .verificationRequired(challenge) }
+        // Login's user handle is not the personal center device row's userId.
+        let owner = try await deviceOwner(deviceID: binding.deviceID)
         let response = try await self.json(path: "/accountSecurity/deleteDevice",
-            fields: ["id": binding.deviceID, "response": binding.userID])
+            fields: ["id": binding.deviceID, "response": owner])
         try Self.requireSuccess(response)
         return .removed
+    }
+
+    private func deviceOwner(deviceID: String) async throws -> String {
+        for page in 1...20 {
+            let result = try await json(path: "/accountSecurity/queryAllDevices",
+                                        fields: ["pageNumber": page, "pageSize": 100])
+            try Self.requireSuccess(result)
+            guard let rows = result["datas"] as? [[String: Any]] else {
+                throw PasskeyRegistrationError.invalidResponse
+            }
+            let matches = rows.filter { Self.identifier($0["id"]) == deviceID }
+            guard matches.count <= 1 else { throw PasskeyRegistrationError.invalidResponse }
+            if let row = matches.first {
+                guard let owner = Self.identifier(row["userId"]) else { throw PasskeyRegistrationError.invalidResponse }
+                return owner
+            }
+            if rows.count < 100 { break }
+        }
+        throw PasskeyRegistrationError.deviceNotFound
     }
 
     private func prepareVerification() async throws -> PasskeyRegistrationChallenge? {
