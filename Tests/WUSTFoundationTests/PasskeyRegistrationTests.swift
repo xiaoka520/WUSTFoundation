@@ -6,6 +6,7 @@ private final class RegistrationServer: @unchecked Sendable {
     static let shared = RegistrationServer()
     private let lock = NSLock()
     struct Scenario {
+        var issuesFingerprintCookie = true
         var needsVerification = true
         var methods = "email,phone"
         var verified = false
@@ -15,6 +16,8 @@ private final class RegistrationServer: @unchecked Sendable {
         var disconnectOnFinish = false
         var rejectPostVerificationProbes = false
         var deleteCode = "0"
+        var deviceQueryCode = "0"
+        var deviceQueryMessage: String?
         var listedDevice = "saved-device"
         var listedOwner: String? = "personal-center-owner"
         var foreignRP = false
@@ -47,6 +50,11 @@ private final class RegistrationServer: @unchecked Sendable {
         if state.expired { object = ["code": "2106040302"] }
         else {
             switch url.path {
+            case "/authserver/bfp/info":
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                    headerFields: state.issuesFingerprintCookie ? ["Set-Cookie": "MULTIFACTOR_BROWSER_FINGERPRINT=synthetic-bfp; Path=/; Secure; HttpOnly"] : [:])!, Data())
+            case "/personalInfo/common/getUserConf":
+                object["datas"] = [:]
             case "/personalInfo/personCenter/index.html":
                 return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/html"])!, Data("<html>personal center</html>".utf8))
             case "/personalInfo/common/isUserRecheckNecessary":
@@ -66,6 +74,8 @@ private final class RegistrationServer: @unchecked Sendable {
                 if state.verifyCode == "0" { state.verified = true }
             case "/personalInfo/captcha/checkCode": image = true
             case "/personalInfo/accountSecurity/queryAllDevices":
+                object["code"] = state.deviceQueryCode
+                object["message"] = state.deviceQueryMessage
                 if state.verified && state.rejectPostVerificationProbes { object["code"] = "-1"; break }
                 var row = ["id": state.listedDevice]
                 row["userId"] = state.listedOwner
@@ -148,6 +158,59 @@ struct PasskeyRegistrationTests {
         }
         return try AuthServerPasskeyRegistration(deviceName: "FiveEggs", applicationName: "FiveEggs", allowsRegistration: allowsRegistration, session: URLSession(configuration: configuration),
             validateOwner: { try await record.validate() }, otpCode: { _ in otp ? "123456" : nil })
+    }
+
+    @Test func browserBootstrapUsesEmptyBodyCookieHandshakeBeforeQueryingDevices() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.needsVerification = false }
+        let flow = try registration(allowsRegistration: false)
+        guard case .removed = try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device")) else {
+            Issue.record("Expected removal"); return
+        }
+        let paths = server.requests("").compactMap { $0.url?.path }
+        #expect(Array(paths.prefix(4)) == ["/authserver/bfp/info", "/personalInfo/personCenter/index.html",
+            "/personalInfo/common/getUserConf", "/personalInfo/accountSecurity/queryAllDevices"])
+        let request = try #require(server.requests("/bfp/info").first)
+        let fingerprint = try #require(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "bfp" })?.value)
+        #expect(fingerprint.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil)
+        #expect(request.httpMethod == "GET")
+        #expect(request.value(forHTTPHeaderField: "User-Agent")?.contains(" FiveEggs/") == true)
+        #expect(server.requests("/bfp/info").count == 1)
+        #expect(server.requests("finishRegister").isEmpty)
+    }
+
+    @Test func deviceQueryRejectionReportsSanitizedServerReasonWithoutDeleting() async throws {
+        let server = RegistrationServer.shared
+        server.reset {
+            $0.deviceQueryCode = "-1"
+            $0.deviceQueryMessage = "系统异常，账号 test-user@school.example 参数 12345678901 请稍后重试"
+        }
+        let flow = try registration(allowsRegistration: false)
+        do {
+            _ = try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
+            Issue.record("Expected query rejection")
+        } catch PasskeyRegistrationError.requestRejected(let endpoint, let code, let reason) {
+            #expect(endpoint == "/accountSecurity/queryAllDevices")
+            #expect(code == "-1")
+            let text = try #require(reason)
+            #expect(text.contains("系统异常"))
+            #expect(!text.contains("test-user"))
+            #expect(!text.contains("12345678901"))
+        }
+        #expect(server.requests("deleteDevice").isEmpty)
+        #expect(server.requests("startRegister").isEmpty)
+    }
+
+    @Test func missingBrowserIdentityCookieStopsBeforeDeviceQueryOrMutation() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.issuesFingerprintCookie = false }
+        let flow = try registration(allowsRegistration: false)
+        await #expect(throws: PasskeyRegistrationError.browserIdentityUnavailable) {
+            try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
+        }
+        #expect(server.requests("queryAllDevices").isEmpty)
+        #expect(server.requests("deleteDevice").isEmpty)
+        #expect(server.requests("startRegister").isEmpty)
     }
 
     @Test func removalWaitsForVerificationAndDeletesOnlyTheSavedBinding() async throws {
