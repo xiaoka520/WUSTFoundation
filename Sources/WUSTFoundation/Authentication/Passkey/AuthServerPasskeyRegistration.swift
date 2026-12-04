@@ -14,6 +14,7 @@ public actor AuthServerPasskeyRegistration {
     private var prepared = false
     private var verificationSatisfied = false
     private var lastRequestPath: String?
+    private var lastRejectionReason: String?
     private var removalTarget: (user: String, device: String, owner: String)?
     private var removed = false
     private var cancelled = false
@@ -113,7 +114,7 @@ public actor AuthServerPasskeyRegistration {
                 return value
             } onCancel: { task.cancel() }
         } catch PasskeyRegistrationError.rejected(let code) {
-            throw PasskeyRegistrationError.requestRejected(endpoint: lastRequestPath ?? "unknown", code: code)
+            throw PasskeyRegistrationError.requestRejected(endpoint: lastRequestPath ?? "unknown", code: code, reason: lastRejectionReason)
         }
     }
 
@@ -239,9 +240,52 @@ public actor AuthServerPasskeyRegistration {
 
     private func preparePage() async throws {
         if !prepared {
+            try await prepareBrowserIdentity()
             _ = try await load(path: nil, method: "GET")
+            // The official SPA route guard performs this before entering account security.
+            let configuration = try await json(path: "/common/getUserConf")
+            try Self.requireSuccess(configuration)
             prepared = true
         }
+    }
+
+    private func prepareBrowserIdentity() async throws {
+        try await checkActive()
+        let endpoint = URL(string: "https://auth.wust.edu.cn/authserver/bfp/info")!
+        let storage = session.configuration.httpCookieStorage
+        if storage?.cookies(for: endpoint)?.contains(where: {
+            $0.name == "MULTIFACTOR_BROWSER_FINGERPRINT" && !$0.value.isEmpty
+        }) == true { return }
+        // Match common-header.js's setBFP handshake. Use an opaque random app identity,
+        // never browser canvas data or a copied Safari fingerprint.
+        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "bfp", value: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())]
+        var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("https://auth.wust.edu.cn/authserver/login", forHTTPHeaderField: "Referer")
+        lastRequestPath = "/authserver/bfp/info"
+        let (data, response) = try await session.data(for: request, delegate: PasskeyRegistrationRedirectPolicy())
+        try await checkActive()
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url?.host == endpoint.host, http.url?.path == endpoint.path else {
+            throw PasskeyRegistrationError.authenticationRequired
+        }
+        guard data.count <= 1_000_000 else { throw PasskeyRegistrationError.invalidResponse }
+        if !data.isEmpty, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["code"] != nil {
+            try Self.requireSuccess(object)
+        }
+        // Unlike other endpoints, this handshake has an empty response body. Its output
+        // is Set-Cookie, which is installed in this flow's isolated URLSession cookie jar.
+        if let fields = http.allHeaderFields as? [String: String], let url = http.url {
+            for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) {
+                storage?.setCookie(cookie)
+            }
+        }
+        guard storage?.cookies(for: endpoint)?.contains(where: {
+            $0.name == "MULTIFACTOR_BROWSER_FINGERPRINT" && !$0.value.isEmpty
+        }) == true else { throw PasskeyRegistrationError.browserIdentityUnavailable }
     }
 
     private func prepareVerification() async throws -> PasskeyRegistrationChallenge? {
@@ -359,7 +403,19 @@ public actor AuthServerPasskeyRegistration {
     private func json(path: String, method: String = "POST", fields: [String: Any] = [:]) async throws -> [String: Any] {
         let data = try await load(path: path, method: method, fields: fields)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw PasskeyRegistrationError.invalidResponse }
+        lastRejectionReason = Self.safeReason(object["message"] as? String, fields: fields)
         return object
+    }
+
+    private static func safeReason(_ raw: String?, fields: [String: Any]) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        var text = String(raw.prefix(240)).replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
+        for key in ["captcha", "password", "sign", "response", "id", "anonbiometricsd"] {
+            if let value = fields[key] as? String, !value.isEmpty { text = text.replacingOccurrences(of: value, with: "[已隐藏]") }
+        }
+        text = text.replacingOccurrences(of: #"https?://[^\s]+|[A-Za-z0-9_@+/=%:.?&-]{4,}"#, with: "[已隐藏]", options: .regularExpression)
+            .components(separatedBy: .controlCharacters).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : String(text.prefix(160))
     }
 
     private func load(path: String?, method: String, fields: [String: Any] = [:], image: Bool = false) async throws -> Data {
