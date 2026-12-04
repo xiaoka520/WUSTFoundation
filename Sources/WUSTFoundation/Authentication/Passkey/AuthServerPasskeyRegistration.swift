@@ -12,6 +12,10 @@ public actor AuthServerPasskeyRegistration {
     private let validateOwner: @Sendable () async throws -> Void
     private let otpCode: @Sendable (Date) async throws -> String?
     private var prepared = false
+    private var verificationSatisfied = false
+    private var lastRequestPath: String?
+    private var removalTarget: (user: String, device: String, owner: String)?
+    private var removed = false
     private var cancelled = false
     private var cancelOperation: (@Sendable () -> Void)?
     private var challenge: PasskeyRegistrationChallenge?
@@ -102,11 +106,15 @@ public actor AuthServerPasskeyRegistration {
         let task = Task { try await body() }
         cancelOperation = { task.cancel() }
         defer { cancelOperation = nil }
-        return try await withTaskCancellationHandler {
-            let value = try await task.value
-            try await checkActive()
-            return value
-        } onCancel: { task.cancel() }
+        do {
+            return try await withTaskCancellationHandler {
+                let value = try await task.value
+                try await checkActive()
+                return value
+            } onCancel: { task.cancel() }
+        } catch PasskeyRegistrationError.rejected(let code) {
+            throw PasskeyRegistrationError.requestRejected(endpoint: lastRequestPath ?? "unknown", code: code)
+        }
     }
 
     private func checkActive() async throws {
@@ -190,19 +198,30 @@ public actor AuthServerPasskeyRegistration {
               !binding.deviceID.isEmpty, binding.deviceID.utf8.count <= 16384 else {
             throw PasskeyRegistrationError.invalidInput
         }
-        if let challenge = try await self.prepareVerification() { return .verificationRequired(challenge) }
-        // Login's user handle is not the personal center device row's userId.
-        let owner = try await deviceOwner(deviceID: binding.deviceID)
+        try await checkActive()
+        if let target = removalTarget {
+            guard target.user == binding.userID, target.device == binding.deviceID else {
+                throw PasskeyRegistrationError.invalidInput
+            }
+        } else {
+            try await preparePage()
+            let owner = try await deviceOwner(deviceID: binding.deviceID)
+            removalTarget = (binding.userID, binding.deviceID, owner)
+        }
+        if removed { return .removed }
+        if let challenge = try await prepareVerification() { return .verificationRequired(challenge) }
+        guard let owner = removalTarget?.owner else { throw PasskeyRegistrationError.invalidResponse }
         let response = try await self.json(path: "/accountSecurity/deleteDevice",
             fields: ["id": binding.deviceID, "response": owner])
         try Self.requireSuccess(response)
+        removed = true
         return .removed
     }
 
     private func deviceOwner(deviceID: String) async throws -> String {
         for page in 1...20 {
             let result = try await json(path: "/accountSecurity/queryAllDevices",
-                                        fields: ["pageNumber": page, "pageSize": 100])
+                                        fields: ["pageNumber": page, "pageSize": 10])
             try Self.requireSuccess(result)
             guard let rows = result["datas"] as? [[String: Any]] else {
                 throw PasskeyRegistrationError.invalidResponse
@@ -213,17 +232,23 @@ public actor AuthServerPasskeyRegistration {
                 guard let owner = Self.identifier(row["userId"]) else { throw PasskeyRegistrationError.invalidResponse }
                 return owner
             }
-            if rows.count < 100 { break }
+            if rows.count < 10 { break }
         }
         throw PasskeyRegistrationError.deviceNotFound
     }
 
-    private func prepareVerification() async throws -> PasskeyRegistrationChallenge? {
-        if let challenge { return challenge }
+    private func preparePage() async throws {
         if !prepared {
             _ = try await load(path: nil, method: "GET")
             prepared = true
         }
+    }
+
+    private func prepareVerification() async throws -> PasskeyRegistrationChallenge? {
+        try await checkActive()
+        if verificationSatisfied { return nil }
+        if let challenge { return challenge }
+        try await preparePage()
         let necessity = try await json(path: "/common/isUserRecheckNecessary", method: "GET")
         let necessityCode = try Self.businessCode(necessity)
         if necessityCode == "2106010002" {
@@ -255,6 +280,7 @@ public actor AuthServerPasskeyRegistration {
             if let challenge { return challenge }
         } else {
             try Self.requireSuccess(necessity)
+            verificationSatisfied = true
         }
 
         return nil
@@ -317,6 +343,7 @@ public actor AuthServerPasskeyRegistration {
         }
         let response = try await json(path: "/common/recheckUserInfo", fields: fields)
         try Self.requireSuccess(response)
+        verificationSatisfied = true
     }
 
     private func referenceDate() async throws -> Date {
@@ -365,6 +392,7 @@ public actor AuthServerPasskeyRegistration {
             fields["n"] = String(Double.random(in: 0..<1))
             request.httpBody = try JSONSerialization.data(withJSONObject: fields)
         }
+        lastRequestPath = path ?? "/personCenter/index.html"
         let (data, response) = try await session.data(for: request, delegate: PasskeyRegistrationRedirectPolicy())
         try await checkActive()
         guard let http = response as? HTTPURLResponse, let final = http.url else { throw PasskeyRegistrationError.invalidResponse }

@@ -593,3 +593,12 @@ App 应以 `.sheet(item:)` 的操作枚举绑定登记和移除，避免分离�
 HTTP UA 使用平台兼容前缀加 `AppName/随机UUID`，同一流程内固定；
 学校列表的 ua 字段由服务器解析，不保证展示 HTTP UA 原文。
 登记设备名附带 App 名称与同一 UUID 的后 12 位，长度不超过 64 字符，便于在列表中区分登记。
+
+### 验证成功后的请求顺序与失败定位
+
+与官方页面一致，移除流程先 queryAllDevices 锁定目标，再检查/完成 recheck。
+submitVerification 成功后不再调用 isUserRecheckNecessary 或 queryAllDevices，直接 deleteDevice。
+目标在同一 flow 内固定，不能用 A 设备的待验证挑战改删 B；成功移除后重复调用只返回 removed，不重发删除。
+业务拒绝以 `requestRejected(endpoint:code:)` 报告，保留实际接口路径及安全业务码，
+不包含验证码、密码、Cookie、用户标识或服务端原始消息。验证码失败与后续删除失败可据此区分。
+该顺序来自官方前端；尚未用真实学校响应证实它是否解决某次 -1。
