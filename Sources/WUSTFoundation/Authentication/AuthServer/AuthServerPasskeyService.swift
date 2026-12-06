@@ -22,6 +22,7 @@ public struct AuthServerPasskeyRequest: Sendable, CustomStringConvertible {
     public let relyingPartyID: String
     public let allowedCredentialIDs: [Data]
     public let timeoutMilliseconds: Int?
+    public let userVerificationPreference: String?
     public var description: String { "AuthServerPasskeyRequest(<redacted>)" }
 }
 
@@ -152,7 +153,8 @@ struct AuthServerPasskeyService {
             token = string
         } else { token = nil }
         return Context(options: AuthServerPasskeyRequest(challenge: challenge, relyingPartyID: rp,
-            allowedCredentialIDs: allowed, timeoutMilliseconds: timeout), requestID: id, sessionToken: token)
+            allowedCredentialIDs: allowed, timeoutMilliseconds: timeout,
+            userVerificationPreference: options["userVerification"] as? String), requestID: id, sessionToken: token)
     }
 
     static func formFields(html: String, loginURL: URL) throws -> [String: String] {
