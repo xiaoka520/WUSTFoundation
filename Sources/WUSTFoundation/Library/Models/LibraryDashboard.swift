@@ -58,6 +58,59 @@ public struct LibraryPage<Item: Codable & Hashable & Sendable>: Codable, Hashabl
         self.totalItems = totalItems
         self.items = items
     }
+
+    func map<Other: Codable & Hashable & Sendable>(_ transform: (Item) throws -> Other) rethrows -> LibraryPage<Other> {
+        LibraryPage<Other>(currentPage: currentPage, pageSize: pageSize, totalPages: totalPages,
+                           totalItems: totalItems, items: try items.map(transform))
+    }
+}
+
+/// One paging interpretation for every list endpoint. The library serves two shapes:
+/// a full paging object, or a bare array that is already the complete result. Anything
+/// else is refused rather than guessed at, so a page that claims to be another page, or
+/// carries broken paging fields, surfaces as `invalidPayload` instead of wrong numbers.
+struct LibraryPageParser: Sendable {
+    func parse(_ payload: LibraryJSONValue, requestedPage: Int, requestedSize: Int) throws -> LibraryPage<LibraryJSONValue> {
+        guard requestedPage >= 1, requestedSize >= 1 else { throw LibraryError.invalidPagination }
+        switch payload {
+        case .array(let items):
+            // No paging envelope: the server returned everything there is.
+            guard requestedPage == 1 else { throw LibraryError.invalidPayload }
+            return LibraryPage(currentPage: 1, pageSize: max(requestedSize, items.count),
+                               totalPages: items.isEmpty ? 0 : 1, totalItems: items.count, items: items)
+        case .object(let fields):
+            guard case .array(let items)? = fields["items"] else { throw LibraryError.invalidPayload }
+            // An envelope with no paging fields is an unpaged object carrying its list: nothing to verify.
+            let keys = ["currentPage", "pageSize", "totalPage", "total"]
+            guard keys.contains(where: { fields[$0] != nil }) else {
+                return LibraryPage(currentPage: requestedPage, pageSize: requestedSize,
+                                   totalPages: items.isEmpty ? 0 : 1, totalItems: items.count, items: items)
+            }
+            // Any paging field present means all of them must be present and coherent.
+            guard let currentPage = try field(fields, "currentPage", minimum: 1),
+                  let pageSize = try field(fields, "pageSize", minimum: 1),
+                  let totalPages = try field(fields, "totalPage", minimum: 0),
+                  let total = try field(fields, "total", minimum: 0) else { throw LibraryError.invalidPayload }
+            guard currentPage == requestedPage, pageSize == requestedSize else { throw LibraryError.invalidPayload }
+            // The count must fit in the number of pages claimed; some servers report one
+            // (empty) page for zero results, which is accepted.
+            let minimumPages = (total + pageSize - 1) / pageSize
+            guard totalPages >= minimumPages, total == 0 ? totalPages <= 1 : totalPages >= 1 else {
+                throw LibraryError.invalidPayload
+            }
+            return LibraryPage(currentPage: currentPage, pageSize: pageSize,
+                               totalPages: totalPages, totalItems: total, items: items)
+        default:
+            throw LibraryError.invalidPayload
+        }
+    }
+
+    /// A present-but-malformed field is a corrupted payload, not a missing one.
+    private func field(_ fields: [String: LibraryJSONValue], _ key: String, minimum: Int) throws -> Int? {
+        guard let value = fields[key] else { return nil }
+        guard let number = value.integerValue, number >= minimum else { throw LibraryError.invalidPayload }
+        return number
+    }
 }
 
 public struct LibraryDashboard: Sendable {

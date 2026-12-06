@@ -60,14 +60,14 @@ public struct LibraryService: Sendable {
         cookie: String, page: Int = 1, pageSize: Int = 5, using session: URLSession
     ) async throws -> LibraryPage<LibraryRecord> {
         let request = try LibraryRequestFactory().makeRequestsRequest(cookie: cookie, page: page, pageSize: pageSize)
-        return try await fetchRecords(request, using: session)
+        return try await fetchRecords(request, requestedPage: page, requestedSize: pageSize, using: session)
     }
 
     public func fetchFines(
         cookie: String, page: Int = 1, pageSize: Int = 10, using session: URLSession
     ) async throws -> LibraryPage<LibraryRecord> {
         let request = try LibraryRequestFactory().makeFinesRequest(cookie: cookie, page: page, pageSize: pageSize)
-        return try await fetchRecords(request, using: session)
+        return try await fetchRecords(request, requestedPage: page, requestedSize: pageSize, using: session)
     }
 
     public func fetchBooklists(cookie: String, using session: URLSession) async throws -> [LibraryBooklist] {
@@ -91,7 +91,7 @@ public struct LibraryService: Sendable {
         let request = try LibraryRequestFactory().makeBooklistBooksRequest(
             id: id, cookie: cookie, page: page, pageSize: pageSize
         )
-        return try await fetchRecords(request, using: session)
+        return try await fetchRecords(request, requestedPage: page, requestedSize: pageSize, using: session)
     }
 
     func withLibraryCookie<Value: Sendable>(
@@ -113,24 +113,12 @@ public struct LibraryService: Sendable {
     }
 
     private func fetchRecords(
-        _ request: URLRequest, using session: URLSession
+        _ request: URLRequest, requestedPage: Int, requestedSize: Int, using session: URLSession
     ) async throws -> LibraryPage<LibraryRecord> {
         let payload = try await fetchPayload(request, using: session)
-        let fields = try record(from: payload)
-        guard let currentPage = fields["currentPage"]?.integerValue, currentPage >= 1,
-              let size = fields["pageSize"]?.integerValue, size >= 1,
-              let totalPages = fields["totalPage"]?.integerValue, totalPages >= 0,
-              let totalItems = fields["total"]?.integerValue, totalItems >= 0,
-              case .array(let items)? = fields["items"] else {
-            throw LibraryError.invalidPayload
-        }
-        return try LibraryPage(
-            currentPage: currentPage,
-            pageSize: size,
-            totalPages: totalPages,
-            totalItems: totalItems,
-            items: items.map { try record(from: $0) }
-        )
+        // A record list without paging fields is a confirmed complete array.
+        let page = try LibraryPageParser().parse(payload, requestedPage: requestedPage, requestedSize: requestedSize)
+        return try page.map { try record(from: $0) }
     }
 
     private func fetchPage(
@@ -140,29 +128,8 @@ public struct LibraryService: Sendable {
         using session: URLSession
     ) async throws -> LibraryPage<LibraryLoan> {
         let payload = try await fetchPayload(request, using: session)
-        let pageObject: LibraryRecord
-        let itemValues: [LibraryJSONValue]
-        switch payload {
-        case .array(let values):
-            pageObject = [:]
-            itemValues = values
-        case .object(let fields):
-            pageObject = fields
-            guard case .array(let items)? = fields["items"] else {
-                throw LibraryError.invalidPayload
-            }
-            itemValues = items
-        default:
-            throw LibraryError.invalidPayload
-        }
-        let items = try itemValues.map { try decodeLoan(record(from: $0)) }
-        return LibraryPage(
-            currentPage: pageObject["currentPage"]?.integerValue ?? requestedPage,
-            pageSize: pageObject["pageSize"]?.integerValue ?? requestedSize,
-            totalPages: pageObject["totalPage"]?.integerValue ?? (items.isEmpty ? 0 : 1),
-            totalItems: pageObject["total"]?.integerValue ?? items.count,
-            items: items
-        )
+        let page = try LibraryPageParser().parse(payload, requestedPage: requestedPage, requestedSize: requestedSize)
+        return try page.map { try decodeLoan(record(from: $0)) }
     }
 
     private func fetchPayload(_ request: URLRequest, using session: URLSession) async throws -> LibraryJSONValue {

@@ -114,7 +114,8 @@ extension WUSTLoginClient {
         case UndergraduateAuthServiceError.cookieMissing,
              UndergraduateAuthServiceError.cookieLostDuringValidation,
              UndergraduateAuthServiceError.sessionRedirected,
-             UndergraduateAuthServiceError.invalidSession:
+             UndergraduateAuthServiceError.invalidSession,
+             StudentInfoServiceError.authenticationRequired:
             return true
         default:
             return false
