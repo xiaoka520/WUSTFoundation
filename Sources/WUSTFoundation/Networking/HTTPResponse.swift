@@ -13,7 +13,7 @@ struct HTTPResponse {
 
     func validateRedirect(_ redirect: HTTPRedirectPolicy, requestedURL: URL) throws {
         guard HTTPRedirectPolicy.validate(redirect, from: requestedURL, to: url) else {
-            throw HTTPError.unexpectedRedirect
+            throw HTTPError.unexpectedRedirect(url)
         }
     }
 
@@ -32,14 +32,13 @@ enum HTTPRedirectPolicy: Sendable {
     case sameOrigin
     case sameResource
 
-    /// True when a redirect from `from` to `to` may be followed under this policy. The same
-    /// rule is applied to every hop in `HTTPTransport` and to the final response.
+    /// Validates a followed hop or the final response URL. The delegate handles `.reject`.
     static func validate(_ policy: HTTPRedirectPolicy, from source: URL, to target: URL) -> Bool {
         switch policy {
         case .follow, .reject: return true
         case .sameOrigin, .sameResource:
             guard target.scheme == source.scheme, target.host == source.host,
-                  target.port == source.port else { return false }
+                  target.port == source.port, target.user == nil, target.password == nil else { return false }
             if case .sameResource = policy, target.path != source.path { return false }
             return true
         }

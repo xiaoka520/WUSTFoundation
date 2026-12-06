@@ -41,6 +41,24 @@ struct LibrarySSOTests {
             #expect(!policy.permits(URLRequest(url: URL(string: url)!)))
         }
     }
+    @Test func paginationRejectsInconsistentCountsWithoutOverflow() throws {
+        let parser = LibraryPageParser()
+        func page(_ count: Int, total: Int, pages: Int) -> LibraryJSONValue {
+            .object([
+                "items": .array(Array(repeating: .string("item"), count: count)),
+                "currentPage": .integer(1), "pageSize": .integer(2),
+                "totalPage": .integer(Int64(pages)), "total": .integer(Int64(total))
+            ])
+        }
+        #expect(try parser.parse(page(0, total: 0, pages: 1), requestedPage: 1, requestedSize: 2).totalItems == 0)
+        #expect(try parser.parse(page(2, total: Int.max, pages: Int.max / 2 + 1), requestedPage: 1, requestedSize: 2).totalItems == Int.max)
+        for malformed in [page(3, total: 3, pages: 2), page(1, total: 3, pages: 2), page(1, total: 0, pages: 1)] {
+            #expect(throws: LibraryError.invalidPayload) {
+                try parser.parse(malformed, requestedPage: 1, requestedSize: 2)
+            }
+        }
+    }
+
     private func makeSession(mode: Int) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LibraryProtocol.self]
