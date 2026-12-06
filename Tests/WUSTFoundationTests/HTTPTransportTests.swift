@@ -4,8 +4,8 @@ import Testing
 
 @Suite(.serialized)
 struct HTTPTransportTests {
-    private func session(failures: Int = 0, status: Int = 200) -> URLSession {
-        NetworkProtocol.state.reset(failures: failures, status: status)
+    private func session(failures: Int = 0, status: Int = 200, redirect: URL? = nil) -> URLSession {
+        NetworkProtocol.state.reset(failures: failures, status: status, redirect: redirect)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [NetworkProtocol.self]
         return URLSession(configuration: config)
@@ -46,7 +46,7 @@ struct HTTPTransportTests {
         let result = HTTPResponse(data: Data(), http: HTTPURLResponse(url: final, statusCode: 206, httpVersion: nil, headerFields: nil)!, url: final)
         try result.validate(statuses: 200..<300, redirect: .sameOrigin, requestedURL: original)
         #expect(throws: HTTPError.unacceptableStatus(206)) { try result.validate(requestedURL: original) }
-        #expect(throws: HTTPError.unexpectedRedirect) {
+        #expect(throws: HTTPError.unexpectedRedirect(final)) {
             try result.validate(statuses: 200..<300, redirect: .sameResource, requestedURL: original)
         }
     }
@@ -60,6 +60,60 @@ struct HTTPTransportTests {
         #expect(NetworkProtocol.state.count == 1)
         await #expect(throws: HTTPError.responseTooLarge) {
             try await HTTPTransport().send(request, using: session, maximumResponseBytes: 2)
+        }
+    }
+
+    @Test func rejectReturnsOriginalRedirectWithoutMarkingAFailure() throws {
+        let first = URL(string: "https://example.invalid/start")!
+        let next = URL(string: "https://example.invalid/final")!
+        let session = session()
+        defer { session.invalidateAndCancel() }
+
+        let task = session.dataTask(with: first)
+        let response = HTTPURLResponse(url: first, statusCode: 302, httpVersion: nil,
+                                       headerFields: ["Location": next.absoluteString])!
+        let gate = HTTPRedirectGate(policy: .reject)
+        gate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: URLRequest(url: next)) {
+            #expect($0 == nil)
+        }
+        try gate.checkRefused()
+        #expect(NetworkProtocol.state.count == 0)
+    }
+
+    @Test func teachingRedirectsDistinguishLoginGatewayAndUnknownDestinations() async throws {
+        let source = URL(string: "https://bkjx.wust.edu.cn/jsxsd/example")!
+        let request = URLRequest(url: source)
+        let destinations: [(String, any Error)] = [
+            ("https://auth.wust.edu.cn/authserver/login", TeachingPageLoader.Failure.authenticationRequired),
+            ("https://atrust.wust.edu.cn/controller/v1/public/verify", AuthServerLoginError.gatewayVerificationRequired),
+            ("https://auth.wust.edu.cn:8000/authserver/login", HTTPError.unexpectedRedirect(URL(string: "https://auth.wust.edu.cn:8000/authserver/login"))),
+            ("https://example.invalid/", HTTPError.unexpectedRedirect(URL(string: "https://example.invalid/")))
+        ]
+        for (address, expected) in destinations {
+            let session = session(redirect: URL(string: address))
+            defer { session.invalidateAndCancel() }
+            do {
+                _ = try await TeachingPageLoader().fetch(request, using: session)
+                Issue.record("Expected the redirect to be rejected")
+            } catch {
+                switch expected {
+                case let expected as HTTPError: #expect((error as? HTTPError) == expected)
+                case is AuthServerLoginError: #expect((error as? AuthServerLoginError) == .gatewayVerificationRequired)
+                default: #expect(error is TeachingPageLoader.Failure)
+                }
+            }
+            #expect(NetworkProtocol.state.count == 1)
+        }
+
+    }
+
+    @Test func noticePDFMapsTheStreamingLimit() async throws {
+        let session = session()
+        defer { session.invalidateAndCancel() }
+        let document = NoticeDocument(url: URL(string: "https://www.wust.edu.cn/file.pdf")!,
+                                      sourceURL: URL(string: "https://www.wust.edu.cn/info/1000/1000.htm")!)
+        await #expect(throws: NoticeError.documentTooLarge) {
+            try await NoticeService(maximumPDFBytes: 2).fetchPDF(document, using: session)
         }
     }
 
@@ -85,7 +139,8 @@ private final class NetworkProtocol: URLProtocol, @unchecked Sendable {
         if result.fail {
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
         } else {
-            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: result.status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            let url = result.redirect ?? request.url!
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: result.status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data("body".utf8))
             client?.urlProtocolDidFinishLoading(self)
         }
@@ -95,10 +150,23 @@ private final class NetworkProtocol: URLProtocol, @unchecked Sendable {
         private var failures = 0
         private var status = 200
         private var requests = 0
+        private var redirect: URL?
         var count: Int { lock.withLock { requests } }
-        func reset(failures: Int, status: Int) { lock.withLock { self.failures = failures; self.status = status; requests = 0 } }
-        func next() -> (fail: Bool, status: Int) {
-            lock.withLock { requests += 1; return (requests <= failures, status) }
+
+        func reset(failures: Int, status: Int, redirect: URL?) {
+            lock.withLock {
+                self.failures = failures
+                self.status = status
+                self.redirect = redirect
+                requests = 0
+            }
+        }
+
+        func next() -> (fail: Bool, status: Int, redirect: URL?) {
+            lock.withLock {
+                requests += 1
+                return (requests <= failures, status, requests == 1 ? redirect : nil)
+            }
         }
     }
 }

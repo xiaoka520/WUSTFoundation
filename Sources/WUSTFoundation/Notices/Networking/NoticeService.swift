@@ -66,17 +66,24 @@ public struct NoticeService: Sendable {
         }
         var request = makeRequest(document.url)
         request.setValue(document.sourceURL.absoluteString, forHTTPHeaderField: "Referer")
-        let result = try await fetchResponse(request, using: session)
+        let result = try await fetchResponse(request, using: session, maximumBytes: maximumPDFBytes)
         let data = result.data
-        guard data.count <= maximumPDFBytes else { throw NoticeError.documentTooLarge }
         guard data.starts(with: Data("%PDF-".utf8)) else { throw NoticeError.invalidDocument }
         return data
     }
 
-    private func fetchResponse(_ request: URLRequest, using session: URLSession) async throws -> HTTPResponse {
+    private func fetchResponse(
+        _ request: URLRequest, using session: URLSession, maximumBytes: Int? = nil
+    ) async throws -> HTTPResponse {
         let result: HTTPResponse
-        do { result = try await HTTPTransport().send(request, using: session, replay: .readOnly) }
-        catch is HTTPError { throw NoticeError.invalidResponse }
+        do {
+            result = try await HTTPTransport().send(request, using: session, replay: .readOnly,
+                                                    maximumResponseBytes: maximumBytes)
+        } catch HTTPError.responseTooLarge {
+            throw NoticeError.documentTooLarge
+        } catch is HTTPError {
+            throw NoticeError.invalidResponse
+        }
         if result.http.statusCode == 401 || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(result.url.host ?? "") {
             throw NoticeError.authenticationRequired
         }

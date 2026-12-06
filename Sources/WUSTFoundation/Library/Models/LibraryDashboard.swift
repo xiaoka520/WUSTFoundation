@@ -83,8 +83,7 @@ struct LibraryPageParser: Sendable {
             // An envelope with no paging fields is an unpaged object carrying its list: nothing to verify.
             let keys = ["currentPage", "pageSize", "totalPage", "total"]
             guard keys.contains(where: { fields[$0] != nil }) else {
-                return LibraryPage(currentPage: requestedPage, pageSize: requestedSize,
-                                   totalPages: items.isEmpty ? 0 : 1, totalItems: items.count, items: items)
+                return try parse(.array(items), requestedPage: requestedPage, requestedSize: requestedSize)
             }
             // Any paging field present means all of them must be present and coherent.
             guard let currentPage = try field(fields, "currentPage", minimum: 1),
@@ -92,12 +91,14 @@ struct LibraryPageParser: Sendable {
                   let totalPages = try field(fields, "totalPage", minimum: 0),
                   let total = try field(fields, "total", minimum: 0) else { throw LibraryError.invalidPayload }
             guard currentPage == requestedPage, pageSize == requestedSize else { throw LibraryError.invalidPayload }
-            // The count must fit in the number of pages claimed; some servers report one
-            // (empty) page for zero results, which is accepted.
-            let minimumPages = (total + pageSize - 1) / pageSize
-            guard totalPages >= minimumPages, total == 0 ? totalPages <= 1 : totalPages >= 1 else {
+            let fullPages = total / pageSize
+            let remainder = total % pageSize
+            let pageCount = fullPages + (remainder == 0 ? 0 : 1)
+            guard totalPages == pageCount || (total == 0 && totalPages == 1) else {
                 throw LibraryError.invalidPayload
             }
+            let expectedCount = currentPage <= fullPages ? pageSize : (currentPage == pageCount ? remainder : 0)
+            guard items.count == expectedCount else { throw LibraryError.invalidPayload }
             return LibraryPage(currentPage: currentPage, pageSize: pageSize,
                                totalPages: totalPages, totalItems: total, items: items)
         default:

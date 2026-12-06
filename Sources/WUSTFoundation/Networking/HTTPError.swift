@@ -4,7 +4,7 @@ import Foundation
 enum HTTPError: Error, Equatable {
     case invalidResponse
     case unacceptableStatus(Int)
-    case unexpectedRedirect
+    case unexpectedRedirect(URL?)
     case responseTooLarge
     case invalidEncoding
 }

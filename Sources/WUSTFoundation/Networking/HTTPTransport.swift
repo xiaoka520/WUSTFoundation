@@ -38,11 +38,12 @@ struct HTTPTransport: Sendable {
     }
 
     /// `URLSession.bytes(for:)` exposes the body incrementally. `expectedContentLength` can be
-    /// absent or wrong, so the running total is what actually enforces the limit. Leaving the
-    /// loop cancels the underlying task through the async sequence's cancellation.
+    /// absent or wrong, so enforce the limit as bytes arrive as well.
     private func bounded(_ request: URLRequest, limit: Int, gate: HTTPRedirectGate,
                          using session: URLSession) async throws -> (Data, URLResponse) {
         let (bytes, response) = try await session.bytes(for: request, delegate: gate)
+        // Cancel the live task on every early exit, including a rejected redirect.
+        defer { bytes.task.cancel() }
         try gate.checkRefused()
         if response.expectedContentLength > Int64(limit) { throw HTTPError.responseTooLarge }
         var data = Data()
@@ -55,35 +56,36 @@ struct HTTPTransport: Sendable {
     }
 }
 
-/// Enforces the stricter redirect policies on every hop, before the next request is sent.
-/// `.follow` and `.reject` keep URLSession's default behaviour.
-private final class HTTPRedirectGate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+/// Decides whether to follow each redirect before the next request is sent.
+final class HTTPRedirectGate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let policy: HTTPRedirectPolicy
-    private let refused = HTTPFlag()
+    private enum Refusal {
+        case none, target(URL?)
+    }
+    private let lock = NSLock()
+    private var refusal = Refusal.none
 
     init(policy: HTTPRedirectPolicy) { self.policy = policy }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        guard let from = task.currentRequest?.url ?? response.url, let to = request.url,
+        if case .reject = policy {
+            completionHandler(nil)
+            return
+        }
+        guard let from = response.url ?? task.currentRequest?.url, let to = request.url,
               HTTPRedirectPolicy.validate(policy, from: from, to: to) else {
-            refused.set()
+            lock.withLock { refusal = .target(request.url) }
             completionHandler(nil)
             return
         }
         completionHandler(request)
     }
 
-    /// A refused hop ends the task with a transport-level cancellation; report the real cause.
     func checkRefused() throws {
-        guard !refused.isSet else { throw HTTPError.unexpectedRedirect }
+        if case .target(let url) = lock.withLock({ refusal }) {
+            throw HTTPError.unexpectedRedirect(url)
+        }
     }
-}
-
-private final class HTTPFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    var isSet: Bool { lock.withLock { value } }
-    func set() { lock.withLock { value = true } }
 }

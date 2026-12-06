@@ -6,6 +6,9 @@ enum AuthServerNavigation {
     struct Target {
         let host: String
         let path: String
+        var requiresLogin: Bool {
+            host == "auth.wust.edu.cn" && path == "/authserver/login"
+        }
         var requiresGatewayVerification: Bool {
             host == "atrust.wust.edu.cn" && path == "/controller/v1/public/verify"
         }
@@ -49,14 +52,19 @@ enum AuthServerNavigation {
                     }
                 }
                 guard let literal, let url = URL(string: literal, relativeTo: base)?.absoluteURL,
-                      url.scheme == "https", url.user == nil, url.password == nil,
-                      url.port == nil || url.port == 443,
-                      let host = url.host, ["auth.wust.edu.cn", "bkjx.wust.edu.cn", "atrust.wust.edu.cn"].contains(host),
-                      let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath else { continue }
-                result.append(Target(host: host, path: path))
+                      let target = target(for: url) else { continue }
+                result.append(target)
             }
         }
         return result
+    }
+
+    static func target(for url: URL) -> Target? {
+        guard url.scheme == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
+              let host = url.host, ["auth.wust.edu.cn", "bkjx.wust.edu.cn", "atrust.wust.edu.cn"].contains(host),
+              let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath else { return nil }
+        return Target(host: host, path: path)
     }
 
     private static func stringLiteral(_ expression: String) -> String? {
