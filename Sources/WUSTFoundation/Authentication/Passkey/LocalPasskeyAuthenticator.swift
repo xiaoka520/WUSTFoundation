@@ -5,8 +5,8 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// Experimental, device-bound WebAuthn authenticator for the school's official origin.
-/// Private keys are non-exportable Secure Enclave keys; user presence is the default policy.
+/// School WebAuthn authenticator with device-bound and synchronized key storage.
+/// System verification with a Secure Enclave key remains the default policy.
 /// This is not an Apple Passwords passkey and does not import or copy browser credentials.
 @MainActor
 public final class LocalPasskeyAuthenticator {
@@ -27,6 +27,7 @@ public final class LocalPasskeyAuthenticator {
         let id: Data
         let user: Data
         let rp: String
+        var softwareKey: Data?
     }
     private static let service = "cn.wustfoundation.local-passkey.v1"
     private static let origin = "https://auth.wust.edu.cn"
@@ -38,6 +39,9 @@ public final class LocalPasskeyAuthenticator {
         /// Nonstandard school compatibility experiment: no system verification is performed,
         /// but assertions declare UP/UV. This is not WebAuthn-conformant user verification.
         case silentExperiment
+        /// School compatibility mode backed by a software key in iCloud Keychain.
+        /// Like silentExperiment, assertions declare UP/UV without an interactive check.
+        case synchronizedSilent
 
         var requiresUserVerification: Bool { self == .system }
         var registrationFlags: UInt8 { requiresUserVerification ? 0x45 : 0x41 }
@@ -48,6 +52,8 @@ public final class LocalPasskeyAuthenticator {
     public init(verificationMode: VerificationMode = .system) {
         self.verificationMode = verificationMode
     }
+
+    private var usesSynchronizedKey: Bool { verificationMode == .synchronizedSilent }
 
     /// Accepts creation options from the official page. No HTTP registration is submitted here.
     /// The caller must let the user explicitly submit the result to the school.
@@ -89,7 +95,7 @@ public final class LocalPasskeyAuthenticator {
         var random = Data(count: 32)
         let randomStatus = random.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
         guard randomStatus == errSecSuccess else { throw Failure.storage(randomStatus) }
-        let attributes: [String: Any] = [
+        var attributes: [String: Any] = [
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
             kSecAttrKeySizeInBits as String: 256,
             kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
@@ -97,11 +103,25 @@ public final class LocalPasskeyAuthenticator {
             kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: true,
                 kSecAttrApplicationTag as String: Self.tag(random), kSecAttrAccessControl as String: access]
         ]
+        if usesSynchronizedKey {
+            attributes.removeValue(forKey: kSecAttrTokenID as String)
+            attributes[kSecPrivateKeyAttrs as String] = [
+                kSecAttrIsPermanent as String: false
+            ]
+        }
         guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error) else {
             throw Failure.storage(error.map { OSStatus(CFErrorGetCode($0.takeRetainedValue())) } ?? errSecInternalError)
         }
         var keep = false
-        defer { if !keep { removeKey(id: random) } }
+        defer {
+            if !keep {
+                if usesSynchronizedKey {
+                    SecItemDelete(recordQuery(id: random) as CFDictionary)
+                } else {
+                    removeKey(id: random)
+                }
+            }
+        }
         guard let publicKey = SecKeyCopyPublicKey(key),
               let exported = SecKeyCopyExternalRepresentation(publicKey, &error) as Data?,
               exported.count == 65, exported.first == 4 else { throw Failure.keyUnavailable }
@@ -116,7 +136,9 @@ public final class LocalPasskeyAuthenticator {
             (CBOR.integer(-3), CBOR.bytes(Data(exported.suffix(32))))
         ])
         // Registration is an explicit foreground action; silent mode performs no UV.
-        var auth = Self.authData(rp: rp, flags: verificationMode.registrationFlags)
+        var registrationFlags = verificationMode.registrationFlags
+        if usesSynchronizedKey { registrationFlags |= 0x18 }
+        var auth = Self.authData(rp: rp, flags: registrationFlags)
         auth.append(Data(repeating: 0, count: 16)) // None attestation's zero AAGUID.
         auth.append(contentsOf: [0, UInt8(random.count)])
         auth.append(random)
@@ -126,7 +148,13 @@ public final class LocalPasskeyAuthenticator {
             (CBOR.text("attStmt"), CBOR.map([])),
             (CBOR.text("authData"), CBOR.bytes(auth))
         ])
-        let record = Record(id: random, user: userID, rp: rp)
+        var record = Record(id: random, user: userID, rp: rp)
+        if usesSynchronizedKey {
+            guard let raw = SecKeyCopyExternalRepresentation(key, &error) as Data? else {
+                throw Failure.keyUnavailable
+            }
+            record.softwareKey = raw
+        }
         try save(record)
         keep = true
         return try JSONSerialization.data(withJSONObject: ["id": AuthServerPasskeyService.encode(random),
@@ -148,16 +176,12 @@ public final class LocalPasskeyAuthenticator {
         let context = try await authenticationContext(reason: "使用五颗蛋学校登录密钥")
         defer { context.invalidate() }
         try Task.checkCancellation()
-        let query: [String: Any] = [kSecClass as String: kSecClassKey,
-            kSecAttrApplicationTag as String: Self.tag(selected.id), kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecReturnRef as String: true, kSecUseAuthenticationContext as String: context]
-        var value: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &value)
-        guard status == errSecSuccess, let value else { throw Failure.storage(status) }
-        let key = value as! SecKey
+        let key = try signingKey(for: selected, context: context)
         let clientData = try Self.clientData(type: "webauthn.get", challenge: request.challenge)
         // Silent experiment deliberately claims UP/UV without actual user verification.
-        let auth = Self.authData(rp: selected.rp, flags: 0x05)
+        var flags: UInt8 = 0x05
+        if usesSynchronizedKey { flags |= 0x18 }
+        let auth = Self.authData(rp: selected.rp, flags: flags)
         var signed = auth
         signed.append(Data(SHA256.hash(data: clientData)))
         let signature = try sign(key: key, data: signed)
@@ -166,9 +190,34 @@ public final class LocalPasskeyAuthenticator {
             clientDataJSON: clientData, signature: signature, userHandle: selected.user)
     }
 
+    private func signingKey(for selected: Record, context: LAContext) throws -> SecKey {
+        if usesSynchronizedKey {
+            guard let raw = selected.softwareKey else { throw Failure.keyUnavailable }
+            let attributes = [
+                kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+                kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+                kSecAttrKeySizeInBits as String: 256
+            ] as CFDictionary
+            guard let key = SecKeyCreateWithData(raw as CFData, attributes, nil) else { throw Failure.keyUnavailable }
+            return key
+        }
+        let query: [String: Any] = [kSecClass as String: kSecClassKey,
+            kSecAttrApplicationTag as String: Self.tag(selected.id), kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecReturnRef as String: true, kSecUseAuthenticationContext as String: context]
+        var value: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &value)
+        guard status == errSecSuccess, let value else { throw Failure.storage(status) }
+        return value as! SecKey
+    }
+
     /// Removes only this app's local credential. Does not delete the school's device record.
     public func removeCredential(id: Data) throws {
         guard !busy, (1...4096).contains(id.count) else { throw Failure.invalidRequest }
+        if usesSynchronizedKey {
+            let status = SecItemDelete(recordQuery(id: id) as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.storage(status) }
+            return
+        }
         for query: [String: Any] in [
             [kSecClass as String: kSecClassKey, kSecAttrApplicationTag as String: Self.tag(id)],
             [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
@@ -234,21 +283,32 @@ public final class LocalPasskeyAuthenticator {
     private func removeKey(id: Data) {
         SecItemDelete([kSecClass as String: kSecClassKey, kSecAttrApplicationTag as String: Self.tag(id)] as CFDictionary)
     }
+    private func recordQuery(id: Data) -> [String: Any] {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.service, kSecAttrAccount as String: AuthServerPasskeyService.encode(id)]
+        if usesSynchronizedKey {
+            query[kSecAttrService as String] = Self.service + ".synchronized.v1"
+            query[kSecAttrSynchronizable as String] = true
+            query[kSecUseDataProtectionKeychain as String] = true
+        }
+        return query
+    }
+
     private func record(id: Data) throws -> Record? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service, kSecAttrAccount as String: AuthServerPasskeyService.encode(id),
-            kSecReturnData as String: true]
+        var query = recordQuery(id: id)
+        query[kSecReturnData as String] = true
         var value: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &value)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = value as? Data else { throw Failure.storage(status) }
         return try JSONDecoder().decode(Record.self, from: data)
     }
+
     private func save(_ record: Record) throws {
-        let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service, kSecAttrAccount as String: AuthServerPasskeyService.encode(record.id),
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            kSecValueData as String: try JSONEncoder().encode(record)]
+        var item = recordQuery(id: record.id)
+        item[kSecAttrAccessible as String] = record.softwareKey == nil
+            ? kSecAttrAccessibleWhenUnlockedThisDeviceOnly : kSecAttrAccessibleAfterFirstUnlock
+        item[kSecValueData as String] = try JSONEncoder().encode(record)
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else { throw Failure.storage(status) }
     }
