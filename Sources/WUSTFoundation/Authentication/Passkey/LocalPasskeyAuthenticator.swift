@@ -48,9 +48,11 @@ public final class LocalPasskeyAuthenticator {
     }
 
     public let verificationMode: VerificationMode
+    public let synchronizesCredentials: Bool
 
-    public init(verificationMode: VerificationMode = .system) {
+    public init(verificationMode: VerificationMode = .system, synchronizesCredentials: Bool = true) {
         self.verificationMode = verificationMode
+        self.synchronizesCredentials = synchronizesCredentials
     }
 
     private var usesSynchronizedKey: Bool { verificationMode == .synchronizedSilent }
@@ -137,7 +139,7 @@ public final class LocalPasskeyAuthenticator {
         ])
         // Registration is an explicit foreground action; silent mode performs no UV.
         var registrationFlags = verificationMode.registrationFlags
-        if usesSynchronizedKey { registrationFlags |= 0x18 }
+        if usesSynchronizedKey { registrationFlags |= synchronizesCredentials ? 0x18 : 0x08 }
         var auth = Self.authData(rp: rp, flags: registrationFlags)
         auth.append(Data(repeating: 0, count: 16)) // None attestation's zero AAGUID.
         auth.append(contentsOf: [0, UInt8(random.count)])
@@ -180,7 +182,7 @@ public final class LocalPasskeyAuthenticator {
         let clientData = try Self.clientData(type: "webauthn.get", challenge: request.challenge)
         // Silent experiment deliberately claims UP/UV without actual user verification.
         var flags: UInt8 = 0x05
-        if usesSynchronizedKey { flags |= 0x18 }
+        if usesSynchronizedKey { flags |= synchronizesCredentials ? 0x18 : 0x08 }
         let auth = Self.authData(rp: selected.rp, flags: flags)
         var signed = auth
         signed.append(Data(SHA256.hash(data: clientData)))
@@ -225,6 +227,28 @@ public final class LocalPasskeyAuthenticator {
         ] {
             let status = SecItemDelete(query as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.storage(status) }
+        }
+    }
+
+    /// Moves a software credential between local and synchronized Keychain storage.
+    /// The destination is saved before the source is deleted; school registration is unchanged.
+    public func moveCredential(id: Data, toSynchronized enabled: Bool) throws {
+        guard !busy, usesSynchronizedKey, (1...4096).contains(id.count) else { throw Failure.invalidRequest }
+        guard enabled != synchronizesCredentials else { return }
+        guard let source = try record(id: id), source.softwareKey != nil else { throw Failure.keyUnavailable }
+        let target = LocalPasskeyAuthenticator(verificationMode: .synchronizedSilent, synchronizesCredentials: enabled)
+        let existing = try target.record(id: id)
+        if let existing {
+            guard existing.id == source.id, existing.user == source.user, existing.rp == source.rp,
+                  existing.softwareKey == source.softwareKey else { throw Failure.invalidRequest }
+        } else {
+            try target.save(source)
+        }
+        do {
+            try removeCredential(id: id)
+        } catch {
+            if existing == nil { try? target.removeCredential(id: id) }
+            throw error
         }
     }
 
@@ -288,7 +312,7 @@ public final class LocalPasskeyAuthenticator {
             kSecAttrService as String: Self.service, kSecAttrAccount as String: AuthServerPasskeyService.encode(id)]
         if usesSynchronizedKey {
             query[kSecAttrService as String] = Self.service + ".synchronized.v1"
-            query[kSecAttrSynchronizable as String] = true
+            query[kSecAttrSynchronizable as String] = synchronizesCredentials
             query[kSecUseDataProtectionKeychain as String] = true
         }
         return query
@@ -307,7 +331,8 @@ public final class LocalPasskeyAuthenticator {
     private func save(_ record: Record) throws {
         var item = recordQuery(id: record.id)
         item[kSecAttrAccessible as String] = record.softwareKey == nil
-            ? kSecAttrAccessibleWhenUnlockedThisDeviceOnly : kSecAttrAccessibleAfterFirstUnlock
+            ? kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            : (synchronizesCredentials ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
         item[kSecValueData as String] = try JSONEncoder().encode(record)
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else { throw Failure.storage(status) }
