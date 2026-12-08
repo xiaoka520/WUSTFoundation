@@ -1,6 +1,5 @@
 #if os(macOS)
 import AppKit
-import UniformTypeIdentifiers
 #endif
 import Foundation
 import WUSTFoundation
@@ -246,14 +245,7 @@ enum DemoReAuthLogin {
         log("学校已签发 OTP 绑定二维码（图像不会打印到控制台）。即将在窗口中显示，请用验证器 / 数盾OTP 小程序扫码。")
         #if os(macOS)
         do {
-            try await OTPQRWindow.show(imageData: image) { image in
-                let panel = NSSavePanel()
-                panel.title = "保存 OTP 绑定二维码"
-                panel.nameFieldStringValue = "otp-binding.jpg"
-                panel.allowedContentTypes = [UTType.jpeg]
-                guard panel.runModal() == .OK, let url = panel.url else { return }
-                try? image.write(to: url, options: .atomic)
-            }
+            try await OTPQRWindow.show(imageData: image)
         } catch {
             await client.cancelReAuthLogin()
             log("已取消二次验证，令牌未保存。")
@@ -348,7 +340,7 @@ enum DemoReAuthLogin {
 
 #if os(macOS)
 /// Small window that shows the binding QR image so the token app can scan it. The image is held
-/// in memory only; nothing is written unless the user picks "保存到本机".
+/// in memory for the binding flow.
 @MainActor
 final class OTPQRWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow!
@@ -357,18 +349,17 @@ final class OTPQRWindow: NSObject, NSWindowDelegate {
     private static var activeViewer: OTPQRWindow?
 
     /// Returns normally only after "我已保存，继续". Closing the window throws CancellationError.
-    static func show(imageData: Data, onSave: @escaping @MainActor (Data) -> Void) async throws {
+    static func show(imageData: Data) async throws {
         let viewer = OTPQRWindow()
         Self.activeViewer = viewer   // strong reference for the whole await (delegate/target retention)
         defer { Self.activeViewer = nil }
         try await withCheckedThrowingContinuation { continuation in
             viewer.throwingContinuation = continuation
-            viewer.present(imageData: imageData, onSave: onSave)
+            viewer.present(imageData: imageData)
         }
     }
 
-    private func present(imageData: Data, onSave: @escaping @MainActor (Data) -> Void) {
-        self.imageData = imageData
+    private func present(imageData: Data) {
         guard let image = NSImage(data: imageData), let reps = image.representations.first else {
             Self.logStatic("二维码图像无法显示，请用官方页面扫码。")
             throwingContinuation?.resume(throwing: CancellationError()); throwingContinuation = nil
@@ -384,28 +375,19 @@ final class OTPQRWindow: NSObject, NSWindowDelegate {
         let imageView = NSImageView(frame: NSRect(x: (window.frame.width - width) / 2, y: 100, width: width, height: height))
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.image = image
-        let hint = NSTextField(labelWithString: "扫码后请在验证器中确认已保存该令牌，然后关闭此窗口继续。")
+        let hint = NSTextField(labelWithString: "扫码后请在验证器中确认已保存该令牌，然后点「我已保存，继续」。")
         hint.frame.origin = NSPoint(x: 20, y: 70)
         hint.frame.size.width = window.frame.width - 40
-        let save = NSButton(title: "保存到本机…", target: self, action: #selector(saveClicked))
-        save.frame.origin = NSPoint(x: 20, y: 30)
         let done = NSButton(title: "我已保存，继续", target: self, action: #selector(doneClicked))
         done.keyEquivalent = "\r"
         done.frame.origin = NSPoint(x: window.frame.width - 140, y: 30)
-        self.onSave = onSave
         window.contentView?.addSubview(imageView)
         window.contentView?.addSubview(hint)
-        window.contentView?.addSubview(save)
         window.contentView?.addSubview(done)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate()
     }
-
-    private var onSave: (@MainActor (Data) -> Void)?
-    private var imageData: Data?
-
-    @objc private func saveClicked() { if let imageData { onSave?(imageData) } }
 
     /// Only the explicit button counts as "saved, continue".
     @objc private func doneClicked() {
@@ -426,7 +408,6 @@ final class OTPQRWindow: NSObject, NSWindowDelegate {
 
     private func imageViewClear() {
         for view in window.contentView?.subviews ?? [] { if let iv = view as? NSImageView { iv.image = nil } }
-        imageData = nil
     }
 
     private static func logStatic(_ message: String) {
