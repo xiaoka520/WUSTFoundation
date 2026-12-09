@@ -1,5 +1,4 @@
 import Foundation
-import SwiftSoup
 
 /// Secondary verification the auth server demands after a correct password.
 /// Identified only from the server's actual navigation to `reAuthLoginView.do`; never from
@@ -188,10 +187,10 @@ public struct AuthServerReAuthService: Sendable {
         guard data.count < 12_000_000, let html = String(data: data, encoding: .utf8) else {
             throw AuthServerLoginError.invalidResponse
         }
-        let page = try reAuthPage(html: html)
+        let page = try AuthServerReAuthPageParser.parse(html: html)
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let queryService = query.first { $0.name == "service" }?.value
-        let service = try (page.service ?? queryService).flatMap(URL.init(string:)).flatMap { value -> URL? in
+        let service = (page.service ?? queryService).flatMap(URL.init(string:)).flatMap { value -> URL? in
             value.scheme == "https" && value.host != nil && value.user == nil && value.password == nil ? value : nil
         }
         guard let service else { throw AuthServerLoginError.invalidForm }
@@ -208,95 +207,6 @@ public struct AuthServerReAuthService: Sendable {
         return AuthServerReAuthChallenge(service: service, isMultifactor: multifactor,
             availableMethods: available, currentMethod: current,
             accountHint: page.accountHint, reason: reason, userID: userID)
-    }
-
-    // MARK: - Page model
-
-    struct Page {
-        var service: String?
-        var isMultifactor: Bool?
-        var isSleepAccount: Bool?
-        var ipAnomaly: Int?
-        var reAuthType: String?
-        var userID: String?
-        var types: [String] = []
-        var accountHint: String?
-    }
-
-    static func reAuthPage(html: String) throws -> Page {
-        let document = try SwiftSoup.parse(html)
-        var page = Page()
-        for script in try document.select("script") {
-            let source = script.data()
-            guard source.contains("reAuthParams") else { continue }
-            page.service = javaScriptString(in: source, key: "service")
-            page.isMultifactor = javaScriptString(in: source, key: "isMultifactor").map { $0 == "true" }
-            page.isSleepAccount = javaScriptString(in: source, key: "isSleepAccount").map { $0 == "1" }
-            page.ipAnomaly = javaScriptString(in: source, key: "ipAnomaly").flatMap { Int($0) }
-                ?? javaScriptLiteral(in: source, key: "ipAnomaly").flatMap { Int($0) }
-            page.reAuthType = javaScriptString(in: source, key: "reAuthType")
-                ?? javaScriptLiteral(in: source, key: "reAuthType").flatMap { Int($0).map(\.description) }
-            page.userID = javaScriptString(in: source, key: "reAuthUserId")
-                ?? javaScriptLiteral(in: source, key: "reAuthUserId").flatMap { Int($0).map(\.description) }
-            break
-        }
-        // Method tabs: `<div class="reauth-tab-item" data-type="3" data-name="短信验证码">`
-        // and "more" items `<a class="reauth-tab-more-item" id="3" data-name="短信验证码">`.
-        var types: [String] = []
-        for element in try document.select("[data-type], .reauth-tab-more-item[id]") {
-            let raw = try element.hasAttr("data-type") ? element.attr("data-type") : element.attr("id")
-            guard (1...3).contains(raw.count), raw.allSatisfy(\.isNumber), !types.contains(raw) else { continue }
-            types.append(raw)
-        }
-        page.types = types
-        // Read-only account display next to the username input, e.g. "张三 138****0000".
-        if let input = try document.getElementById("username"), try input.hasAttr("disabled") {
-            let value = try input.attr("value").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !value.isEmpty { page.accountHint = String(value.prefix(64)) }
-        }
-        return page
-    }
-
-    /// `"key":"value"` for string-valued keys inside the reAuthParams object.
-    static func javaScriptString(in source: String, key: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: #""\#(key)"\s*:\s*"((?:\\.|[^"\\])*)""#) else { return nil }
-        let range = NSRange(source.startIndex..<source.endIndex, in: source)
-        guard let match = regex.firstMatch(in: source, range: range), match.numberOfRanges > 1,
-              let raw = Range(match.range(at: 1), in: source) else { return nil }
-        return javaScriptUnescape(String(source[raw]))
-    }
-
-    /// Unquoted literal such as `"ipAnomaly":0` or `"reAuthType":4`.
-    static func javaScriptLiteral(in source: String, key: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: #""\#(key)"\s*:\s*([^,}\r\n]+)"#) else { return nil }
-        let range = NSRange(source.startIndex..<source.endIndex, in: source)
-        guard let match = regex.firstMatch(in: source, range: range), match.numberOfRanges > 1,
-              let raw = Range(match.range(at: 1), in: source) else { return nil }
-        return String(source[raw]).trimmingCharacters(in: .whitespaces)
-    }
-
-    static func javaScriptUnescape(_ value: String) -> String {
-        guard value.contains("\\") else { return value }
-        var result = ""
-        var iterator = value.makeIterator()
-        while let char = iterator.next() {
-            guard char == "\\" else { result.append(char); continue }
-            switch iterator.next() {
-            case "/": result.append("/")
-            case "\\": result.append("\\")
-            case "\"": result.append("\"")
-            case "n": result.append("\n")
-            case "r": result.append("\r")
-            case "t": result.append("\t")
-            case "u":
-                var hex = ""
-                for _ in 0..<4 { if let digit = iterator.next() { hex.append(digit) } }
-                if let scalar = UInt32(hex, radix: 16), let unicode = Unicode.Scalar(scalar) { result.unicodeScalars.append(unicode) }
-            case .some(let other): result.append(other)
-            case nil: break
-            }
-        }
-        return result
     }
 
     // MARK: - SMS
@@ -327,10 +237,11 @@ public struct AuthServerReAuthService: Sendable {
         let request = try Self.formRequest(path: Self.sendPath,
             fields: ["userName": challenge.userID, "authCodeTypeName": Self.codeTypeName(for: method)],
             referer: Self.viewURL(challenge), ajax: true)
-        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+        let (data, response) = try await AuthServerLoginService.load(request, using: session, limit: 999_999,
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         let http = try AuthServerLoginService.http(response)
-        guard http.url?.host == Self.host, http.url?.path == Self.sendPath, data.count < 1_000_000 else {
+        guard http.url?.host == Self.host, http.url?.path == Self.sendPath else {
             throw AuthServerLoginError.invalidResponse
         }
         return try Self.parseSendResponse(data)
@@ -390,11 +301,12 @@ public struct AuthServerReAuthService: Sendable {
     public func fetchServerTime(for challenge: AuthServerReAuthChallenge, using session: URLSession) async throws -> (serverTime: Date, receivedAt: Date) {
         let request = try Self.formRequest(path: "/authserver/systemTime", fields: [:], referer: Self.viewURL(challenge), ajax: true)
         let started = Date()
-        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host))
+        let (data, response) = try await AuthServerLoginService.load(request, using: session, limit: 99_999,
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host))
         let finished = Date()
         let http = try AuthServerLoginService.http(response)
         guard http.url?.scheme == "https", http.url?.host == Self.host, http.url?.path == "/authserver/systemTime",
-              (http.url?.port ?? 443) == 443, data.count < 100_000,
+              (http.url?.port ?? 443) == 443,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AuthServerLoginError.invalidResponse }
         let text = (object["systemTime"] as? String) ?? ((object["data"] as? [String: Any])?["systemTime"] as? String)
         guard let serverTime = Self.parseServerTime(text, now: finished) else { throw AuthServerLoginError.invalidResponse }
@@ -430,9 +342,10 @@ public struct AuthServerReAuthService: Sendable {
             fields: ["isMultifactor": challenge.isMultifactor ? "true" : "false",
                      "reAuthType": method.rawValue, "service": challenge.service.absoluteString],
             referer: Self.viewURL(challenge), ajax: true)
-        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+        let (data, response) = try await AuthServerLoginService.load(request, using: session, limit: 999_999,
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         let http = try AuthServerLoginService.http(response)
-        guard http.url?.host == Self.host, http.url?.path == Self.switchPath, data.count < 1_000_000 else {
+        guard http.url?.host == Self.host, http.url?.path == Self.switchPath else {
             throw AuthServerLoginError.invalidResponse
         }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let code = object["code"] else {
@@ -508,12 +421,25 @@ public struct AuthServerReAuthService: Sendable {
         try Task.checkCancellation()
         let request = try Self.formRequest(path: Self.otpSendPath, fields: ["showPhoneOrEmail": channel.rawValue],
                                            referer: Self.viewURL(challenge), ajax: true)
-        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
-        let http = try AuthServerLoginService.http(response)
-        let finalised = http.url?.scheme == "https" && http.url?.host == Self.host && http.url?.path == Self.otpSendPath
-            && (http.url?.port ?? 443) == 443 && data.count < 1_000_000
-        guard finalised else { throw OTPBindingError.malformedResponse(httpStatus: http.statusCode) }
-        return try Self.parseOTPBindingSendResponse(data, httpStatus: http.statusCode)
+        var httpStatus: Int?
+        do {
+            let (data, _) = try await HTTPTransport().bounded(
+                request, limit: 999_999, using: session,
+                delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics)
+            ) { response in
+                let http = try AuthServerLoginService.http(response)
+                httpStatus = http.statusCode
+                guard http.url?.scheme == "https", http.url?.host == Self.host, http.url?.path == Self.otpSendPath,
+                      (http.url?.port ?? 443) == 443 else {
+                    throw OTPBindingError.malformedResponse(httpStatus: http.statusCode)
+                }
+            }
+            guard let httpStatus else { throw AuthServerLoginError.invalidResponse }
+            return try Self.parseOTPBindingSendResponse(data, httpStatus: httpStatus)
+        } catch HTTPError.responseTooLarge {
+            guard let httpStatus else { throw AuthServerLoginError.invalidResponse }
+            throw OTPBindingError.malformedResponse(httpStatus: httpStatus)
+        }
     }
 
     static func parseOTPBindingSendResponse(_ data: Data, httpStatus: Int = 200) throws -> OTPBindingCodeReceipt {
@@ -535,10 +461,11 @@ public struct AuthServerReAuthService: Sendable {
         try stillValid()
         let check = try Self.formRequest(path: Self.otpCheckPath, fields: ["checkPhoneCode": code, "showPhoneOrEmail": channel.rawValue],
                                          referer: Self.viewURL(challenge), ajax: true)
-        let (checkData, checkResponse) = try await session.data(for: check, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+        let (checkData, checkResponse) = try await AuthServerLoginService.load(check, using: session, limit: 999_999,
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         let checkHTTP = try AuthServerLoginService.http(checkResponse)
         guard checkHTTP.url?.scheme == "https", checkHTTP.url?.host == Self.host, checkHTTP.url?.path == Self.otpCheckPath,
-              (checkHTTP.url?.port ?? 443) == 443, checkData.count < 1_000_000,
+              (checkHTTP.url?.port ?? 443) == 443,
               let checkObject = try? JSONSerialization.jsonObject(with: checkData) as? [String: Any],
               let errCode = Self.otpBindingStatusCode(checkObject["errCode"]) else { throw AuthServerLoginError.invalidResponse }
         guard errCode == 1, let sign = checkObject["data"] as? String, !sign.isEmpty, sign.utf8.count <= 4_096 else {
@@ -549,10 +476,11 @@ public struct AuthServerReAuthService: Sendable {
         try stillValid()
         let token = try Self.formRequest(path: Self.otpTokenPath, fields: ["otpSign": sign],
                                          referer: Self.viewURL(challenge), ajax: true)
-        let (data, response) = try await session.data(for: token, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+        let (data, response) = try await AuthServerLoginService.load(token, using: session, limit: 3_999_999,
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         let http = try AuthServerLoginService.http(response)
         guard http.url?.scheme == "https", http.url?.host == Self.host, http.url?.path == Self.otpTokenPath,
-              (http.url?.port ?? 443) == 443, data.count < 4_000_000,
+              (http.url?.port ?? 443) == 443,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let code = Self.otpBindingStatusCode(object["code"]) else { throw AuthServerLoginError.invalidResponse }
         guard code == 1, let inner = object["data"] as? [String: Any],
@@ -586,10 +514,11 @@ public struct AuthServerReAuthService: Sendable {
         var fields = Self.submitFields(for: challenge)
         if challenge.currentMethod == .otp { fields["otpCode"] = code } else { fields["dynamicCode"] = code }
         let request = try Self.formRequest(path: Self.submitPath, fields: fields, referer: Self.viewURL(challenge), ajax: true)
-        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+        let (data, response) = try await AuthServerLoginService.load(request, using: session, limit: 999_999,
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         let http = try AuthServerLoginService.http(response)
-        guard http.url?.host == Self.host, http.url?.path == Self.submitPath, data.count < 1_000_000 else {
+        guard http.url?.host == Self.host, http.url?.path == Self.submitPath else {
             throw AuthServerLoginError.invalidResponse
         }
         let code = try Self.submitAnswerCode(data)
@@ -643,7 +572,8 @@ public struct AuthServerReAuthService: Sendable {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
         AuthServerRequestHeaders.apply(to: &request, ajax: false, referer: Self.viewURL(challenge))
-        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+        let (data, response) = try await AuthServerLoginService.load(request, using: session,
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
             data: data, response: response, service: challenge.service, using: session

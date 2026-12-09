@@ -64,6 +64,17 @@ struct HTTPTransportTests {
         }
     }
 
+    @Test func passwordLoginRejectsOversizedForm() async {
+        let session = session(headers: ["Content-Length": "12000001"])
+        defer { session.invalidateAndCancel() }
+        await #expect(throws: AuthServerLoginError.invalidResponse) {
+            try await AuthServerLoginService().prepare(
+                using: session, prepareAutomaticCaptcha: false, diagnostics: nil
+            )
+        }
+        #expect(NetworkProtocol.state.count == 1)
+    }
+
     @Test func personalServicesCapTheirFirstResponseAndKeepAuthenticationErrors() async {
         let headers = ["Content-Length": "12582913"]
         let oversized = session(headers: headers)

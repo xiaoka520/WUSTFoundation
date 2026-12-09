@@ -34,7 +34,7 @@ public struct AuthServerSMSLoginService: Sendable {
         guard let loginURL = url.url else { throw AuthServerLoginError.invalidInput }
         var request = URLRequest(url: loginURL)
         AuthServerRequestHeaders.apply(to: &request, ajax: false)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await AuthServerLoginService.load(request, using: session)
         let http = try AuthServerLoginService.http(response)
         guard http.url == loginURL, data.count < 12_000_000,
               let html = String(data: data, encoding: .utf8) else { throw AuthServerLoginError.invalidResponse }
@@ -44,8 +44,8 @@ public struct AuthServerSMSLoginService: Sendable {
         )
         try Task.checkCancellation()
         let sms = try Self.codeRequest(account: account, loginURL: loginURL)
-        let (sentData, sentResponse) = try await session.data(
-            for: sms, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
+        let (sentData, sentResponse) = try await AuthServerLoginService.load(
+            sms, using: session, limit: 1_000_000, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
         )
         let sentHTTP = try AuthServerLoginService.http(sentResponse)
         guard sentHTTP.url == sms.url else { throw AuthServerLoginError.invalidResponse }
@@ -61,8 +61,8 @@ public struct AuthServerSMSLoginService: Sendable {
         sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil
     ) async throws -> AuthServerSMSLoginResult {
         let request = try Self.submission(code: code, context: context)
-        let (data, response) = try await session.data(
-            for: request, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
+        let (data, response) = try await AuthServerLoginService.load(
+            request, using: session, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
         )
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(

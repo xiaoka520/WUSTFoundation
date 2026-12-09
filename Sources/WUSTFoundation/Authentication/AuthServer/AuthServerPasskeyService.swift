@@ -83,10 +83,18 @@ struct AuthServerPasskeyService {
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json;charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["userId": binding.userID, "id": binding.deviceID])
-        let (bytes, response) = try await session.data(for: request,
-            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: nil))
-        let http = try AuthServerLoginService.http(response)
-        guard http.statusCode == 200, http.url == endpoint, bytes.count < 1_000_000 else {
+        let bytes: Data
+        do {
+            (bytes, _) = try await HTTPTransport().bounded(
+                request, limit: 999_999, using: session,
+                delegate: AuthServerRedirectPolicy(authenticationHost: Self.host)
+            ) { response in
+                let http = try AuthServerLoginService.http(response)
+                guard http.statusCode == 200, http.url == endpoint else {
+                    throw AuthServerPasskeyError.invalidResponse
+                }
+            }
+        } catch HTTPError.responseTooLarge {
             throw AuthServerPasskeyError.invalidResponse
         }
         let context = try Self.parseRequest(bytes)
@@ -95,7 +103,7 @@ struct AuthServerPasskeyService {
         try Task.checkCancellation()
         let submission = try Self.submission(assertion, context: context, fields: fields,
                                               binding: binding, loginURL: preparation.loginURL, userAgent: userAgent)
-        let (data, completed) = try await session.data(for: submission,
+        let (data, completed) = try await AuthServerLoginService.load(submission, using: session,
             delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: nil))
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
             data: data, response: completed, service: preparation.service, using: session

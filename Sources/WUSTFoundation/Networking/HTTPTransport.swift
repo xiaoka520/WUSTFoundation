@@ -41,8 +41,8 @@ struct HTTPTransport: Sendable {
 
     /// `URLSession.bytes(for:)` exposes the body incrementally. `expectedContentLength` can be
     /// absent or wrong, so enforce the limit as bytes arrive as well.
-    func bounded(_ request: URLRequest, limit: Int, using session: URLSession, delegate: URLSessionTaskDelegate,
-                 validateResponse: (URLResponse) throws -> Void) async throws -> (Data, URLResponse) {
+    func bounded(_ request: URLRequest, limit: Int, using session: URLSession, delegate: URLSessionTaskDelegate? = nil,
+                 validateResponse: (URLResponse) throws -> Void = { _ in }) async throws -> (Data, URLResponse) {
         let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
         // Cancel the live task on every early exit, including a rejected redirect.
         defer { bytes.task.cancel() }
