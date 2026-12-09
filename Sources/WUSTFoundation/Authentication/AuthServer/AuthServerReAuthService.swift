@@ -501,6 +501,7 @@ public struct AuthServerReAuthService: Sendable {
     /// service; the JSON answer alone is never enough. `reAuth_failed` means wrong code and the
     /// challenge stays usable; `reAuth_unauthorized` means the challenge is gone.
     public func submit(_ code: String, for challenge: AuthServerReAuthChallenge, using session: URLSession,
+                       trustDevice: Bool = false,
                        sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthOutcome {
         guard !code.isEmpty, code.utf8.count <= 20, code.utf8.allSatisfy({ (48...57).contains($0) }) else {
             throw AuthServerLoginError.invalidInput
@@ -511,7 +512,17 @@ public struct AuthServerReAuthService: Sendable {
             guard code.count == 6, code.utf8.allSatisfy({ (48...57).contains($0) }) else { throw AuthServerLoginError.invalidInput }
         }
         try Task.checkCancellation()
-        var fields = Self.submitFields(for: challenge)
+        if trustDevice {
+            let storage = session.configuration.httpCookieStorage
+            let url = URL(string: "https://auth.wust.edu.cn/")!
+            if storage?.cookies(for: url)?.contains(where: { $0.name == "MULTIFACTOR_BROWSER_FINGERPRINT" }) != true {
+                guard storage != nil else { throw AuthServerLoginError.invalidInput }
+                Self.installDeviceFingerprint(
+                    UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(), using: storage
+                )
+            }
+        }
+        var fields = Self.submitFields(for: challenge, trustDevice: trustDevice)
         if challenge.currentMethod == .otp { fields["otpCode"] = code } else { fields["dynamicCode"] = code }
         let request = try Self.formRequest(path: Self.submitPath, fields: fields, referer: Self.viewURL(challenge), ajax: true)
         let (data, response) = try await AuthServerLoginService.load(request, using: session, limit: 999_999,
@@ -556,10 +567,20 @@ public struct AuthServerReAuthService: Sendable {
         return code
     }
 
-    static func submitFields(for challenge: AuthServerReAuthChallenge) -> [String: String] {
+    static func installDeviceFingerprint(_ identifier: String, using storage: HTTPCookieStorage?) {
+        guard let cookie = HTTPCookie(properties: [
+            .name: "MULTIFACTOR_BROWSER_FINGERPRINT",
+            .value: identifier, .domain: "auth.wust.edu.cn", .path: "/", .secure: "TRUE",
+            .expires: Date().addingTimeInterval(30 * 24 * 60 * 60)
+        ]) else { return }
+        storage?.setCookie(cookie)
+    }
+
+    static func submitFields(for challenge: AuthServerReAuthChallenge, trustDevice: Bool = false) -> [String: String] {
         ["service": challenge.service.absoluteString, "reAuthType": challenge.currentMethod.rawValue,
          "isMultifactor": challenge.isMultifactor ? "true" : "false", "password": "", "dynamicCode": "",
-         "uuid": "", "answer1": "", "answer2": "", "otpCode": ""]
+         "uuid": "", "answer1": "", "answer2": "", "otpCode": "",
+         "skipTmpReAuth": trustDevice ? "true" : "false"]
     }
 
     /// The official page navigates to `/authserver/login?service=<service>` after acceptance.

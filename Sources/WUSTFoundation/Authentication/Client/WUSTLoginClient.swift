@@ -2,6 +2,8 @@ import Foundation
 
 public actor WUSTLoginClient {
     let sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
+    /// Save per account/device and pass back on the next client to reuse its school fingerprint.
+    public nonisolated let deviceIdentifier: String
     let username: String
     let otp: OTPManager
     let automaticOTPSleep: @Sendable (TimeInterval) async throws -> Void
@@ -23,12 +25,17 @@ public actor WUSTLoginClient {
     ///   Default sleeps for real; tests inject an instant sleeper.
     public init(username: String, sessionConfiguration: URLSessionConfiguration = .ephemeral,
                 allowsIPv6: Bool = false,
+                deviceIdentifier: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
                 otpSecretStore: OTPSecretStore = KeychainOTPSecretStore(),
                 sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
                 automaticOTPSleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }) throws {
         guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw WUSTLoginClientError.invalidConfiguration
         }
+        guard deviceIdentifier.utf8.count == 32, deviceIdentifier.utf8.allSatisfy({
+            (48...57).contains($0) || (97...102).contains($0)
+        }) else { throw WUSTLoginClientError.invalidConfiguration }
+        self.deviceIdentifier = deviceIdentifier
         self.sessionDiagnostics = sessionDiagnostics
         self.username = username
         self.otp = OTPManager(store: otpSecretStore, account: username)
@@ -39,7 +46,7 @@ public actor WUSTLoginClient {
         catch { tunnel?.stop(); throw error }
         self.ipv4Tunnel = tunnel
         self.configuration = configuration
-        self.sessions = SessionManager(session: Self.makeSession(configuration: configuration))
+        self.sessions = SessionManager(session: Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier))
     }
 
     deinit {
@@ -55,7 +62,7 @@ public actor WUSTLoginClient {
         version += 1
         authentication.cancelAll()
         let task = cancelOperation()
-        sessions.replace(with: Self.makeSession(configuration: configuration), state: .signedOut)
+        sessions.replace(with: Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier), state: .signedOut)
         if let task { _ = await task.result }
     }
 
@@ -98,10 +105,13 @@ public actor WUSTLoginClient {
         guard version == expectedVersion, !loggingOut else { throw CancellationError() }
     }
 
-    nonisolated static func makeSession(configuration: URLSessionConfiguration) -> URLSession {
+    nonisolated static func makeSession(configuration: URLSessionConfiguration, deviceIdentifier: String? = nil) -> URLSession {
         let copy = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
         copy.httpCookieStorage = URLSessionConfiguration.ephemeral.httpCookieStorage
         copy.urlCache = nil
+        if let deviceIdentifier {
+            AuthServerReAuthService.installDeviceFingerprint(deviceIdentifier, using: copy.httpCookieStorage)
+        }
         return URLSession(configuration: copy)
     }
 }

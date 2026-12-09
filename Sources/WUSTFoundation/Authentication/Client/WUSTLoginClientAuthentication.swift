@@ -74,7 +74,7 @@ extension WUSTLoginClient {
         if let existing = authentication.pendingPasswordPreparation { pending = existing }
         else {
             authentication.clearPendingSMSLogin()
-            let candidate = Self.makeSession(configuration: configuration)
+            let candidate = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
             let task = Task { try await AuthServerLoginService().prepare(using: candidate, diagnostics: diagnostics) }
             pending = AuthenticationCoordinator.PasswordPreparation(id: UUID(), session: candidate, task: task)
             authentication.pendingPasswordPreparation = pending
@@ -106,7 +106,7 @@ extension WUSTLoginClient {
         authentication.clearPendingSMSLogin()
         authentication.clearPendingManualLogin()
         authentication.clearPendingReAuth()
-        let value = ManualSliderCaptchaSession(using: Self.makeSession(configuration: configuration))
+        let value = ManualSliderCaptchaSession(using: Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier))
         authentication.pendingManualLogin = value
         return value
     }
@@ -182,7 +182,7 @@ extension WUSTLoginClient {
         authentication.clearPendingReAuth()
         authentication.clearPendingPasswordPreparation()
         let expectedVersion = version
-        let candidate = Self.makeSession(configuration: configuration)
+        let candidate = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
         var retained = false
         defer { if !retained { candidate.invalidateAndCancel() } }
         let identity = try PasskeyApplicationIdentity(applicationName: applicationName)
@@ -205,7 +205,7 @@ extension WUSTLoginClient {
         let expectedVersion = version
         let pending = authentication.pendingPasswordPreparation
         authentication.pendingPasswordPreparation = nil
-        let candidate = pending?.session ?? Self.makeSession(configuration: configuration)
+        let candidate = pending?.session ?? Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
         var retained = false
         defer { if !retained { candidate.invalidateAndCancel() } }
         let service = AuthServerLoginService()
@@ -316,17 +316,17 @@ extension WUSTLoginClient {
     /// Submits the SMS code. Wrong code throws `AuthServerReAuthError.rejected(.invalidCode)` and
     /// the challenge stays pending for a retry; success continues the original login (CAS
     /// follow-up, business session, account check) and returns `.authenticated`.
-    public func submitReAuthCode(_ code: String) async throws -> WUSTLoginResult {
-        try await run(kind: .login, cancelOnCallerCancellation: true) { try await self.performSubmitReAuth(code: code) }
+    public func submitReAuthCode(_ code: String, trustDevice: Bool = false) async throws -> WUSTLoginResult {
+        try await run(kind: .login, cancelOnCallerCancellation: true) { try await self.performSubmitReAuth(code: code, trustDevice: trustDevice) }
     }
 
-    private func performSubmitReAuth(code: String) async throws -> WUSTLoginResult {
+    private func performSubmitReAuth(code: String, trustDevice: Bool) async throws -> WUSTLoginResult {
         guard let pending = authentication.pendingReAuth else { throw WUSTLoginClientError.verificationNotPending }
         let id = pending.id
         let expectedVersion = version
         let outcome: AuthServerReAuthOutcome
         do {
-            outcome = try await AuthServerReAuthService().submit(code, for: pending.challenge, using: pending.session, sessionDiagnostics: sessionDiagnostics)
+            outcome = try await AuthServerReAuthService().submit(code, for: pending.challenge, using: pending.session, trustDevice: trustDevice, sessionDiagnostics: sessionDiagnostics)
         } catch AuthServerReAuthError.rejected(.invalidCode) {
             try checkActive(expectedVersion)
             // Wrong code: same challenge stays pending so the App can retry.
@@ -381,7 +381,7 @@ extension WUSTLoginClient {
     ) async throws -> WUSTLoginResult {
         authentication.cancelAll()
         let expectedVersion = version
-        let candidate = Self.makeSession(configuration: configuration)
+        let candidate = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
         var prepared = false
         defer { if !prepared { candidate.invalidateAndCancel() } }
         let context = try await AuthServerSMSLoginService().sendCode(
