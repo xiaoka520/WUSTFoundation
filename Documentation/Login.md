@@ -630,3 +630,24 @@ getUserConf 为 2,232,903 字符、code=0、datas 为对象；queryAllDevices �
 官方页面提示操作成功；切换页面重新加载设备列表后，该条消失，另外两条保留。该结果证明官方网页撤销成功，不冒充 App 实机验收。
 当完整设备列表已确认指定 deviceID 不存在时，remove 返回 removed 以允许 App 清理已失效的本机关联，
 不会发送新的删除、登记或验证码请求。分页达到上限而尚未确认列表结束时，不能把未找到当成已撤销。
+
+## 找回密码
+
+每次找回创建一个 `AuthServerPasswordRecovery`。通过 `loadCaptcha()` 取图并交给用户填写，再调用 `identifyAccount(_:captcha:answer:)` 获取学校可用的找回方式。每次刷图都使用新返回的 `Captcha`，一张图只提交一次。
+
+```swift
+let recovery = AuthServerPasswordRecovery()
+let accountCaptcha = try await recovery.loadCaptcha()
+// 用 accountCaptcha.image 显示验证码，等待用户填写。
+let methods = try await recovery.identifyAccount(account, captcha: accountCaptcha, answer: accountAnswer)
+```
+
+- **手机短信** `loadCaptcha()` 获取第二张图片，用户填完后调用 `sendSMS(to:countryCode:captcha:answer:)`。区号默认 `+86`，号码本身无需加区号。收到短信后调用 `verifyCode(_:via: .sms)`。
+- **邮箱** `sendEmail(to:)` 向绑定邮箱发送验证邮件。用户打开邮件中的学校链接，在浏览器完成后续操作。
+- **企业微信** `sendEnterpriseWeChatCode()` 发送验证码，用户填写后调用 `verifyCode(_:via: .enterpriseWeChat)`。
+
+三个发送方法均返回再次发送前应等待的秒数。学校拒绝发送时，`AuthServerPasswordRecoveryError.rejected` 会在服务端提供该信息时附上剩余等待时间。
+
+短信或企业微信验证通过后，可用 `passwordRequirements()` 读取学校当前要求。用户输入并确认新密码后，调用 `resetPassword(to:confirmation:)`。重置成功后请重新登录。
+
+如果返回的方式为空，由宿主 App 提示用户前往学校官方找回页 `AuthServerPasswordRecovery.website`。
