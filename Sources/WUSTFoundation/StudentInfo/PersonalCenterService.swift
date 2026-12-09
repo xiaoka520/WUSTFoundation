@@ -26,6 +26,7 @@ public struct PersonalCenterService: Sendable {
     private static let page = URL(string: "https://auth.wust.edu.cn/personalInfo/personalMobile/index.html")!
     private static let profile = URL(string: "https://auth.wust.edu.cn/personalInfo/personalInfo/mobile/queryPersonalInfo")!
     private static let photo = URL(string: "https://auth.wust.edu.cn/authserver/identityQrCode/getExIdentityQrCodePhoto.htl")!
+    private static let maximumResponseBytes = 12 * 1024 * 1024
     public init() {}
 
     public func fetchNickname(using session: URLSession) async throws -> String? {
@@ -74,15 +75,22 @@ public struct PersonalCenterService: Sendable {
             form.queryItems = [URLQueryItem(name: "sceneWid", value: sceneID)]
             request.httpBody = Data((form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
         }
-        let (data, response) = try await session.data(for: request, delegate: PersonalCenterRedirectPolicy())
-        try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse, let final = http.url else { throw PersonalCenterError.invalidResponse }
-        if http.statusCode == 401 || http.statusCode == 403 || (300..<400).contains(http.statusCode) || final.path == "/authserver/login" {
-            throw PersonalCenterError.authenticationRequired
+        do {
+            let (data, _) = try await HTTPTransport().bounded(
+                request, limit: Self.maximumResponseBytes, using: session, delegate: PersonalCenterRedirectPolicy()
+            ) { response in
+                guard let http = response as? HTTPURLResponse, let final = http.url else { throw PersonalCenterError.invalidResponse }
+                if http.statusCode == 401 || http.statusCode == 403 || (300..<400).contains(http.statusCode) || final.path == "/authserver/login" {
+                    throw PersonalCenterError.authenticationRequired
+                }
+                guard http.statusCode == 200 else { throw PersonalCenterError.unexpectedStatusCode(http.statusCode) }
+                guard Self.allowed(final), final.path == url.path else { throw PersonalCenterError.invalidResponse }
+            }
+            try Task.checkCancellation()
+            return data
+        } catch HTTPError.responseTooLarge {
+            throw PersonalCenterError.invalidResponse
         }
-        guard http.statusCode == 200 else { throw PersonalCenterError.unexpectedStatusCode(http.statusCode) }
-        guard Self.allowed(final), final.path == url.path, data.count <= 12 * 1024 * 1024 else { throw PersonalCenterError.invalidResponse }
-        return data
     }
 
     static func allowed(_ url: URL) -> Bool {

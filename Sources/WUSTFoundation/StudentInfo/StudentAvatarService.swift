@@ -13,6 +13,7 @@ public enum StudentAvatarError: Error, Equatable, Sendable {
 public struct StudentAvatarService: Sendable {
     private static let pageURL = URL(string: "https://auth.wust.edu.cn/personalInfo/personCenter/index.html")!
     private static let maximumImageBytes = 8 * 1024 * 1024
+    private static let maximumResponseBytes = 12 * 1024 * 1024
 
     public init() {}
 
@@ -20,12 +21,7 @@ public struct StudentAvatarService: Sendable {
         var pageRequest = URLRequest(url: Self.pageURL)
         pageRequest.cachePolicy = .reloadIgnoringLocalCacheData
         pageRequest.timeoutInterval = 30
-        let (_, pageResponse) = try await session.data(for: pageRequest, delegate: AvatarRedirectPolicy())
-        try Task.checkCancellation()
-        let pageHTTP = try Self.response(pageResponse)
-        guard pageHTTP.url?.path == Self.pageURL.path else {
-            throw StudentAvatarError.authenticationRequired
-        }
+        _ = try await load(pageRequest, using: session)
 
         var components = URLComponents(string: "https://auth.wust.edu.cn/personalInfo/UserData/user/queryUserData")!
         components.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
@@ -38,15 +34,26 @@ public struct StudentAvatarService: Sendable {
             .first(where: { $0.name == "REFERERCE_TOKEN" })?.value {
             request.setValue(token, forHTTPHeaderField: "refererToken")
         }
-        let (data, response) = try await session.data(for: request, delegate: AvatarRedirectPolicy())
-        try Task.checkCancellation()
-        let http = try Self.response(response)
-        guard http.url?.path == url.path else { throw StudentAvatarError.authenticationRequired }
-        guard data.count <= 12 * 1024 * 1024 else { throw StudentAvatarError.imageTooLarge }
-        guard http.mimeType?.lowercased() == "application/json" else {
-            throw StudentAvatarError.invalidResponse
-        }
+        let data = try await load(request, requiresJSON: true, using: session)
         return try Self.avatar(from: data)
+    }
+
+    private func load(_ request: URLRequest, requiresJSON: Bool = false, using session: URLSession) async throws -> Data {
+        do {
+            let (data, _) = try await HTTPTransport().bounded(
+                request, limit: Self.maximumResponseBytes, using: session, delegate: AvatarRedirectPolicy()
+            ) { response in
+                let http = try Self.response(response)
+                guard http.url?.path == request.url?.path else { throw StudentAvatarError.authenticationRequired }
+                if requiresJSON, http.mimeType?.lowercased() != "application/json" {
+                    throw StudentAvatarError.invalidResponse
+                }
+            }
+            try Task.checkCancellation()
+            return data
+        } catch HTTPError.responseTooLarge {
+            throw StudentAvatarError.imageTooLarge
+        }
     }
 
     static func avatar(from response: Data) throws -> Data? {
