@@ -1,45 +1,40 @@
 # WUSTFoundation
 
-面向 Apple 平台的武汉科技大学基础接口 Swift Package
+面向 Apple 平台的武汉科技大学 Swift Package，提供统一身份认证、本科教务、校园服务及胖乖生活接口。
 
-各功能的运行验收状态见对应文档，代码接入不代表全部场景已验收
-支持 iOS 15+、macOS 15+、visionOS 1+。
+支持 iOS 15+、macOS 15+、visionOS 1+，构建需要 Swift 6.4 或更新版本。首次接入可参考 [开发者接入指南](Documentation/Manual.md)。
 
-- App 接入与登录状态处理：[登录文档](Documentation/Login.md)
-- 物联网设备处理 [文档](Documentation/LaundryLogin.md)
-- 设备扫码、模式选择与支付启动接入：[扫码设备接入](Documentation/LaundryDeviceStart.md)
-- 课表接入与查询流程：[课表接入](Documentation/Timetable.md)
-- 教学周与日期范围：[教学周接入](Documentation/TeachingCalendar.md)
-- 图书馆只读接入：[图书馆接入](Documentation/Library.md)
-- 学校通知、纯文本正文与返回示例：[通知接入](Documentation/Notices.md)
-- 培养方案、纯文本与合并表格：[培养方案接入](Documentation/TrainingPlan.md)
-- 课程成绩筛选、返回字段与示例：[成绩接入](Documentation/Grades.md)
-- 考试安排、分类列表与日期时间：[考试安排接入](Documentation/Exams.md)
-- 毕业学分进度、历史统计及修读明细：[学分完成情况接入](Documentation/CreditProgress.md)
-- 第二课堂成绩单与零要求过滤 [接入文档](Documentation/SecondClass.md)
-- watchOS 后续能力与跨设备凭据方案：[watchOS 规划](Documentation/WatchOSPlan.md)（规划中，尚未声明支持）
-- 交互演示：`swift run WUSTDemo`
-- 本地合成协议回归：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
+## 功能支持
 
-App 负责界面和凭据存储策略；包负责认证协议、会话复用与恢复。Demo 提供按账号保存 TGT 的 Keychain 适配示例。
+| 功能 | 支持范围 | 接入文档 |
+| --- | --- | --- |
+| 统一身份认证 | 密码登录（自动或手动滑块）、手机短信登录、官方网页登录。支持校外短信、企业微信和 OTP 安全令牌二次验证，OTP 可使用本机或 iCloud 钥匙串 | [登录与会话](Documentation/Login.md) |
+| 学校通行密钥 | 登记、登录和移除，支持系统用户验证及可选 iCloud 钥匙串同步的软件凭据 | [通行密钥](Documentation/Login.md#通行密钥学校生物识别登录) |
+| 学校与教务会话 | 按账号隔离会话，按需恢复教务会话。教务暂不可用时，可继续使用已认证的独立校园服务 | [登录与会话](Documentation/Login.md) |
+| 学生资料与身份码 | 本科生基本信息、头像、个人中心昵称和学校身份二维码。身份码提供场景及过期时间 | [学生信息](Documentation/Manual.md#51-学生基本信息)、[昵称与身份码](Documentation/PersonalCenter.md) |
+| 本科课表与教学周 | 学期选择、课程安排、按周筛选、教室编号转换、教学周与日期范围校准 | [课表](Documentation/Timetable.md)、[教学周](Documentation/TeachingCalendar.md) |
+| 本科成绩与考试 | 课程成绩筛选、统一安排考试和自主申请考试查询。已有真实查询记录 | [成绩](Documentation/Grades.md)、[考试安排](Documentation/Exams.md) |
+| 本科培养方案与学分 | 培养方案正文和合并表格、毕业学分进度、历史统计与修读明细 | [培养方案](Documentation/TrainingPlan.md)、[学分完成情况](Documentation/CreditProgress.md) |
+| 第二课堂 | 成绩单、分类学分要求、已获学分和评价。已有真实查询记录 | [第二课堂成绩单](Documentation/SecondClass.md) |
+| 学校通知 | 校园、教务、学工、科研、研究生院五个通知源，支持分页、详情纯文本和 PDF 附件 | [学校通知](Documentation/Notices.md) |
+| 图书馆 | 只读查询借阅、即将到期、滞纳金、请求与书单，按需尝试 CAS 会话恢复 | [图书馆](Documentation/Library.md) |
+| 校车 | 查询门户校车时刻表，按需尝试恢复门户会话 | [校车时刻表](Documentation/CampusShuttle.md) |
+| 胖乖生活登录与洗衣查询 | 短信或官方网页登录、凭据复用、门店和空闲洗衣机查询、使用中订单与剩余时间 | [胖乖生活登录与洗衣查询](Documentation/LaundryLogin.md) |
+| 胖乖设备扫码与洗衣下单 | 解析设备二维码、读取详情和模式、创建洗衣订单、准备一卡通预支付、查询订单状态 | [扫码与支付接入](Documentation/LaundryDeviceStart.md) |
+| 胖乖热水与饮水 | 沐浴热水器与饮水机解锁，饮水状态查询和结束用水，沐浴热水后付费订单和一卡通收银台接入 | [设备服务](Sources/WUSTFoundation/Laundry/ShowerUnlockService.swift)、[热水后付费](Documentation/ShowerPayment.md) |
 
-## TODO
-- [x] 登录闭环
-- [x] 学生信息解析
-- [x] 课表解析
-- [x] 学校新闻解析
-- [ ] 一卡通余额查询
-- [ ] 宿舍照明/空调电费查询
-- [x] 课程成绩查询（筛选、解析、会话接入与 Demo 已写入；实测通过）
-- [x] 培养方案解析（说明正文、合并表格、会话接入）
-- [x] 学分完成情况（毕业学分进度、历史统计与修读明细）
-- [x] 考试安排查询（双表解析、日期时间、会话接入与 Demo 已写入；实测通过）
-- [x] 第二课堂成绩单（分类学分要求、已获学分、总学分与评价；实测通过）
-- [ ] 研究生支持
-- [ ] watchOS核心功能支持
-- [ ] 学校日历解析
-- [x] 空闲洗衣机获取
-- [x] 使用中洗衣机剩余时间查询（订单分页、预计结束时间和倒计时快照）
-- [x] 设备二维码解析、模式查询与下单预支付（协议和 Demo 已接入；真实支付、设备运行待验收）
-- [ ] 洗衣机解析
-- [ ] 饮水机解析
+个人中心已在官方网页核对，原生完整链路仍待验收。图书馆真实账号静默换票与借阅、校车真实门户会话、胖乖实际支付与设备运行仍待验收。
+
+## 待支持
+
+- 一卡通余额、宿舍照明与空调电费查询
+- 研究生教务、学校日历与调休安排
+- [watchOS 核心功能](Documentation/WatchOSPlan.md)
+
+## 演示与测试
+
+- `swift run WUSTDemo` 运行学校登录及校园业务命令行演示。
+- `swift run WUSTLaundryDemo` 运行胖乖生活命令行演示。
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test` 运行本地回归测试。
+
+宿主 App 负责界面、相机、支付交互及凭据存储策略。包负责认证协议、会话管理和业务数据解析。
