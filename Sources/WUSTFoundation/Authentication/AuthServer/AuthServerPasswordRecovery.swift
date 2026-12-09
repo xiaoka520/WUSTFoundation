@@ -35,11 +35,12 @@ public actor AuthServerPasswordRecovery {
     private var step = Step.account
     private var busy = false
     private var captchaID: String?
-    private var fields: [String: Any] = [
+    private static let initialFields = [
         "accountId": "", "loginNo": "", "cellphone": "", "email": "", "hideCellphone": "",
         "hideEmail": "", "captchaId": "", "captcha": "", "code": "", "type": "cellphone",
         "password": "", "confirmPassword": "", "sign": ""
     ]
+    private var fields: [String: Any] = initialFields
     private var methods: [AuthServerPasswordRecoveryMethod] = []
     private var pendingMethod: AuthServerPasswordRecoveryMethod?
     private var publicKey: SecKey?
@@ -114,7 +115,7 @@ public actor AuthServerPasswordRecovery {
         return try await sendCode(.sms, contact: country + "-" + phoneNumber, captcha: captcha, answer: answer)
     }
 
-    /// The recipient follows the school's verification link in a browser to set a new password.
+    /// The recipient can open the school's link in a browser or pass it to a new recovery transaction.
     @discardableResult
     public func sendEmail(to address: String) async throws -> Int {
         let parts = address.split(separator: "@", omittingEmptySubsequences: false)
@@ -123,6 +124,30 @@ public actor AuthServerPasswordRecovery {
             throw AuthServerPasswordRecoveryError.invalidInput
         }
         return try await sendCode(.email, contact: address)
+    }
+
+    /// Verifies the link from the school email and returns the account confirmed by the school.
+    /// Call on a new transaction, which lets the link be opened after restarting the app.
+    public func verifyEmailLink(_ link: URL) async throws -> String {
+        guard step == .account else { throw AuthServerPasswordRecoveryError.invalidStep }
+        let parameters = try Self.emailLinkParameters(link)
+        try beginOperation()
+        defer { busy = false }
+
+        var submission = Self.initialFields
+        submission["type"] = AuthServerPasswordRecoveryMethod.email.rawValue
+        submission["sign"] = parameters.sign
+        submission["code"] = parameters.code
+        submission["service"] = Self.encodedService
+        let result = try await post("passwordRetrieve/resetLink", submission)
+        guard let account = result.fields["loginNo"] as? String, !account.isEmpty else {
+            throw AuthServerPasswordRecoveryError.invalidResponse
+        }
+
+        fields = (submission as [String: Any]).merging(result.fields, uniquingKeysWith: { _, new in new })
+        captchaID = nil
+        step = .password
+        return account
     }
 
     @discardableResult
@@ -321,6 +346,23 @@ public actor AuthServerPasswordRecovery {
 }
 
 private extension AuthServerPasswordRecovery {
+    static func emailLinkParameters(_ link: URL) throws -> (sign: String, code: String) {
+        guard link.scheme == "https", link.host == website.host, link.port == nil || link.port == 443,
+              link.user == nil, link.password == nil, link.path == website.path,
+              let fragment = URLComponents(url: link, resolvingAgainstBaseURL: false)?.percentEncodedFragment,
+              fragment.hasPrefix("/?"),
+              let items = URLComponents(string: fragment)?.queryItems else {
+            throw AuthServerPasswordRecoveryError.invalidInput
+        }
+        let parts = Dictionary(grouping: items, by: \.name)
+        guard parts["type"]?.count == 1, parts["type"]?.first?.value == AuthServerPasswordRecoveryMethod.email.rawValue,
+              parts["sign"]?.count == 1, let sign = parts["sign"]?.first?.value, !sign.isEmpty,
+              parts["code"]?.count == 1, let code = parts["code"]?.first?.value, !code.isEmpty else {
+            throw AuthServerPasswordRecoveryError.invalidInput
+        }
+        return (sign, code)
+    }
+
     struct Response {
         let payload: Any?
         let fields: [String: Any]

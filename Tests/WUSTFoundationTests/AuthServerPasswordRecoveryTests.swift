@@ -36,6 +36,29 @@ struct AuthServerPasswordRecoveryTests {
         try await finish(weChat, via: .enterpriseWeChat)
     }
 
+    @Test func emailLinkCanResumeInANewTransaction() async throws {
+        let recovery = makeRecovery()
+        let root = AuthServerPasswordRecovery.website.absoluteString
+        let route = "?type=email&sign=mail%2Bsign%3D&code=mail-code"
+        let foreign = try #require(URL(string: "https://not-wust.invalid/#/" + route))
+        let ambiguous = try #require(URL(string: root + route + "&code=other"))
+        for link in [foreign, ambiguous] {
+            await #expect(throws: AuthServerPasswordRecoveryError.invalidInput) {
+                try await recovery.verifyEmailLink(link)
+            }
+        }
+        let rejected = try #require(URL(string: root + "?type=email&sign=mail%2Bsign%3D&code=expired"))
+        await #expect(throws: AuthServerPasswordRecoveryError.rejected(
+            code: "expired", message: nil, retryAfterSeconds: nil
+        )) {
+            try await recovery.verifyEmailLink(rejected)
+        }
+        let valid = try #require(URL(string: root + route))
+        #expect(try await recovery.verifyEmailLink(valid) == "fixture")
+        #expect(try await recovery.passwordRequirements() == ["至少八位"])
+        try await recovery.resetPassword(to: "Fixture123!", confirmation: "Fixture123!")
+    }
+
     private func identify(_ recovery: AuthServerPasswordRecovery) async throws -> AuthServerPasswordRecovery.Captcha {
         let image = try await recovery.loadCaptcha()
         #expect(image.image == Data([0xff, 0xd8, 0xff]))
@@ -120,6 +143,12 @@ private final class PasswordRecoveryProtocol: URLProtocol, @unchecked Sendable {
             if body["type"] as? String == "cellphone" { try expectCiphertext(body["cellphone"]) }
             guard body["code"] as? String == "012345" else { return ["code": "bad-code"] }
             return ["code": "0", "datas": #"{"sign":"verified"}"#]
+        case "/retrieve-password/passwordRetrieve/resetLink":
+            #expect(body["type"] as? String == "email")
+            #expect(body["sign"] as? String == "mail+sign=")
+            #expect(body["loginNo"] as? String == "")
+            guard body["code"] as? String == "mail-code" else { return ["code": "expired"] }
+            return ["code": "0", "datas": #"{"loginNo":"fixture","sign":"verified"}"#]
         case "/retrieve-password/realPersonAuth/getRealPersonEnable":
             return ["code": "0", "datas": false]
         case "/retrieve-password/getAllPwdRules":
