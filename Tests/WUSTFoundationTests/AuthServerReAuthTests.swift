@@ -320,3 +320,12 @@ struct AuthServerReAuthTests {
         }
     }
 }
+
+@Test func reAuthPageDecodesAdjacentUnicodeEscapes() throws {
+    let html = #"""
+        <script>var reAuthParams = {"reAuthUserId":"user\uD83D\uDE00\u4E2D", "service":"https:\/\/example.invalid\/"};</script>
+        """#
+    let page = try AuthServerReAuthPageParser.parse(html: html)
+    #expect(page.userID == "user😀中")
+    #expect(page.service == "https://example.invalid/")
+}

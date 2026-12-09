@@ -291,13 +291,11 @@ public actor AuthServerPasskeyRegistration {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("https://auth.wust.edu.cn/authserver/login", forHTTPHeaderField: "Referer")
         lastRequestPath = "/authserver/bfp/info"
-        let (data, response) = try await session.data(for: request, delegate: PasskeyRegistrationRedirectPolicy())
-        try await checkActive()
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.url?.host == endpoint.host, http.url?.path == endpoint.path else {
-            throw PasskeyRegistrationError.authenticationRequired
+        let (data, http) = try await loadResponse(request, limit: 1_000_000) { http in
+            guard http.statusCode == 200, http.url?.host == endpoint.host, http.url?.path == endpoint.path else {
+                throw PasskeyRegistrationError.authenticationRequired
+            }
         }
-        guard data.count <= 1_000_000 else { throw PasskeyRegistrationError.invalidResponse }
         if !data.isEmpty, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["code"] != nil {
             try Self.requireSuccess(object)
         }
@@ -474,21 +472,38 @@ public actor AuthServerPasskeyRegistration {
             request.httpBody = try JSONSerialization.data(withJSONObject: fields)
         }
         lastRequestPath = path ?? "/personCenter/index.html"
-        let (data, response) = try await session.data(for: request, delegate: PasskeyRegistrationRedirectPolicy())
-        try await checkActive()
-        guard let http = response as? HTTPURLResponse, let final = http.url else { throw PasskeyRegistrationError.invalidResponse }
-        guard PersonalCenterService.allowed(final), http.statusCode == 200, final.path == url.path else {
-            if http.statusCode == 401 || http.statusCode == 403 || (300..<400).contains(http.statusCode) || final.path.hasPrefix("/authserver/") {
-                throw PasskeyRegistrationError.authenticationRequired
-            }
-            throw PasskeyRegistrationError.invalidResponse
-        }
         // getUserConf embeds image/configuration data: the live official response is about
         // 2.23 MB. Keep ordinary device/verification responses on the smaller bound.
         let byteLimit = image ? 2_000_000 : (path == "/common/getUserConf" ? 8_000_000 : 1_000_000)
-        guard data.count <= byteLimit else { throw PasskeyRegistrationError.invalidResponse }
-        if image, http.mimeType?.hasPrefix("image/") != true { throw PasskeyRegistrationError.invalidResponse }
+        let (data, _) = try await loadResponse(request, limit: byteLimit) { http in
+            guard let final = http.url else { throw PasskeyRegistrationError.invalidResponse }
+            guard PersonalCenterService.allowed(final), http.statusCode == 200, final.path == url.path else {
+                if http.statusCode == 401 || http.statusCode == 403 || (300..<400).contains(http.statusCode) || final.path.hasPrefix("/authserver/") {
+                    throw PasskeyRegistrationError.authenticationRequired
+                }
+                throw PasskeyRegistrationError.invalidResponse
+            }
+            if image, http.mimeType?.hasPrefix("image/") != true { throw PasskeyRegistrationError.invalidResponse }
+        }
         return data
+    }
+
+    private func loadResponse(
+        _ request: URLRequest, limit: Int, validate: (HTTPURLResponse) throws -> Void
+    ) async throws -> (Data, HTTPURLResponse) {
+        do {
+            let (data, response) = try await HTTPTransport().bounded(
+                request, limit: limit, using: session, delegate: PasskeyRegistrationRedirectPolicy()
+            ) { response in
+                guard let http = response as? HTTPURLResponse else { throw PasskeyRegistrationError.invalidResponse }
+                try validate(http)
+            }
+            try await checkActive()
+            guard let http = response as? HTTPURLResponse else { throw PasskeyRegistrationError.invalidResponse }
+            return (data, http)
+        } catch HTTPError.responseTooLarge {
+            throw PasskeyRegistrationError.invalidResponse
+        }
     }
 
     private static func validateCreationOptions(_ options: [String: Any]) throws {

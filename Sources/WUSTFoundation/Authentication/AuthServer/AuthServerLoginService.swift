@@ -82,7 +82,7 @@ public struct AuthServerLoginService: Sendable {
         var initialRequest = URLRequest(url: loginURL)
         AuthServerRequestHeaders.apply(to: &initialRequest, ajax: false)
         diagnostics?(.requestProfile(name: "Safari-compatible/18.0"))
-        let (data, response) = try await session.data(for: initialRequest)
+        let (data, response) = try await Self.load(initialRequest, using: session)
         let initial = try Self.http(response)
         diagnostics?(.httpResponse(endpoint: "login", status: initial.statusCode,
                                    expectedHost: initial.url?.host == loginURL.host,
@@ -125,8 +125,8 @@ public struct AuthServerLoginService: Sendable {
             using: session, maxAttempts: maxSliderAttempts, prepared: value.captcha, diagnostics: diagnostics
         )
         try Task.checkCancellation()
-        let (data, completedResponse) = try await session.data(
-            for: submission, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
+        let (data, completedResponse) = try await Self.load(
+            submission, using: session, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
         )
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completedResponse, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
@@ -143,7 +143,7 @@ public struct AuthServerLoginService: Sendable {
         guard let loginURL = components.url else { throw AuthServerLoginError.invalidInput }
         var initialRequest = URLRequest(url: loginURL)
         AuthServerRequestHeaders.apply(to: &initialRequest, ajax: false)
-        let (data, response) = try await session.data(for: initialRequest)
+        let (data, response) = try await Self.load(initialRequest, using: session)
         let initial = try Self.http(response)
         try AuthServerNavigation.checkGateway(data: data, url: initial.url)
         if initial.url?.host == service.host {
@@ -169,13 +169,24 @@ public struct AuthServerLoginService: Sendable {
         try Task.checkCancellation()
         guard let html = preparation.html else { return .completed }
         let request = try Self.submission(html: html, loginURL: preparation.loginURL, username: username, password: password)
-        let (data, response) = try await session.data(for: request,
+        let (data, response) = try await Self.load(request, using: session,
             delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
             data: data, response: response, service: preparation.service, using: session
         ) { return .completed }
         return try AuthServerPasswordResponse.resolve(data: data, response: response, loginURL: preparation.loginURL, service: preparation.service)
+    }
+
+    static func load(
+        _ request: URLRequest, using session: URLSession, limit: Int = 12_000_000,
+        delegate: URLSessionTaskDelegate? = nil
+    ) async throws -> (Data, URLResponse) {
+        do {
+            return try await HTTPTransport().bounded(request, limit: limit, using: session, delegate: delegate)
+        } catch HTTPError.responseTooLarge {
+            throw AuthServerLoginError.invalidResponse
+        }
     }
 
     static func submission(html: String, loginURL: URL, username: String, password: String) throws -> URLRequest {
