@@ -16,7 +16,9 @@ struct HTTPTransport: Sendable {
                 // A size limit is enforced while the body streams in, so an oversized or
                 // lying server is cut off instead of buffered whole and rejected afterwards.
                 if let limit = maximumResponseBytes {
-                    result = try await bounded(request, limit: limit, gate: gate, using: session)
+                    result = try await bounded(request, limit: limit, using: session, delegate: gate) { _ in
+                        try gate.checkRefused()
+                    }
                 } else {
                     result = try await session.data(for: request, delegate: gate)
                 }
@@ -39,12 +41,13 @@ struct HTTPTransport: Sendable {
 
     /// `URLSession.bytes(for:)` exposes the body incrementally. `expectedContentLength` can be
     /// absent or wrong, so enforce the limit as bytes arrive as well.
-    private func bounded(_ request: URLRequest, limit: Int, gate: HTTPRedirectGate,
-                         using session: URLSession) async throws -> (Data, URLResponse) {
-        let (bytes, response) = try await session.bytes(for: request, delegate: gate)
+    func bounded(_ request: URLRequest, limit: Int, using session: URLSession, delegate: URLSessionTaskDelegate,
+                 validateResponse: (URLResponse) throws -> Void) async throws -> (Data, URLResponse) {
+        let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
         // Cancel the live task on every early exit, including a rejected redirect.
         defer { bytes.task.cancel() }
-        try gate.checkRefused()
+        try Task.checkCancellation()
+        try validateResponse(response)
         if response.expectedContentLength > Int64(limit) { throw HTTPError.responseTooLarge }
         var data = Data()
         data.reserveCapacity(Int(min(max(response.expectedContentLength, 0), Int64(limit))))

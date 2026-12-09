@@ -4,8 +4,9 @@ import Testing
 
 @Suite(.serialized)
 struct HTTPTransportTests {
-    private func session(failures: Int = 0, status: Int = 200, redirect: URL? = nil) -> URLSession {
-        NetworkProtocol.state.reset(failures: failures, status: status, redirect: redirect)
+    private func session(failures: Int = 0, status: Int = 200, redirect: URL? = nil,
+                         headers: [String: String]? = nil) -> URLSession {
+        NetworkProtocol.state.reset(failures: failures, status: status, redirect: redirect, headers: headers)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [NetworkProtocol.self]
         return URLSession(configuration: config)
@@ -61,6 +62,29 @@ struct HTTPTransportTests {
         await #expect(throws: HTTPError.responseTooLarge) {
             try await HTTPTransport().send(request, using: session, maximumResponseBytes: 2)
         }
+    }
+
+    @Test func personalServicesCapTheirFirstResponseAndKeepAuthenticationErrors() async {
+        let headers = ["Content-Length": "12582913"]
+        let oversized = session(headers: headers)
+        defer { oversized.invalidateAndCancel() }
+        await #expect(throws: StudentAvatarError.imageTooLarge) {
+            try await StudentAvatarService().fetchAvatar(using: oversized)
+        }
+        await #expect(throws: PersonalCenterError.invalidResponse) {
+            try await PersonalCenterService().fetchNickname(using: oversized)
+        }
+        #expect(NetworkProtocol.state.count == 2)
+
+        let expired = session(status: 401, headers: headers)
+        defer { expired.invalidateAndCancel() }
+        await #expect(throws: StudentAvatarError.authenticationRequired) {
+            try await StudentAvatarService().fetchAvatar(using: expired)
+        }
+        await #expect(throws: PersonalCenterError.authenticationRequired) {
+            try await PersonalCenterService().fetchNickname(using: expired)
+        }
+        #expect(NetworkProtocol.state.count == 2)
     }
 
     @Test func rejectReturnsOriginalRedirectWithoutMarkingAFailure() throws {
@@ -140,7 +164,7 @@ private final class NetworkProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
         } else {
             let url = result.redirect ?? request.url!
-            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: result.status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: result.status, httpVersion: nil, headerFields: result.headers)!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data("body".utf8))
             client?.urlProtocolDidFinishLoading(self)
         }
@@ -151,21 +175,23 @@ private final class NetworkProtocol: URLProtocol, @unchecked Sendable {
         private var status = 200
         private var requests = 0
         private var redirect: URL?
+        private var headers: [String: String]?
         var count: Int { lock.withLock { requests } }
 
-        func reset(failures: Int, status: Int, redirect: URL?) {
+        func reset(failures: Int, status: Int, redirect: URL?, headers: [String: String]?) {
             lock.withLock {
                 self.failures = failures
                 self.status = status
                 self.redirect = redirect
+                self.headers = headers
                 requests = 0
             }
         }
 
-        func next() -> (fail: Bool, status: Int, redirect: URL?) {
+        func next() -> (fail: Bool, status: Int, redirect: URL?, headers: [String: String]?) {
             lock.withLock {
                 requests += 1
-                return (requests <= failures, status, requests == 1 ? redirect : nil)
+                return (requests <= failures, status, requests == 1 ? redirect : nil, headers)
             }
         }
     }
