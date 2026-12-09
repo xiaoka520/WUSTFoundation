@@ -226,8 +226,36 @@ struct AuthServerReAuthTests {
         let submitIndex = after.firstIndex(of: "POST /authserver/reAuthCheck/reAuthSubmit.do")!
         #expect(after.lastIndex(of: "GET /authserver/login")! > submitIndex)
         let expected = ["service": "https://bkjx.wust.edu.cn/jsxsd/", "reAuthType": "3", "isMultifactor": "true",
-                        "password": "", "dynamicCode": "123456", "uuid": "", "answer1": "", "answer2": "", "otpCode": ""]
+                        "password": "", "dynamicCode": "123456", "uuid": "", "answer1": "", "answer2": "", "otpCode": "", "skipTmpReAuth": "false"]
         #expect(ReAuthServer.shared.body("/authserver/reAuthCheck/reAuthSubmit.do") == expected)
+    }
+
+    @Test func trustDeviceIsExplicitForEachSubmission() async throws {
+        for trust in [false, true] {
+            ReAuthServer.shared.reset()
+            let client = try reAuthClient()
+            _ = try await reachChallenge(client)
+            ReAuthServer.shared.setSubmitCode("reAuth_failed")
+            do { _ = try await client.submitReAuthCode("123456", trustDevice: trust) }
+            catch AuthServerReAuthError.rejected(.invalidCode) {}
+            #expect(ReAuthServer.shared.body("/authserver/reAuthCheck/reAuthSubmit.do")?["skipTmpReAuth"] == (trust ? "true" : "false"))
+        }
+    }
+
+    @Test func fingerprintIsStableAndIsolatedAcrossClientSessions() throws {
+        let identifier = "0123456789abcdef0123456789abcdef"
+        let config = URLSessionConfiguration.ephemeral
+        let first = WUSTLoginClient.makeSession(configuration: config, deviceIdentifier: identifier)
+        let second = WUSTLoginClient.makeSession(configuration: config, deviceIdentifier: identifier)
+        defer { first.invalidateAndCancel(); second.invalidateAndCancel() }
+        let url = URL(string: "https://auth.wust.edu.cn/")!
+        #expect(first.configuration.httpCookieStorage?.cookies(for: url)?.first(where: {
+            $0.name == "MULTIFACTOR_BROWSER_FINGERPRINT"
+        })?.value == identifier)
+        first.configuration.httpCookieStorage?.removeCookies(since: .distantPast)
+        #expect(second.configuration.httpCookieStorage?.cookies(for: url)?.first(where: {
+            $0.name == "MULTIFACTOR_BROWSER_FINGERPRINT"
+        })?.value == identifier)
     }
 
     @Test func automaticOTPRetriesAtMostThreeTimesWithinTwoSeconds() async throws {

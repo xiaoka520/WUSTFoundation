@@ -49,7 +49,7 @@ extension WUSTLoginClient {
     func validateUndergraduateWebSession(_ cookies: [HTTPCookie],
                                                  requiringPendingReAuthID requiredID: UUID? = nil) async throws -> WUSTLoginResult {
         let expectedVersion = version
-        let candidate = Self.makeSession(configuration: configuration)
+        let candidate = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
         var accepted = false
         defer { if !accepted { candidate.invalidateAndCancel() } }
         let auth = UndergraduateAuthService()
@@ -94,7 +94,7 @@ extension WUSTLoginClient {
         let login = URL(string: "https://auth.wust.edu.cn/authserver/login")!
         let personalCenter = URL(string: "https://auth.wust.edu.cn/personalInfo/personalMobile/index.html")!
         let storage = session.configuration.httpCookieStorage
-        return [login, personalCenter].contains { storage?.cookies(for: $0)?.isEmpty == false }
+        return [login, personalCenter].contains { storage?.cookies(for: $0)?.contains(where: { $0.name != "MULTIFACTOR_BROWSER_FINGERPRINT" }) == true }
     }
 
     private static func isTeachingOutage(_ error: any Error) -> Bool {

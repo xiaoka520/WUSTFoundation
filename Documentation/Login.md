@@ -651,3 +651,23 @@ let methods = try await recovery.identifyAccount(account, captcha: accountCaptch
 短信、企业微信或邮件链接验证通过后，可用 `passwordRequirements()` 读取学校当前要求。用户输入并确认新密码后，调用 `resetPassword(to:confirmation:)`。重置成功后请重新登录。
 
 如果返回的方式为空，由宿主 App 提示用户前往学校官方找回页 `AuthServerPasswordRecovery.website`。
+
+### 可选信任当前设备
+
+二次验证提交接口新增 `trustDevice: Bool = false`。下游应在用户选择信任设备时传入 `true`：
+
+```swift
+let result = try await client.submitReAuthCode(code, trustDevice: userChoseTrust)
+// 使用已保存的 OTP
+let otpResult = try await client.submitReAuthOTPCode(trustDevice: userChoseTrust)
+```
+
+`confirmOTPImport(code:trustDevice:)` 和底层 `AuthServerReAuthService.submit(_:for:using:trustDevice:sessionDiagnostics:)` 也支持该参数。
+自动 OTP 恢复使用默认值。每次验证码提交均显式传递学校的 `skipTmpReAuth`，默认值为 `false`。
+
+client 的 `deviceIdentifier` 为当前安装、当前账号使用的 32 位十六进制设备标识，初始化时默认生成。
+宿主可安全保存该值，下次创建 client 时通过 `deviceIdentifier:` 传回，以保持同一个学校浏览器指纹。
+不要在不同账号、设备间共享该值。它通过学校的 `MULTIFACTOR_BROWSER_FINGERPRINT` Cookie 随隔离会话发送，登记时仍需完成有效的二次验证。
+
+学校官网已接受 Safari 的信任登记，重复登记后列表仍只有一条 Safari 记录。
+实际后续登录仍曾触发校外多因子校验。该接口请求学校信任当前设备，是否免二次验证由学校判断。

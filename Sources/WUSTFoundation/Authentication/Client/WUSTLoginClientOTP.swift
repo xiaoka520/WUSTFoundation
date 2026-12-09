@@ -208,7 +208,7 @@ extension WUSTLoginClient {
     /// current step ±1 using the *same* server-offset-corrected clock and require a local match;
     /// (2) generate for the corrected "now" and submit that to the school. Only when the school
     /// accepts is the secret persisted. Any failure leaves the store untouched.
-    public func confirmOTPImport(code: String) async throws -> WUSTLoginResult {
+    public func confirmOTPImport(code: String, trustDevice: Bool = false) async throws -> WUSTLoginResult {
         guard let id = authentication.pendingReAuth?.id, let candidate = authentication.pendingReAuth?.importedOTP else {
             throw WUSTLoginClientError.verificationNotPending
         }
@@ -216,19 +216,19 @@ extension WUSTLoginClient {
         let reference = otpReferenceDate()
         guard Self.otpCode(code, matches: candidate, at: reference) else { throw OTPConfirmationError.localMismatch }
         return try await run(kind: .login, cancelOnCallerCancellation: true) {
-            try await self.performOTPSubmit(id: id, secret: candidate, persistOnSuccess: true)
+            try await self.performOTPSubmit(id: id, secret: candidate, persistOnSuccess: true, trustDevice: trustDevice)
         }
     }
 
     /// Verifies with the stored OTP secret. Bounded attempts; on mismatch the secret is kept
     /// and the caller may fall back to SMS/WeCom.
-    public func submitReAuthOTPCode() async throws -> WUSTLoginResult {
+    public func submitReAuthOTPCode(trustDevice: Bool = false) async throws -> WUSTLoginResult {
         guard let id = authentication.pendingReAuth?.id else { throw WUSTLoginClientError.verificationNotPending }
         guard let secret = try otp.load() else {
             throw OTPNotConfiguredError()
         }
         return try await run(kind: .login, cancelOnCallerCancellation: true) {
-            try await self.performOTPSubmit(id: id, secret: secret, persistOnSuccess: false)
+            try await self.performOTPSubmit(id: id, secret: secret, persistOnSuccess: false, trustDevice: trustDevice)
         }
     }
 
@@ -259,7 +259,7 @@ extension WUSTLoginClient {
         now.addingTimeInterval(authentication.pendingReAuth?.otpBinding?.clockOffset ?? 0)
     }
 
-    func performOTPSubmit(id: UUID, secret: OTPSecret, persistOnSuccess: Bool, stepOffset: Int = 0) async throws -> WUSTLoginResult {
+    func performOTPSubmit(id: UUID, secret: OTPSecret, persistOnSuccess: Bool, stepOffset: Int = 0, trustDevice: Bool = false) async throws -> WUSTLoginResult {
         guard var held = authentication.pendingReAuth, held.id == id else { throw WUSTLoginClientError.verificationNotPending }
         guard held.challenge.currentMethod == .otp else { throw AuthServerReAuthError.methodNotSupported(held.challenge.currentMethod) }
         guard held.otpAttempts < Self.maxOTPAttempts else { throw OTPVerificationError.attemptsExhausted }
@@ -269,7 +269,7 @@ extension WUSTLoginClient {
         let code = try secret.code(at: otpReferenceDate().addingTimeInterval(TimeInterval(stepOffset) * secret.parameters.period))
         let outcome: AuthServerReAuthOutcome
         do {
-            outcome = try await AuthServerReAuthService().submit(code, for: held.challenge, using: held.session, sessionDiagnostics: sessionDiagnostics)
+            outcome = try await AuthServerReAuthService().submit(code, for: held.challenge, using: held.session, trustDevice: trustDevice, sessionDiagnostics: sessionDiagnostics)
         } catch let error as AuthServerReAuthError {
             if authentication.pendingReAuth?.id == id, case .rejected(.unauthorized) = error { authentication.clearPendingReAuth() }
             throw error
