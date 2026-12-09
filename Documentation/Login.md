@@ -643,11 +643,11 @@ let methods = try await recovery.identifyAccount(account, captcha: accountCaptch
 ```
 
 - **手机短信** `loadCaptcha()` 获取第二张图片，用户填完后调用 `sendSMS(to:countryCode:captcha:answer:)`。区号默认 `+86`，号码本身无需加区号。收到短信后调用 `verifyCode(_:via: .sms)`。
-- **邮箱** `sendEmail(to:)` 向绑定邮箱发送验证邮件。用户打开邮件中的学校链接，在浏览器完成后续操作。
+- **邮箱** `sendEmail(to:)` 向绑定邮箱发送验证邮件。用户可以在浏览器打开邮件中的学校链接，也可以将链接交给 App，由 App 在新的 `AuthServerPasswordRecovery` 上调用 `verifyEmailLink(_:)`。该方法校验链接并返回学校确认的账号，因此 App 重启后也可以从邮件链接继续。
 - **企业微信** `sendEnterpriseWeChatCode()` 发送验证码，用户填写后调用 `verifyCode(_:via: .enterpriseWeChat)`。
 
 三个发送方法均返回再次发送前应等待的秒数。学校拒绝发送时，`AuthServerPasswordRecoveryError.rejected` 会在服务端提供该信息时附上剩余等待时间。
 
-短信或企业微信验证通过后，可用 `passwordRequirements()` 读取学校当前要求。用户输入并确认新密码后，调用 `resetPassword(to:confirmation:)`。重置成功后请重新登录。
+短信、企业微信或邮件链接验证通过后，可用 `passwordRequirements()` 读取学校当前要求。用户输入并确认新密码后，调用 `resetPassword(to:confirmation:)`。重置成功后请重新登录。
 
 如果返回的方式为空，由宿主 App 提示用户前往学校官方找回页 `AuthServerPasswordRecovery.website`。
