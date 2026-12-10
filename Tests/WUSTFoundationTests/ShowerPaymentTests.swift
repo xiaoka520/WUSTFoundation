@@ -48,6 +48,19 @@ struct ShowerPaymentTests {
         #expect(usage.isEnded)
         #expect(usage.settlementNumber == "fixture-preorder")
     }
+
+    @Test func showerEndsByGoodsIDAndQueriesUsageBySKU() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ShowerPaymentProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let credential = LaundryCredential(userID: "fixture", firstVerifiedAt: .now, lastVerifiedAt: .now, token: "fixture-token")
+        let service = ShowerUnlockService(session: session)
+        #expect(try await service.endShower(goodsID: "98765", credential: credential))
+        let usage = try await service.waterUsage(skuID: "12345", credential: credential)
+        #expect(usage.isEnded)
+        #expect(usage.settlementNumber == "fixture-preorder")
+    }
 }
 
 private final class ShowerPaymentProtocol: URLProtocol, @unchecked Sendable {
@@ -66,8 +79,12 @@ private final class ShowerPaymentProtocol: URLProtocol, @unchecked Sendable {
         #expect(request.httpMethod == "POST")
         #expect(request.url?.host == "userapi.qiekj.com")
         #expect(field("token") == "fixture-token")
-        let payload: [String: Any]
-        if request.url?.path == "/goods/shower/sync" {
+        let payload: Any
+        if request.url?.path == "/shower/goods/remoteEnd" {
+            #expect(field("goodsId") == "98765")
+            #expect(field("skuId") == nil)
+            payload = true
+        } else if request.url?.path == "/goods/shower/sync" {
             #expect(field("skuId") == "12345")
             #expect(field("machineFunctionId") == nil)
             payload = ["status": 5, "amount": "0.12", "identify": "fixture-preorder"]

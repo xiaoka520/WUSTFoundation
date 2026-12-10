@@ -32,13 +32,26 @@ public struct ShowerUnlockService: Sendable {
     }
 
     public func endDrinkingWater(goodsID: String, credential: LaundryCredential) async throws -> Bool {
+        try await endWater(goodsID: goodsID, path: "goods/endWater", credential: credential)
+    }
+
+    public func endShower(goodsID: String, credential: LaundryCredential) async throws -> Bool {
+        try await endWater(goodsID: goodsID, path: "shower/goods/remoteEnd", credential: credential)
+    }
+
+    private func endWater(goodsID: String, path: String, credential: LaundryCredential) async throws -> Bool {
         guard !goodsID.isEmpty, goodsID.utf8.allSatisfy({ (48...57).contains($0) }) else {
             throw LaundryQueryError.invalidQuery
         }
-        return try await post("goods/endWater", fields: ["goodsId": goodsID], credential: credential)
+        return try await post(path, fields: ["goodsId": goodsID], credential: credential)
     }
 
     public func drinkingWaterUsage(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
+        try await waterUsage(skuID: skuID, credential: credential)
+    }
+
+    /// Fetches the current session for a SKU scanned from a shower or drinking-water device.
+    public func waterUsage(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
         // The scanned goods flow uses a SKU, while machine/water/sync takes a machine function ID.
         try await post("goods/shower/sync", fields: ["skuId": skuID], credential: credential)
     }
