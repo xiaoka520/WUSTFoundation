@@ -21,6 +21,8 @@ public struct ShowerUnlockService: Sendable {
 
     public init() { api = LaundryAPI(profile: .showerH5) }
 
+    init(session: URLSession) { api = LaundryAPI(profile: .showerH5, session: session) }
+
     public func unlock(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
         try await unlock(skuID: skuID, path: "goods/shower/unlock", credential: credential)
     }
@@ -37,7 +39,8 @@ public struct ShowerUnlockService: Sendable {
     }
 
     public func drinkingWaterUsage(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
-        try await post("machine/water/sync", fields: ["machineFunctionId": skuID], credential: credential)
+        // The scanned goods flow uses a SKU, while machine/water/sync takes a machine function ID.
+        try await post("goods/shower/sync", fields: ["skuId": skuID], credential: credential)
     }
 
     private func unlock(skuID: String, path: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
@@ -78,6 +81,7 @@ public struct ShowerUnlockService: Sendable {
 
 
 public struct DrinkingWaterUsage: Decodable, Sendable {
+    public let statusCode: Int
     public let isEnded: Bool
     public let isActive: Bool
     public let settlementNumber: String?
@@ -87,6 +91,7 @@ public struct DrinkingWaterUsage: Decodable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let status = try container.decode(Int.self, forKey: .status)
+        statusCode = status
         isEnded = status == 3 || status == 5
         isActive = status == 1 || status == 2 || status == 4
         let amount = (try? container.decode(Decimal.self, forKey: .amount))
