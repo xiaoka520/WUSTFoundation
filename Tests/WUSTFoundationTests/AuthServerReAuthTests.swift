@@ -258,6 +258,39 @@ struct AuthServerReAuthTests {
         })?.value == identifier)
     }
 
+    @Test func automaticOTPReportsKeychainReadFailureInsteadOfMissingSecret() async throws {
+        struct LockedStore: OTPSecretStore {
+            func load(account: String, host: String) throws -> OTPSecret? {
+                throw OTPSecretStoreError.keychain(-25308)
+            }
+            func save(_ secret: OTPSecret, account: String, host: String) throws {}
+            func delete(account: String, host: String) throws {}
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ReAuthProtocol.self]
+        let client = try WUSTLoginClient(username: "100000000000", sessionConfiguration: configuration,
+                                         allowsIPv6: true, otpSecretStore: LockedStore())
+        await #expect(throws: OTPSecretStoreError.keychain(-25308)) {
+            _ = try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
+        }
+        #expect(await client.automaticReAuthFailure?.stage == .secretRead)
+        #expect(await client.automaticReAuthFailure?.errorCode == -25308)
+        #expect(await client.pendingReAuthChallenge != nil)
+        #expect(ReAuthServer.shared.submittedOTPCodes().isEmpty)
+    }
+
+    @Test func automaticOTPReportsMissingSecretAndClearsReasonOnCancellation() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ReAuthProtocol.self]
+        let client = try WUSTLoginClient(username: "100000000000", sessionConfiguration: configuration,
+                                         allowsIPv6: true, otpSecretStore: InMemoryOTPSecretStore())
+        _ = try await reachChallenge(client)
+        #expect(await client.automaticReAuthFailure?.stage == .secretMissing)
+        #expect(ReAuthServer.shared.submittedOTPCodes().isEmpty)
+        await client.cancelReAuthLogin()
+        #expect(await client.automaticReAuthFailure == nil)
+    }
+
     @Test func automaticOTPRetriesAtMostThreeTimesWithinTwoSeconds() async throws {
         ReAuthServer.shared.reset()
         let store = InMemoryOTPSecretStore()
@@ -286,6 +319,7 @@ struct AuthServerReAuthTests {
         #expect(Set(codes).count == 3)   // current, next and previous step: never the same code twice
         // Two pauses of one second each: three submissions within two seconds, not a burst.
         #expect(delays.values == [1, 1])
+        #expect(await client.automaticReAuthFailure?.stage == .completeLogin)
     }
 
     @Test func automaticOTPStopsAfterThreeRejectionsAndKeepsTheChallengeForTheUser() async throws {
@@ -302,6 +336,7 @@ struct AuthServerReAuthTests {
             _ = try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
         }
         #expect(ReAuthServer.shared.submittedOTPCodes().count == 3)
+        #expect(await client.automaticReAuthFailure?.stage == .rejected)
         // The challenge is still pending so the App can show SMS / WeCom or a typed code.
         #expect(await client.pendingReAuthChallenge != nil)
         #expect(ReAuthServer.shared.requests().filter { $0 == "GET /authserver/login" }.count == 1)

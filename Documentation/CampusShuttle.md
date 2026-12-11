@@ -23,3 +23,5 @@ let schedule = try await client.fetchCampusShuttleSchedule()
 宿主可通过 `fetchCampusShuttleSchedule(renewSession:)` 提供凭证续期回调。主备门户均要求认证后，WF 调用一次回调并用返回的客户端重试。App 从安全存储选择通行密钥或密码，WF 的现有登录接口处理自动 OTP 和待完成二次验证。回调应强制凭证登录，避免只恢复教务 Cookie。重试失败直接返回错误，不重复调用回调。
 
 校车凭证续期应向 `SchoolLoginDestination.campusShuttle` 提交通行密钥或密码登录，CAS service 为原门户 `/shiro-cas`。WF 沿用自动 OTP 和待完成二次验证流程，保留主备门户各自的 Cookie，并在需要时建立教务会话供账号校验。原门户用户信息未返回 accessToken 时，可使用其已验证的 CAS Cookie 查询卡片。
+
+自动二次验证中止后，读取 `client.automaticReAuthFailure` 获取阶段、错误类型、错误码和可显示的说明。阶段区分学校未提供 OTP、缺少密钥、密钥读取失败、切换方式失败、提交失败、OTP 通过后的会话校验失败，以及自动尝试被拒绝。原始错误继续抛出，待验证 challenge 保持原有生命周期；取消、注销或开始新认证会清除失败信息。信息不包含账号、Cookie、Token、OTP 密钥、验证码或响应正文。
