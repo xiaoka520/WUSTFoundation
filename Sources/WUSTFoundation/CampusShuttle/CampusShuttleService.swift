@@ -2,64 +2,77 @@ import CryptoKit
 import Foundation
 
 struct CampusShuttleService: Sendable {
-    private static let portalURL = CampusShuttle.portalURL
     private static let cardPath = "api/upp/contentDisplay/queryAppointCard/e05973ba27214e7a97234733848f05d5"
 
-    func fetchSchedule(
-        using session: URLSession, authorization: String? = nil
-    ) async throws -> CampusShuttleSchedule {
-        do { return try await readSchedule(using: session, authorization: authorization) }
-        catch CampusShuttleError.authenticationRequired {
+    func fetchSchedule(using session: URLSession) async throws -> CampusShuttleSchedule {
+        do {
+            return try await fetchSchedule(from: .primary, using: session)
+        } catch {
             try Task.checkCancellation()
-            try await establishPortalSession(using: session)
-            return try await readSchedule(using: session, authorization: nil)
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw error }
+            return try await fetchSchedule(from: .backup, using: session)
         }
     }
 
-    private func establishPortalSession(using session: URLSession) async throws {
-        var components = URLComponents(url: Self.portalURL.appendingPathComponent("auth"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "service", value: CampusShuttle.scheduleURL.absoluteString)]
+    private func fetchSchedule(from portal: CampusShuttlePortal, using session: URLSession) async throws -> CampusShuttleSchedule {
+        do { return try await readSchedule(from: portal, using: session) }
+        catch CampusShuttleError.authenticationRequired {
+            try Task.checkCancellation()
+            try await establishPortalSession(for: portal, using: session)
+            return try await readSchedule(from: portal, using: session)
+        }
+    }
+
+    private func establishPortalSession(for portal: CampusShuttlePortal, using session: URLSession) async throws {
+        var components = URLComponents(url: portal.baseURL.appendingPathComponent("auth"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "service", value: portal.scheduleURL.absoluteString)]
         var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
         request.timeoutInterval = 30
         request.setValue("text/html", forHTTPHeaderField: "Accept")
-        let (_, response) = try await session.data(for: request, delegate: PortalSSORedirectDelegate())
+        let (_, response) = try await session.data(for: request, delegate: PortalSSORedirectDelegate(portal: portal))
         guard let http = response as? HTTPURLResponse, let url = http.url else { throw CampusShuttleError.invalidResponse }
         if http.statusCode == 401 || (300..<400).contains(http.statusCode) ||
             ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? "") {
             throw CampusShuttleError.authenticationRequired
         }
         guard http.statusCode == 200 else { throw CampusShuttleError.unexpectedStatusCode(http.statusCode) }
-        guard Self.isPortalURL(url) else { throw CampusShuttleError.invalidResponse }
+        guard portal.contains(url) else { throw CampusShuttleError.invalidResponse }
         // The profile and card JSON, rather than this HTML response, validate the portal session.
     }
 
-    private func readSchedule(using session: URLSession, authorization: String?) async throws -> CampusShuttleSchedule {
-        var login = makeRequest(path: "tryLoginUserInfo", method: "POST", using: session)
+    private func readSchedule(from portal: CampusShuttlePortal, using session: URLSession) async throws -> CampusShuttleSchedule {
+        var login = makeRequest(path: "tryLoginUserInfo", method: "POST", portal: portal, using: session)
         login.setValue("ly-upp", forHTTPHeaderField: "gatewayAppId")
         login.setValue("application/x-www-form-urlencoded;charset=utf-8", forHTTPHeaderField: "Content-Type")
-        login.setValue(CampusShuttle.portalOrigin, forHTTPHeaderField: "Origin")
-        let token = session.configuration.httpCookieStorage?.cookies(for: Self.portalURL)?
+        login.setValue(portal.origin, forHTTPHeaderField: "Origin")
+        let token = session.configuration.httpCookieStorage?.cookies(for: portal.baseURL)?
             .first(where: { $0.name == "tokenId" }).map { $0.value.removingPercentEncoding ?? $0.value }
-        login.setValue(authorization ?? token ?? "undefined", forHTTPHeaderField: "Authorization")
-        let profile: PortalProfile = try await fetch(login, using: session)
-        let cardToken = [profile.tokenID, token, authorization].compactMap { $0 }.first { !$0.isEmpty }
+        login.setValue(token ?? "undefined", forHTTPHeaderField: "Authorization")
+        let profile: PortalProfile = try await fetch(login, from: portal, using: session)
+        let cardToken: String? = switch portal {
+        case .primary: profile.accessToken ?? "null"
+        case .backup: [profile.tokenID, token].compactMap { $0 }.first { !$0.isEmpty }
+        }
         guard !profile.userID.value.isEmpty, let cardToken else {
             throw CampusShuttleError.authenticationRequired
         }
 
-        var request = makeRequest(path: Self.cardPath, method: "GET", using: session)
+        var request = makeRequest(path: Self.cardPath, method: "GET", portal: portal, using: session)
         request.setValue(cardToken, forHTTPHeaderField: "Authorization")
         request.setValue(profile.userID.value, forHTTPHeaderField: "loginUserId")
         request.setValue(profile.userID.value, forHTTPHeaderField: "loginUserName")
         request.setValue(profile.orgID?.value, forHTTPHeaderField: "loginUserOrgId")
+        if portal == .primary {
+            request.setValue(profile.departmentID?.value, forHTTPHeaderField: "loginUserDeptId")
+        }
 
-        let card: PortalCard = try await fetch(request, using: session)
+        let card: PortalCard = try await fetch(request, from: portal, using: session)
         return try CampusShuttleParser().parse(card.contentDisplay.html)
     }
 
-    private func makeRequest(path: String, method: String, using session: URLSession) -> URLRequest {
+    private func makeRequest(path: String, method: String, portal: CampusShuttlePortal, using session: URLSession) -> URLRequest {
         var components = URLComponents(
-            url: Self.portalURL.appendingPathComponent(path), resolvingAgainstBaseURL: false
+            url: portal.baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false
         )!
         let now = Date().timeIntervalSince1970
         if method == "GET" {
@@ -73,7 +86,7 @@ struct CampusShuttleService: Sendable {
         request.httpMethod = method
         request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
-        request.setValue(Self.portalURL.absoluteString, forHTTPHeaderField: "Referer")
+        request.setValue(portal.baseURL.absoluteString, forHTTPHeaderField: "Referer")
         request.setValue(timestamp, forHTTPHeaderField: "csrfTimestamp")
         request.setValue(signature, forHTTPHeaderField: "csrfToken")
         if let cookie = session.configuration.httpCookieStorage?.cookies(for: url)?
@@ -83,10 +96,10 @@ struct CampusShuttleService: Sendable {
         return request
     }
 
-    private func fetch<Value: Decodable>(_ request: URLRequest, using session: URLSession) async throws -> Value {
+    private func fetch<Value: Decodable>(_ request: URLRequest, from portal: CampusShuttlePortal, using session: URLSession) async throws -> Value {
         let (data, response) = try await session.data(for: request, delegate: CampusShuttleRedirectDelegate())
         guard let http = response as? HTTPURLResponse, let url = http.url,
-              Self.isPortalURL(url) else { throw CampusShuttleError.invalidResponse }
+              portal.contains(url) else { throw CampusShuttleError.invalidResponse }
         if http.statusCode == 401 || (300..<400).contains(http.statusCode) {
             throw CampusShuttleError.authenticationRequired
         }
@@ -103,18 +116,17 @@ struct CampusShuttleService: Sendable {
         return value
     }
 
-    fileprivate static func isPortalURL(_ url: URL) -> Bool {
-        url.scheme == "https" && url.host == portalURL.host && (url.port ?? 443) == 443 &&
-            url.user == nil && url.password == nil
-    }
-
 }
 
 final class PortalSSORedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let portal: CampusShuttlePortal
+
+    init(portal: CampusShuttlePortal) { self.portal = portal }
+
     func permits(_ request: URLRequest) -> Bool {
         guard let url = request.url, url.scheme == "https", (url.port ?? 443) == 443,
               url.user == nil, url.password == nil,
-              CampusShuttleService.isPortalURL(url) || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? ""),
+              portal.contains(url) || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? ""),
               request.httpMethod == "GET" || request.httpMethod == "HEAD",
               request.httpBody == nil, request.httpBodyStream == nil else { return false }
         return true
@@ -153,14 +165,18 @@ private struct PortalResponse<Value: Decodable>: Decodable {
 }
 
 private struct PortalProfile: Decodable {
+    let accessToken: String?
     let tokenID: String?
     let userID: PortalID
     let orgID: PortalID?
+    let departmentID: PortalID?
 
     private enum CodingKeys: String, CodingKey {
+        case accessToken
         case tokenID = "tokenId"
         case userID = "userId"
         case orgID = "orgId"
+        case departmentID = "departmentId"
     }
 }
 
