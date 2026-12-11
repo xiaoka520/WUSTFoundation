@@ -1,9 +1,23 @@
 import Foundation
 
 public enum CampusShuttle {
-    static let portalOrigin = "https://portaltest.wust.edu.cn"
-    static let portalURL = URL(string: "\(portalOrigin)/")!
-    public static let scheduleURL = URL(string: "\(portalOrigin)/#/xcxq")!
+    public static let scheduleURL = CampusShuttlePortal.primary.scheduleURL
+}
+
+enum CampusShuttlePortal: String, Sendable {
+    case primary = "portal.wust.edu.cn"
+    case backup = "portaltest.wust.edu.cn"
+
+    var origin: String { "https://\(rawValue)" }
+    var baseURL: URL { URL(string: origin + "/")! }
+    var scheduleURL: URL {
+        URL(string: origin + (self == .primary ? "/#/index70" : "/#/xcxq"))!
+    }
+
+    func contains(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == rawValue && (url.port ?? 443) == 443
+            && url.user == nil && url.password == nil
+    }
 }
 
 public struct CampusShuttleSchedule: Codable, Hashable, Sendable {

@@ -4,94 +4,173 @@ import Testing
 
 @Suite(.serialized)
 struct CampusShuttleTests {
-    @Test(arguments: [0, 4])
-    func missingPortalSessionUsesOfficialSSOAndNewPortalToken(_ mode: Int) async throws {
-        ShuttleProtocol.state.reset(mode: mode)
-        let session = makeSession()
+    @Test func primarySuccessDoesNotContactBackup() async throws {
+        let session = makeSession(primary: .available, backup: .unavailable)
+        defer { session.invalidateAndCancel() }
+
+        let schedule = try await CampusShuttleService().fetchSchedule(using: session)
+        #expect(schedule.departures.map(\.departureTime) == ["08:00"])
+        #expect(ShuttleProtocol.state.visitedPortals() == [.primary])
+        _ = try await CampusShuttleService().fetchSchedule(using: session)
+        #expect(ShuttleProtocol.state.ssoCount(for: .primary) == 1)
+    }
+
+    @Test(arguments: [ShuttleProtocol.Outcome.authenticationRequired, .unavailable, .invalidResponse, .invalidSchedule])
+    fileprivate func primaryFailureUsesBackup(_ primary: ShuttleProtocol.Outcome) async throws {
+        let session = makeSession(primary: primary, backup: .available)
+        defer { session.invalidateAndCancel() }
+
+        let schedule = try await CampusShuttleService().fetchSchedule(using: session)
+        #expect(schedule.departures.map(\.departureTime) == ["09:00"])
+        #expect(ShuttleProtocol.state.visitedPortals() == [.primary, .backup])
+        #expect(ShuttleProtocol.state.ssoCount(for: .primary) <= 1)
+        #expect(ShuttleProtocol.state.ssoCount(for: .backup) == 1)
+    }
+
+    @Test func backupCanUseItsOwnCookieWhenProfileHasNoToken() async throws {
+        let session = makeSession(primary: .unavailable, backup: .cookieOnly)
         defer { session.invalidateAndCancel() }
         let schedule = try await CampusShuttleService().fetchSchedule(using: session)
-        #expect(schedule.departures.count == 1)
-        #expect(schedule.departures[0].departureTime == "08:00")
-        #expect(ShuttleProtocol.state.entries() == 1)
-        _ = try await CampusShuttleService().fetchSchedule(using: session)
-        #expect(ShuttleProtocol.state.entries() == 1)
+        #expect(schedule.departures.map(\.departureTime) == ["09:00"])
     }
 
-    @Test(arguments: [1, 2, 3])
-    func failuresRemainDistinctAndRecoveryIsBounded(_ mode: Int) async throws {
-        ShuttleProtocol.state.reset(mode: mode)
-        let session = makeSession()
+    @Test func bothPortalsRequireAuthenticationAtMostOnceEach() async {
+        let session = makeSession(primary: .authenticationRequired, backup: .authenticationRequired)
         defer { session.invalidateAndCancel() }
-        let expected: CampusShuttleError = mode == 1 ? .authenticationRequired : mode == 2 ? .invalidResponse : .invalidSchedule
-        await #expect(throws: expected) { try await CampusShuttleService().fetchSchedule(using: session) }
-        #expect(ShuttleProtocol.state.entries() == 1)
+        await #expect(throws: CampusShuttleError.authenticationRequired) {
+            try await CampusShuttleService().fetchSchedule(using: session)
+        }
+        #expect(ShuttleProtocol.state.ssoCount(for: .primary) == 1)
+        #expect(ShuttleProtocol.state.ssoCount(for: .backup) == 1)
     }
 
-    @Test func redirectPolicyDoesNotForwardBodiesOrUseForeignHosts() {
-        let policy = PortalSSORedirectDelegate()
+    @Test func cancelledRequestDoesNotContactBackup() async {
+        let session = makeSession(primary: .cancelled, backup: .available)
+        defer { session.invalidateAndCancel() }
+        do {
+            _ = try await CampusShuttleService().fetchSchedule(using: session)
+            Issue.record("Expected a cancelled request")
+        } catch {
+            #expect((error as? URLError)?.code == .cancelled)
+        }
+        #expect(ShuttleProtocol.state.visitedPortals() == [.primary])
+    }
+
+    @Test(arguments: [CampusShuttlePortal.primary, .backup])
+    func redirectPolicyAllowsOnlyTheSelectedPortalAndSchoolSSO(_ portal: CampusShuttlePortal) {
+        let policy = PortalSSORedirectDelegate(portal: portal)
+        let otherPortal: CampusShuttlePortal = portal == .primary ? .backup : .primary
+        #expect(policy.permits(URLRequest(url: portal.scheduleURL)))
         #expect(policy.permits(URLRequest(url: URL(string: "https://auth.wust.edu.cn/authserver/login")!)))
-        #expect(policy.permits(URLRequest(url: CampusShuttle.scheduleURL)))
-        for url in ["http://portaltest.wust.edu.cn/", "https://portal.wust.edu.cn/", "https://foreign.invalid/", "https://secret@portaltest.wust.edu.cn/", "https://portaltest.wust.edu.cn:444/"] {
+        #expect(!policy.permits(URLRequest(url: otherPortal.scheduleURL)))
+        for url in ["http://\(portal.rawValue)/", "https://foreign.invalid/", "https://secret@\(portal.rawValue)/", "https://\(portal.rawValue):444/"] {
             #expect(!policy.permits(URLRequest(url: URL(string: url)!)))
         }
-        var request = URLRequest(url: CampusShuttle.portalURL)
+        var request = URLRequest(url: portal.baseURL)
         request.httpMethod = "POST"
         #expect(!policy.permits(request))
     }
-    private func makeSession() -> URLSession {
+
+    private func makeSession(primary: ShuttleProtocol.Outcome, backup: ShuttleProtocol.Outcome) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ShuttleProtocol.self]
-        ShuttleProtocol.state.setStorage(configuration.httpCookieStorage)
+        ShuttleProtocol.state.reset(primary: primary, backup: backup, storage: configuration.httpCookieStorage)
         return URLSession(configuration: configuration)
     }
 }
 
 private final class ShuttleProtocol: URLProtocol, @unchecked Sendable {
+    enum Outcome: Sendable {
+        case available, cookieOnly, authenticationRequired, unavailable, invalidResponse, invalidSchedule, cancelled
+    }
+
     static let state = State()
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
-        let (status, body, url, headers) = Self.state.respond(request)
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        switch Self.state.respond(request) {
+        case .failure(let error):
+            client?.urlProtocol(self, didFailWithError: error)
+        case .success(let response):
+            let (status, body, url, headers) = response
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
     }
+
     final class State: @unchecked Sendable {
         private let lock = NSLock()
         private var storage: HTTPCookieStorage?
-        func setStorage(_ storage: HTTPCookieStorage?) { lock.withLock { self.storage = storage } }
-        private var count = 0
-        private var mode = 0
-        func reset(mode: Int) { lock.withLock { self.mode = mode; count = 0 } }
-        func entries() -> Int { lock.withLock { count } }
-        func respond(_ request: URLRequest) -> (Int, String, URL, [String: String]) {
-            lock.lock(); defer { lock.unlock() }
+        private var outcomes: [CampusShuttlePortal: Outcome] = [:]
+        private var visits: [CampusShuttlePortal] = []
+        private var ssoCounts: [CampusShuttlePortal: Int] = [:]
+
+        func reset(primary: Outcome, backup: Outcome, storage: HTTPCookieStorage?) {
+            lock.withLock {
+                self.storage = storage
+                outcomes = [.primary: primary, .backup: backup]
+                visits = []
+                ssoCounts = [:]
+            }
+        }
+
+        func visitedPortals() -> [CampusShuttlePortal] { lock.withLock { visits } }
+        func ssoCount(for portal: CampusShuttlePortal) -> Int { lock.withLock { ssoCounts[portal, default: 0] } }
+
+        func respond(_ request: URLRequest) -> Result<(Int, String, URL, [String: String]), URLError> {
+            lock.lock()
+            defer { lock.unlock() }
             let url = request.url!
-            #expect(url.host == "portaltest.wust.edu.cn")
-            let headers = ["Content-Type": "application/json"]
+            guard let portal = url.host.flatMap(CampusShuttlePortal.init(rawValue:)),
+                  let outcome = outcomes[portal] else {
+                Issue.record("Unexpected shuttle request host")
+                return .failure(URLError(.unsupportedURL))
+            }
+            if visits.last != portal { visits.append(portal) }
+
+            let json = ["Content-Type": "application/json"]
+            switch outcome {
+            case .unavailable: return .success((503, "{}", url, json))
+            case .cancelled: return .failure(URLError(.cancelled))
+            default: break
+            }
+
+            let cookieToken = "synthetic-\(portal)-cookie"
             if url.path == "/auth" {
-                count += 1
+                ssoCounts[portal, default: 0] += 1
+                let service = portal == .primary ? "https://portal.wust.edu.cn/#/index70" : "https://portaltest.wust.edu.cn/#/xcxq"
                 #expect(request.httpMethod == "GET")
-                #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "https://portaltest.wust.edu.cn/#/xcxq")
-                if mode == 1 { return (200, "<form>login</form>", URL(string: "https://auth.wust.edu.cn/authserver/login")!, ["Content-Type": "text/html"]) }
-                storage?.setCookie(HTTPCookie(properties: [.domain: "portaltest.wust.edu.cn", .path: "/", .name: "tokenId", .value: "synthetic-token", .secure: "TRUE"])!)
-                return (200, "<html>portal</html>", CampusShuttle.portalURL, ["Set-Cookie": "tokenId=synthetic-token; Path=/; Secure", "Content-Type": "text/html"])
+                #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == service)
+                if outcome == .authenticationRequired {
+                    return .success((200, "<form>login</form>", URL(string: "https://auth.wust.edu.cn/authserver/login")!, ["Content-Type": "text/html"]))
+                }
+                storage?.setCookie(HTTPCookie(properties: [.domain: portal.rawValue, .path: "/", .name: "tokenId", .value: cookieToken, .secure: "TRUE"])!)
+                return .success((200, "<html>portal</html>", portal.baseURL, ["Content-Type": "text/html"]))
             }
+
             if url.path == "/tryLoginUserInfo" {
-                guard count > 0 else { return (401, "{}", url, headers) }
-                #expect(request.value(forHTTPHeaderField: "Origin") == "https://portaltest.wust.edu.cn")
-                #expect(request.value(forHTTPHeaderField: "Authorization") == "synthetic-token")
-                if mode == 2 { return (200, "not json", url, headers) }
-                let profile = mode == 4
+                #expect(request.value(forHTTPHeaderField: "Origin") == portal.origin)
+                if ssoCounts[portal, default: 0] == 0 {
+                    #expect(request.value(forHTTPHeaderField: "Authorization") == "undefined")
+                    return .success((302, "{}", url, json))
+                }
+                #expect(request.value(forHTTPHeaderField: "Authorization") == cookieToken)
+                if outcome == .invalidResponse { return .success((200, "not json", url, json)) }
+                let profile = outcome == .cookieOnly
                     ? #"{"meta":{"success":true,"statusCode":200},"data":{"userId":"synthetic-user"}}"#
-                    : #"{"meta":{"success":true,"statusCode":200},"data":{"userId":"synthetic-user","tokenId":"synthetic-profile-token","accessToken":"legacy-token"}}"#
-                return (200, profile, url, headers)
+                    : #"{"meta":{"success":true,"statusCode":200},"data":{"userId":"synthetic-user","accessToken":"primary-token","tokenId":"backup-token","departmentId":"test-department"}}"#
+                return .success((200, profile, url, json))
             }
-            #expect(request.value(forHTTPHeaderField: "Authorization") == (mode == 4 ? "synthetic-token" : "synthetic-profile-token"))
-            let html = mode == 3 ? "<div>changed layout</div>" : "<table><tr><td>日期</td><td>起点</td><td>终点</td><td>发车时间</td><td>行车线路</td></tr><tr><td>工作日</td><td>示例起点</td><td>示例终点</td><td>08:00</td><td>示例路线</td></tr></table>"
+
+            let cardToken = portal == .primary ? "primary-token" : outcome == .cookieOnly ? cookieToken : "backup-token"
+            #expect(request.value(forHTTPHeaderField: "Authorization") == cardToken)
+            #expect(request.value(forHTTPHeaderField: "loginUserDeptId") == (portal == .primary ? "test-department" : nil))
+            let time = portal == .primary ? "08:00" : "09:00"
+            let html = outcome == .invalidSchedule ? "<div>changed layout</div>" : "<table><tr><td>日期</td><td>起点</td><td>终点</td><td>发车时间</td><td>行车线路</td></tr><tr><td>工作日</td><td>示例起点</td><td>示例终点</td><td>\(time)</td><td>示例路线</td></tr></table>"
             let data = try! JSONSerialization.data(withJSONObject: ["meta": ["success": true, "statusCode": 200], "data": ["contentDisplay": ["html": html]]])
-            return (200, String(decoding: data, as: UTF8.self), url, headers)
+            return .success((200, String(decoding: data, as: UTF8.self), url, json))
         }
     }
 }
