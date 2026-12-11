@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import os
 
 struct CampusShuttleService: Sendable {
     private static let cardPath = "api/upp/contentDisplay/queryAppointCard/e05973ba27214e7a97234733848f05d5"
@@ -152,11 +151,13 @@ struct PortalLanding {
     }
 }
 
-final class PortalSSORedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+final class PortalSSORedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let portal: CampusShuttlePortal
-    private let redirectLanding = OSAllocatedUnfairLock<URL?>(initialState: nil)
+    private let landingLock = NSLock()
+    // Delegate callbacks write the landing while the caller reads it after awaiting the request.
+    private var redirectLanding: URL?
 
-    var landingURL: URL? { redirectLanding.withLock { $0 } }
+    var landingURL: URL? { landingLock.withLock { redirectLanding } }
 
     init(portal: CampusShuttlePortal) { self.portal = portal }
 
@@ -173,7 +174,7 @@ final class PortalSSORedirectDelegate: NSObject, URLSessionTaskDelegate, Sendabl
         guard permits(request) else { completionHandler(nil); return }
         if let location = response.value(forHTTPHeaderField: "Location"),
            let url = URL(string: location, relativeTo: response.url)?.absoluteURL, portal.contains(url) {
-            redirectLanding.withLock { $0 = url }
+            landingLock.withLock { redirectLanding = url }
         }
         completionHandler(request)
     }
