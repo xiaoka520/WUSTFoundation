@@ -117,7 +117,8 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
             // The CAS follow-up is the GET whose Referer is the reAuth view (per reAuth.js).
             if request.value(forHTTPHeaderField: "Referer")?.contains("reAuthLoginView.do") == true {
                 // CAS follow-up after an accepted reAuthSubmit: land on the original service.
-                finalURL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/?ticket=synthetic")!
+                let service = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "service" }?.value
+                finalURL = URL(string: service ?? ReAuthServer.service.absoluteString)!
                 data = Data("<html>jsxsd landing</html>".utf8)
                 headers = ["Set-Cookie": "JSESSIONID=synthetic-mfa-session; Domain=bkjx.wust.edu.cn; Path=/jsxsd/"]
                 if scenario.followUpNeedsReAuth {
@@ -378,6 +379,35 @@ struct AuthServerReAuthTests {
         // Logout clears it the same way.
         _ = try await reachChallenge(client)
         try await client.logout()
+        #expect(await client.pendingReAuthChallenge == nil)
+    }
+
+    @Test func automaticOTPUsesTheSharedSchoolContinuationAfterPortalVerification() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ReAuthProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let store = InMemoryOTPSecretStore()
+        try store.save(OTPSecret(seed: Data(repeating: 0x2a, count: 20)), account: "100000000000", host: WUSTLoginClient.otpHost)
+        let client = try WUSTLoginClient(username: "100000000000", sessionConfiguration: configuration,
+            allowsIPv6: true, otpSecretStore: store)
+        let template = try AuthServerReAuthService.challenge(from: Data(ReAuthServer.page.utf8), url: ReAuthServer.view)
+        let challenge = AuthServerReAuthChallenge(service: SchoolLoginDestination.campusShuttle.serviceURL,
+            isMultifactor: true, availableMethods: template.availableMethods, currentMethod: .otp,
+            accountHint: nil, reason: .multifactor, userID: template.userID)
+        let calls = DelayRecorder()
+        await #expect(throws: UndergraduateAuthServiceError.teachingCookieNotReceived) {
+            try await client.finishCredentialLogin(.reAuthRequired(challenge), using: session, schoolLogin: { service, transport in
+                #expect(service == SchoolLoginDestination.teaching.serviceURL)
+                #expect(transport === session)
+                calls.append(1)
+                return .completed
+            })
+        }
+        #expect(calls.values == [1])
+        #expect(ReAuthServer.shared.submittedOTPCodes().count == 1)
+        #expect(await client.automaticReAuthFailure?.stage == .completeLogin)
+        await client.cancelReAuthLogin()
         #expect(await client.pendingReAuthChallenge == nil)
     }
 

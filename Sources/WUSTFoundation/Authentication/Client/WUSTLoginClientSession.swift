@@ -40,7 +40,8 @@ extension WUSTLoginClient {
 
     func completeSchoolLogin(
         using authenticatedSession: URLSession,
-        requiringPendingReAuthID requiredID: UUID? = nil
+        requiringPendingReAuthID requiredID: UUID? = nil,
+        schoolLogin: SchoolLoginContinuation? = nil
     ) async throws -> WUSTLoginResult {
         let initialCookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         let hasPortalSession = initialCookies.contains {
@@ -52,10 +53,22 @@ extension WUSTLoginClient {
             $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() == "bkjx.wust.edu.cn" &&
                 LoginSessionDiagnostic.scope($0).appliesToStudentInfo
         }
-        if hasPortalSession && !hasTeachingCookie {
+        if (hasPortalSession || schoolLogin != nil) && !hasTeachingCookie {
             let expectedVersion = version
-            do { try await UndergraduateAuthService().establishSession(using: authenticatedSession) }
-            catch where Self.canDeferTeachingSession(error) { }
+            if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
+            if let schoolLogin {
+                // Both password + OTP and passkey use the same second service and validators.
+                // Do not infer school identity from a portal cookie or discard the portal jar.
+                let outcome = try await schoolLogin(SchoolLoginDestination.teaching.serviceURL, authenticatedSession)
+                try checkActive(expectedVersion)
+                if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
+                if case .reAuthRequired(let challenge) = outcome {
+                    return try await continueWithReAuth(challenge, using: authenticatedSession)
+                }
+            } else {
+                do { try await UndergraduateAuthService().establishSession(using: authenticatedSession) }
+                catch where Self.canDeferTeachingSession(error) { }
+            }
             try checkActive(expectedVersion)
             if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
         }
