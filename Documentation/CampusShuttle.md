@@ -25,3 +25,5 @@ let schedule = try await client.fetchCampusShuttleSchedule()
 校车凭证续期应向 `SchoolLoginDestination.campusShuttle` 提交通行密钥或密码登录，CAS service 为原门户 `/shiro-cas`。WF 沿用自动 OTP 和待完成二次验证流程，保留主备门户各自的 Cookie，并在需要时建立教务会话供账号校验。原门户用户信息未返回 accessToken 时，可使用其已验证的 CAS Cookie 查询卡片。
 
 自动二次验证中止后，读取 `client.automaticReAuthFailure` 获取阶段、错误类型、错误码和可显示的说明。阶段区分学校未提供 OTP、缺少密钥、密钥读取失败、切换方式失败、提交失败、OTP 通过后的会话校验失败，以及自动尝试被拒绝。原始错误继续抛出，待验证 challenge 保持原有生命周期；取消、注销或开始新认证会清除失败信息。信息不包含账号、Cookie、Token、OTP 密钥、验证码或响应正文。
+
+二次验证提交兼容 JSON 和 HTTP 301/302/303 导航响应。导航仅允许指向学校登录页或本次原始 CAS service；随后仍需沿用同一会话完成 CAS 并确认业务落地，重定向本身不代表 OTP 已通过。返回二次验证页、缺少 Location 或其他目标均不会记为认证成功。

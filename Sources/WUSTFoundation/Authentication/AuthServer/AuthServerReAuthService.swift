@@ -525,9 +525,15 @@ public struct AuthServerReAuthService: Sendable {
         var fields = Self.submitFields(for: challenge, trustDevice: trustDevice)
         if challenge.currentMethod == .otp { fields["otpCode"] = code } else { fields["dynamicCode"] = code }
         let request = try Self.formRequest(path: Self.submitPath, fields: fields, referer: Self.viewURL(challenge), ajax: true)
+        // Some deployments answer with navigation instead of JSON. Inspect it before following:
+        // a redirect is only a reason to check CAS, never proof that the code was accepted.
         let (data, response) = try await AuthServerLoginService.load(request, using: session, limit: 999_999,
-            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, followsRedirects: false, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
+        if try Self.isSubmitContinuation(response, for: challenge) {
+            try await continueLogin(challenge: challenge, using: session, sessionDiagnostics: sessionDiagnostics)
+            return .verified
+        }
         let http = try AuthServerLoginService.http(response)
         guard http.url?.host == Self.host, http.url?.path == Self.submitPath else {
             throw AuthServerLoginError.invalidResponse
@@ -555,6 +561,26 @@ public struct AuthServerReAuthService: Sendable {
             }
             return .verified
         }
+    }
+
+    /// Only recognise navigation from the exact submit endpoint to CAS or the original service.
+    /// Keep the original service in continueLogin; never take a new target from Location.
+    static func isSubmitContinuation(_ response: URLResponse, for challenge: AuthServerReAuthChallenge) throws -> Bool {
+        guard let http = response as? HTTPURLResponse, [301, 302, 303].contains(http.statusCode) else { return false }
+        guard let source = http.url, source.scheme == "https", source.host == host,
+              (source.port ?? 443) == 443, source.path == submitPath,
+              let location = http.value(forHTTPHeaderField: "Location"),
+              let target = URL(string: location, relativeTo: source)?.absoluteURL,
+              target.scheme == "https", target.user == nil, target.password == nil else {
+            throw AuthServerLoginError.invalidResponse
+        }
+        if isView(target) { throw AuthServerReAuthError.challengeExpired }
+        let isLogin = target.host == host && (target.port ?? 443) == 443 &&
+            ["/authserver/login", "/lyuapServer/login"].contains(target.path)
+        let isService = target.host == challenge.service.host &&
+            (target.port ?? 443) == (challenge.service.port ?? 443) && target.path == challenge.service.path
+        guard isLogin || isService else { throw AuthServerLoginError.invalidResponse }
+        return true
     }
 
     /// The `code` of a reAuthSubmit answer. Empty or malformed JSON is `invalidResponse`, never
