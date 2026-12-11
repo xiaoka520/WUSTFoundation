@@ -21,3 +21,5 @@ let schedule = try await client.fetchCampusShuttleSchedule()
 已登录的 Safari 可从两个门户读取校车卡片。自动回归覆盖主源成功、主源失败后的切换、各门户的凭据选取及取消。App 内真实账号的自动切换仍需验证。
 
 宿主可通过 `fetchCampusShuttleSchedule(renewSession:)` 提供凭证续期回调。主备门户均要求认证后，WF 调用一次回调并用返回的客户端重试。App 从安全存储选择通行密钥或密码，WF 的现有登录接口处理自动 OTP 和待完成二次验证。回调应强制凭证登录，避免只恢复教务 Cookie。重试失败直接返回错误，不重复调用回调。
+
+校车凭证续期应向 `SchoolLoginDestination.campusShuttle` 提交通行密钥或密码登录，CAS service 为原门户 `/shiro-cas`。WF 沿用自动 OTP 和待完成二次验证流程，保留主备门户各自的 Cookie，并在需要时建立教务会话供账号校验。原门户用户信息未返回 accessToken 时，可使用其已验证的 CAS Cookie 查询卡片。

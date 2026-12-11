@@ -42,6 +42,19 @@ extension WUSTLoginClient {
         using authenticatedSession: URLSession,
         requiringPendingReAuthID requiredID: UUID? = nil
     ) async throws -> WUSTLoginResult {
+        let initialCookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
+        let hasPortalSession = initialCookies.contains {
+            ["portal.wust.edu.cn", "portaltest.wust.edu.cn"].contains(
+                $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            )
+        }
+        if hasPortalSession {
+            let expectedVersion = version
+            do { try await UndergraduateAuthService().establishSession(using: authenticatedSession) }
+            catch where Self.canDeferTeachingSession(error) { }
+            try checkActive(expectedVersion)
+            if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
+        }
         let cookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         return try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: requiredID)
     }

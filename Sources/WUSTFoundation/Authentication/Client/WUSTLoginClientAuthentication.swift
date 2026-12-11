@@ -59,6 +59,18 @@ struct AuthenticationCoordinator {
     }
 }
 
+public enum SchoolLoginDestination: Sendable {
+    case teaching
+    case campusShuttle
+
+    var serviceURL: URL {
+        switch self {
+        case .teaching: URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
+        case .campusShuttle: URL(string: "https://portal.wust.edu.cn/shiro-cas")!
+        }
+    }
+}
+
 extension WUSTLoginClient {
     /// Fetches the form and prepares one trajectory without submitting a CAPTCHA or password.
     /// Start from the login view's task; loginWithAuthServer consumes the same session once.
@@ -155,9 +167,10 @@ extension WUSTLoginClient {
     /// `sendReAuthSMSCode()` / `submitReAuthCode(_:)` on the same client. This is a distinct,
     /// expected step, not a password error.
     public func loginWithAuthServer(password: String, maxSliderAttempts: Int = 3,
+                                    destination: SchoolLoginDestination = .teaching,
                                     diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> WUSTLoginResult {
         try await run(kind: .login) {
-            try await self.performAuthServerLogin(password: password, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics)
+            try await self.performAuthServerLogin(password: password, maxSliderAttempts: maxSliderAttempts, destination: destination, diagnostics: diagnostics)
         }
     }
 
@@ -166,15 +179,16 @@ extension WUSTLoginClient {
     /// the one-time assertion. Apple's associated-domain requirements still apply to the caller.
     public func loginWithPasskey(
         binding: AuthServerPasskeyBinding, applicationName: String? = nil,
+        destination: SchoolLoginDestination = .teaching,
         authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
     ) async throws -> WUSTLoginResult {
         try await run(kind: .login, cancelOnCallerCancellation: true) {
-            try await self.performPasskeyLogin(binding: binding, applicationName: applicationName, authenticate: authenticate)
+            try await self.performPasskeyLogin(binding: binding, applicationName: applicationName, destination: destination, authenticate: authenticate)
         }
     }
 
     private func performPasskeyLogin(
-        binding: AuthServerPasskeyBinding, applicationName: String?,
+        binding: AuthServerPasskeyBinding, applicationName: String?, destination: SchoolLoginDestination,
         authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
     ) async throws -> WUSTLoginResult {
         authentication.clearPendingManualLogin()
@@ -186,7 +200,7 @@ extension WUSTLoginClient {
         var retained = false
         defer { if !retained { candidate.invalidateAndCancel() } }
         let identity = try PasskeyApplicationIdentity(applicationName: applicationName)
-        let outcome = try await AuthServerPasskeyService().login(binding: binding, using: candidate, userAgent: identity.userAgent, authenticate: authenticate)
+        let outcome = try await AuthServerPasskeyService().login(binding: binding, using: candidate, userAgent: identity.userAgent, service: destination.serviceURL, authenticate: authenticate)
         try checkActive(expectedVersion)
         if case .reAuthRequired(let challenge) = outcome {
             retained = true
@@ -195,7 +209,7 @@ extension WUSTLoginClient {
         return try await completeSchoolLogin(using: candidate)
     }
 
-    private func performAuthServerLogin(password: String, maxSliderAttempts: Int,
+    private func performAuthServerLogin(password: String, maxSliderAttempts: Int, destination: SchoolLoginDestination,
                                         diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws -> WUSTLoginResult {
         guard !password.isEmpty else { throw AuthServerLoginError.invalidInput }
         guard (1...5).contains(maxSliderAttempts) else { throw SliderCaptchaError.invalidAttempts }
@@ -203,6 +217,7 @@ extension WUSTLoginClient {
         authentication.clearPendingSMSLogin()
         authentication.clearPendingReAuth()
         let expectedVersion = version
+        if destination == .campusShuttle { authentication.clearPendingPasswordPreparation() }
         let pending = authentication.pendingPasswordPreparation
         authentication.pendingPasswordPreparation = nil
         let candidate = pending?.session ?? Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
@@ -218,7 +233,7 @@ extension WUSTLoginClient {
                 candidate.invalidateAndCancel()
             }
         }
-        else { preparation = try await service.prepare(using: candidate, diagnostics: diagnostics) }
+        else { preparation = try await service.prepare(service: destination.serviceURL, using: candidate, diagnostics: diagnostics) }
         try checkActive(expectedVersion)
         let outcome = try await service.login(username: username, password: password, preparation: preparation, using: candidate,
                                                maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics, sessionDiagnostics: sessionDiagnostics)

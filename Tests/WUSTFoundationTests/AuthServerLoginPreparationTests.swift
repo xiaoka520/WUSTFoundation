@@ -4,6 +4,19 @@ import Testing
 @testable import WUSTFoundation
 
 struct AuthServerLoginPreparationTests {
+    @Test func portalPreparationTargetsPortalCASInsteadOfTeaching() async throws {
+        let fixture = try PreparationFixture()
+        defer { fixture.close() }
+        let preparation = try await AuthServerLoginService().prepare(
+            service: SchoolLoginDestination.campusShuttle.serviceURL, using: fixture.session, diagnostics: nil
+        )
+        let request = try #require(fixture.requests().first)
+        let url = try #require(request.url)
+        let target = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "service" }?.value
+        #expect(target == "https://portal.wust.edu.cn/shiro-cas")
+        #expect(preparation.service.absoluteString == target)
+    }
+
     @Test func remainingWaitUsesElapsedPreparationTime() throws {
         let challenge = try SliderCaptchaTests.challenge()
         let solution = try SliderCaptchaSolver().solve(challenge)
