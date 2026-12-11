@@ -34,6 +34,21 @@ struct CampusShuttleTests {
         #expect(schedule.departures.map(\.departureTime) == ["09:00"])
     }
 
+    @Test func renderedTableKeepsCaptionAndNotes() throws {
+        let html = """
+        <table>
+          <caption>校车时刻表</caption>
+          <tr><th>日期</th><th>起点</th><th>终点</th><th>发车时间</th><th>行 车 线 路</th></tr>
+          <tr><td>工作日</td><td>青山</td><td>黄家湖</td><td>06:50</td><td>经临江大道</td></tr>
+        </table>
+        <p>注：节假日除外。</p>
+        """
+        let schedule = try CampusShuttle.parseRenderedSchedule(html)
+        #expect(schedule.title == "校车时刻表")
+        #expect(schedule.departures.map(\.departureTime) == ["06:50"])
+        #expect(schedule.notes == ["注：节假日除外。"])
+    }
+
     @Test func bothPortalsRequireAuthenticationAtMostOnceEach() async {
         let session = makeSession(primary: .authenticationRequired, backup: .authenticationRequired)
         defer { session.invalidateAndCancel() }

@@ -2,6 +2,13 @@ import Foundation
 
 public enum CampusShuttle {
     public static let scheduleURL = CampusShuttlePortal.primary.scheduleURL
+    public static let backupScheduleURL = CampusShuttlePortal.backup.scheduleURL
+
+    /// Reads the timetable already displayed by the official portal in a browser.
+    public static func parseRenderedSchedule(_ html: String) throws -> CampusShuttleSchedule {
+        guard html.utf8.count <= 256_000 else { throw CampusShuttleError.invalidSchedule }
+        return try CampusShuttleParser().parse(html)
+    }
 }
 
 enum CampusShuttlePortal: String, Sendable {
