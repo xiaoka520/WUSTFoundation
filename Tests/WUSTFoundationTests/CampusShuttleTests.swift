@@ -34,6 +34,41 @@ struct CampusShuttleTests {
         #expect(schedule.departures.map(\.departureTime) == ["09:00"])
     }
 
+    @Test func callbackCredentialsTakePrecedenceWhenNewPortalUsesRedirect() async throws {
+        let session = makeSession(primary: .unavailable, backup: .redirectToken)
+        defer { session.invalidateAndCancel() }
+
+        let schedule = try await CampusShuttleService().fetchSchedule(using: session)
+        #expect(schedule.departures.map(\.departureTime) == ["09:00"])
+    }
+
+    @Test func callbackCredentialsAreScopedToTheSelectedPortal() {
+        let url = URL(string: "https://portaltest.wust.edu.cn/#/xcxq?tokenId=synthetic%2Btoken&Authorization=bad%0Avalue")!
+        #expect(PortalLanding(url: url, portal: .backup).tokenID == "synthetic+token")
+        #expect(PortalLanding(url: url, portal: .backup).authorization == nil)
+        #expect(PortalLanding(url: url, portal: .primary).tokenID == nil)
+    }
+
+    @Test func redirectDelegatePreservesFragmentFromLocation() throws {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let portal = CampusShuttlePortal.backup
+        let request = URLRequest(url: portal.baseURL)
+        let task = session.dataTask(with: request)
+        let response = try #require(HTTPURLResponse(
+            url: portal.baseURL.appendingPathComponent("shiro-cas"), statusCode: 302,
+            httpVersion: nil, headerFields: ["Location": "/#/xcxq?tokenId=synthetic"]
+        ))
+        let delegate = PortalSSORedirectDelegate(portal: portal)
+
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request) {
+            #expect($0?.url == portal.baseURL)
+        }
+
+        let landing = try #require(delegate.landingURL)
+        #expect(PortalLanding(url: landing, portal: portal).tokenID == "synthetic")
+    }
+
     @Test func renderedTableKeepsCaptionAndNotes() throws {
         let html = """
         <table>
@@ -96,7 +131,7 @@ struct CampusShuttleTests {
 
 private final class ShuttleProtocol: URLProtocol, @unchecked Sendable {
     enum Outcome: Sendable {
-        case available, cookieOnly, authenticationRequired, unavailable, invalidResponse, invalidSchedule, cancelled
+        case available, redirectToken, cookieOnly, authenticationRequired, unavailable, invalidResponse, invalidSchedule, cancelled
     }
 
     static let state = State()
@@ -161,6 +196,10 @@ private final class ShuttleProtocol: URLProtocol, @unchecked Sendable {
                 if outcome == .authenticationRequired {
                     return .success((200, "<form>login</form>", URL(string: "https://auth.wust.edu.cn/authserver/login")!, ["Content-Type": "text/html"]))
                 }
+                if outcome == .redirectToken {
+                    let landing = URL(string: portal.origin + "/#/xcxq?tokenId=callback-profile&Authorization=callback-card")!
+                    return .success((200, "<html>portal</html>", landing, ["Content-Type": "text/html"]))
+                }
                 storage?.setCookie(HTTPCookie(properties: [.domain: portal.rawValue, .path: "/", .name: "tokenId", .value: cookieToken, .secure: "TRUE"])!)
                 return .success((200, "<html>portal</html>", portal.baseURL, ["Content-Type": "text/html"]))
             }
@@ -168,10 +207,10 @@ private final class ShuttleProtocol: URLProtocol, @unchecked Sendable {
             if url.path == "/tryLoginUserInfo" {
                 #expect(request.value(forHTTPHeaderField: "Origin") == portal.origin)
                 if ssoCounts[portal, default: 0] == 0 {
-                    #expect(request.value(forHTTPHeaderField: "Authorization") == "undefined")
+                    #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
                     return .success((302, "{}", url, json))
                 }
-                #expect(request.value(forHTTPHeaderField: "Authorization") == cookieToken)
+                #expect(request.value(forHTTPHeaderField: "Authorization") == (outcome == .redirectToken ? "callback-profile" : cookieToken))
                 if outcome == .invalidResponse { return .success((200, "not json", url, json)) }
                 let profile = outcome == .cookieOnly
                     ? #"{"meta":{"success":true,"statusCode":200},"data":{"userId":"synthetic-user"}}"#
@@ -179,7 +218,11 @@ private final class ShuttleProtocol: URLProtocol, @unchecked Sendable {
                 return .success((200, profile, url, json))
             }
 
-            let cardToken = portal == .primary ? "primary-token" : outcome == .cookieOnly ? cookieToken : "backup-token"
+            let cardToken = switch outcome {
+            case .redirectToken: "callback-card"
+            case .cookieOnly: cookieToken
+            default: portal == .primary ? "primary-token" : "backup-token"
+            }
             #expect(request.value(forHTTPHeaderField: "Authorization") == cardToken)
             #expect(request.value(forHTTPHeaderField: "loginUserDeptId") == (portal == .primary ? "test-department" : nil))
             let time = portal == .primary ? "08:00" : "09:00"

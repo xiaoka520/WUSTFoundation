@@ -1,8 +1,11 @@
 import CryptoKit
 import Foundation
+import os
 
 struct CampusShuttleService: Sendable {
     private static let cardPath = "api/upp/contentDisplay/queryAppointCard/e05973ba27214e7a97234733848f05d5"
+
+    var diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil
 
     func fetchSchedule(using session: URLSession) async throws -> CampusShuttleSchedule {
         do {
@@ -18,18 +21,20 @@ struct CampusShuttleService: Sendable {
         do { return try await readSchedule(from: portal, using: session) }
         catch CampusShuttleError.authenticationRequired {
             try Task.checkCancellation()
-            try await establishPortalSession(for: portal, using: session)
-            return try await readSchedule(from: portal, using: session)
+            let landing = try await establishPortalSession(for: portal, using: session)
+            return try await readSchedule(from: portal, using: session, landing: landing)
         }
     }
 
-    private func establishPortalSession(for portal: CampusShuttlePortal, using session: URLSession) async throws {
+    private func establishPortalSession(for portal: CampusShuttlePortal, using session: URLSession) async throws -> PortalLanding {
         var components = URLComponents(url: portal.baseURL.appendingPathComponent("auth"), resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "service", value: portal.scheduleURL.absoluteString)]
         var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
         request.timeoutInterval = 30
         request.setValue("text/html", forHTTPHeaderField: "Accept")
-        let (_, response) = try await session.data(for: request, delegate: PortalSSORedirectDelegate(portal: portal))
+        let delegate = PortalSSORedirectDelegate(portal: portal)
+        let (_, response) = try await session.data(for: request, delegate: delegate)
+        LoginSessionDiagnostic.record(.shuttlePortalSSOResponse, using: session, response: response, diagnostics: diagnostics)
         guard let http = response as? HTTPURLResponse, let url = http.url else { throw CampusShuttleError.invalidResponse }
         if http.statusCode == 401 || (300..<400).contains(http.statusCode) ||
             ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? "") {
@@ -37,23 +42,28 @@ struct CampusShuttleService: Sendable {
         }
         guard http.statusCode == 200 else { throw CampusShuttleError.unexpectedStatusCode(http.statusCode) }
         guard portal.contains(url) else { throw CampusShuttleError.invalidResponse }
-        // The profile and card JSON, rather than this HTML response, validate the portal session.
+        // URLSession can strip fragments from the response URL. The redirect's
+        // Location preserves the portal's client-side parameters.
+        return PortalLanding(url: delegate.landingURL ?? url, portal: portal)
     }
 
-    private func readSchedule(from portal: CampusShuttlePortal, using session: URLSession) async throws -> CampusShuttleSchedule {
+    private func readSchedule(
+        from portal: CampusShuttlePortal, using session: URLSession, landing: PortalLanding? = nil
+    ) async throws -> CampusShuttleSchedule {
         var login = makeRequest(path: "tryLoginUserInfo", method: "POST", portal: portal, using: session)
         login.setValue("ly-upp", forHTTPHeaderField: "gatewayAppId")
         login.setValue("application/x-www-form-urlencoded;charset=utf-8", forHTTPHeaderField: "Content-Type")
         login.setValue(portal.origin, forHTTPHeaderField: "Origin")
         let token = session.configuration.httpCookieStorage?.cookies(for: portal.baseURL)?
             .first(where: { $0.name == "tokenId" }).map { $0.value.removingPercentEncoding ?? $0.value }
-        login.setValue(token ?? "undefined", forHTTPHeaderField: "Authorization")
-        let profile: PortalProfile = try await fetch(login, from: portal, using: session)
+        login.setValue(landing?.tokenID ?? token, forHTTPHeaderField: "Authorization")
+        let profile: PortalProfile = try await fetch(login, from: portal, using: session, stage: .shuttlePortalProfileResponse)
         let cardToken: String? = switch portal {
-        case .primary: profile.accessToken ?? "null"
-        case .backup: [profile.tokenID, token].compactMap { $0 }.first { !$0.isEmpty }
+        case .primary: profile.accessToken
+        case .backup:
+            [landing?.authorization, profile.tokenID, landing?.tokenID, token].compactMap { $0 }.first { !$0.isEmpty }
         }
-        guard !profile.userID.value.isEmpty, let cardToken else {
+        guard !profile.userID.value.isEmpty, let cardToken, !cardToken.isEmpty else {
             throw CampusShuttleError.authenticationRequired
         }
 
@@ -66,7 +76,7 @@ struct CampusShuttleService: Sendable {
             request.setValue(profile.departmentID?.value, forHTTPHeaderField: "loginUserDeptId")
         }
 
-        let card: PortalCard = try await fetch(request, from: portal, using: session)
+        let card: PortalCard = try await fetch(request, from: portal, using: session, stage: .shuttlePortalCardResponse)
         return try CampusShuttleParser().parse(card.contentDisplay.html)
     }
 
@@ -96,8 +106,11 @@ struct CampusShuttleService: Sendable {
         return request
     }
 
-    private func fetch<Value: Decodable>(_ request: URLRequest, from portal: CampusShuttlePortal, using session: URLSession) async throws -> Value {
+    private func fetch<Value: Decodable>(
+        _ request: URLRequest, from portal: CampusShuttlePortal, using session: URLSession, stage: LoginSessionDiagnostic.Stage
+    ) async throws -> Value {
         let (data, response) = try await session.data(for: request, delegate: CampusShuttleRedirectDelegate())
+        LoginSessionDiagnostic.record(stage, using: session, response: response, diagnostics: diagnostics)
         guard let http = response as? HTTPURLResponse, let url = http.url,
               portal.contains(url) else { throw CampusShuttleError.invalidResponse }
         if http.statusCode == 401 || (300..<400).contains(http.statusCode) {
@@ -115,11 +128,35 @@ struct CampusShuttleService: Sendable {
         guard let value = envelope.data else { throw CampusShuttleError.invalidResponse }
         return value
     }
+}
 
+struct PortalLanding {
+    let tokenID: String?
+    let authorization: String?
+
+    init(url: URL, portal: CampusShuttlePortal) {
+        let fragment = portal.contains(url)
+            ? URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedFragment
+            : nil
+        let parts = fragment?.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let items = parts?.dropFirst().first?.split(separator: "&") ?? []
+        func value(for key: String) -> String? {
+            guard let item = items.first(where: { $0.hasPrefix(key + "=") }),
+                  let value = item.dropFirst(key.count + 1).removingPercentEncoding,
+                  !value.isEmpty,
+                  value.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+            return value
+        }
+        tokenID = value(for: "tokenId")
+        authorization = value(for: "Authorization")
+    }
 }
 
 final class PortalSSORedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     private let portal: CampusShuttlePortal
+    private let redirectLanding = OSAllocatedUnfairLock<URL?>(initialState: nil)
+
+    var landingURL: URL? { redirectLanding.withLock { $0 } }
 
     init(portal: CampusShuttlePortal) { self.portal = portal }
 
@@ -133,7 +170,12 @@ final class PortalSSORedirectDelegate: NSObject, URLSessionTaskDelegate, Sendabl
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(permits(request) ? request : nil)
+        guard permits(request) else { completionHandler(nil); return }
+        if let location = response.value(forHTTPHeaderField: "Location"),
+           let url = URL(string: location, relativeTo: response.url)?.absoluteURL, portal.contains(url) {
+            redirectLanding.withLock { $0 = url }
+        }
+        completionHandler(request)
     }
 }
 

@@ -8,7 +8,7 @@ let schedule = try await client.fetchCampusShuttleSchedule()
 
 校车查询优先走[原门户](https://portal.wust.edu.cn/#/index70)。认证、请求或表格解析失败时，再尝试[新门户](https://portaltest.wust.edu.cn/#/xcxq)；取消请求时直接停止。「打开门户原表」仍指向原门户。
 
-两个门户分别使用自身的 `tryLoginUserInfo` 和 `/auth`，只读取适用于请求门户的 Cookie。原门户查询校车卡片时使用用户信息返回的 `accessToken`；新门户使用返回的 `tokenId`，缺失时使用自身的 `tokenId` Cookie。用户信息、卡片 JSON 和表格解析全部成功才返回时刻表。
+两个门户分别使用自身的 `tryLoginUserInfo` 和 `/auth`，只读取适用于请求门户的 Cookie。认证回跳中的 `tokenId` 优先用于读取用户信息。原门户查询卡片使用用户信息的 `accessToken`；新门户优先使用认证回跳中的 `Authorization`，其次使用用户信息、回跳或自身 Cookie 中的 `tokenId`。用户信息、卡片 JSON 和表格解析全部成功才返回时刻表。
 
 - `CampusShuttleError.authenticationRequired`：门户/统一认证仍未登录或要求额外交互。App 提供官方登录提示，不提示“检查网络连接”，也不使已有教务会话失效。
 - `unexpectedStatusCode` / `rejected`：HTTP 或业务拒绝；不会无限触发 SSO。
