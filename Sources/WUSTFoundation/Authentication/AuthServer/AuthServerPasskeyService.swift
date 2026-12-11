@@ -67,6 +67,7 @@ struct AuthServerPasskeyService {
 
     func login(binding: AuthServerPasskeyBinding, using session: URLSession, userAgent: String = Self.userAgent,
                service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
+               sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
                authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion)
         async throws -> AuthServerPasswordOutcome {
         guard !binding.userID.isEmpty, !binding.deviceID.isEmpty,
@@ -105,7 +106,8 @@ struct AuthServerPasskeyService {
         let submission = try Self.submission(assertion, context: context, fields: fields,
                                               binding: binding, loginURL: preparation.loginURL, userAgent: userAgent)
         let (data, completed) = try await AuthServerLoginService.load(submission, using: session,
-            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: nil))
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completed, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
             data: data, response: completed, service: preparation.service, using: session
         ) { return .completed }

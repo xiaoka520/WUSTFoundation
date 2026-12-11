@@ -248,7 +248,7 @@ extension WUSTLoginClient {
         var retained = false
         defer { if !retained { candidate.invalidateAndCancel() } }
         let identity = try PasskeyApplicationIdentity(applicationName: applicationName)
-        let outcome = try await AuthServerPasskeyService().login(binding: binding, using: candidate, userAgent: identity.userAgent, service: destination.serviceURL, authenticate: authenticate)
+        let outcome = try await AuthServerPasskeyService().login(binding: binding, using: candidate, userAgent: identity.userAgent, service: destination.serviceURL, sessionDiagnostics: sessionDiagnostics, authenticate: authenticate)
         try checkActive(expectedVersion)
         if case .reAuthRequired(let challenge) = outcome {
             retained = true
