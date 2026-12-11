@@ -27,3 +27,5 @@ let schedule = try await client.fetchCampusShuttleSchedule()
 自动二次验证中止后，读取 `client.automaticReAuthFailure` 获取阶段、错误类型、错误码和可显示的说明。阶段区分学校未提供 OTP、缺少密钥、密钥读取失败、切换方式失败、提交失败、OTP 通过后的会话校验失败，以及自动尝试被拒绝。原始错误继续抛出，待验证 challenge 保持原有生命周期；取消、注销或开始新认证会清除失败信息。信息不包含账号、Cookie、Token、OTP 密钥、验证码或响应正文。
 
 二次验证提交兼容 JSON 和 HTTP 301/302/303 导航响应。导航仅允许指向学校登录页或本次原始 CAS service；随后仍需沿用同一会话完成 CAS 并确认业务落地，重定向本身不代表 OTP 已通过。返回二次验证页、缺少 Location 或其他目标均不会记为认证成功。
+
+校车门户 `/shiro-cas` 回调若返回指向同一门户主页的 HTTP Location，认证和门户 SSO 的跳转代理会先改为 HTTPS 再跟随。此兼容仅适用于已知主备门户、HTTPS 回调来源、只读且无请求体的主页导航；其他 HTTP 跳转仍被拒绝。诊断另记录源与目标 scheme，避免将业务回跳故障误判成验证码提交拒绝。

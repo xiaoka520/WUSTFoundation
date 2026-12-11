@@ -4,6 +4,54 @@ import Testing
 
 @Suite(.serialized)
 struct CampusShuttleTests {
+    @Test(arguments: [CampusShuttlePortal.primary, .backup])
+    func callbackNavigationUpgradesToHTTPSBeforeEitherDelegateFollows(_ portal: CampusShuttlePortal) throws {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let destination = "http://\(portal.rawValue)/#/xcxq?tokenId=synthetic%2Btoken"
+        let response = try #require(HTTPURLResponse(
+            url: portal.baseURL.appendingPathComponent("shiro-cas"), statusCode: 302,
+            httpVersion: nil, headerFields: ["Location": destination]
+        ))
+        let request = URLRequest(url: URL(string: destination)!)
+        let task = session.dataTask(with: portal.baseURL)
+        let expected = URL(string: destination.replacingOccurrences(of: "http:", with: "https:"))!
+        let auth = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
+        auth.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request) {
+            #expect($0?.url == expected)
+            #expect($0?.httpMethod == "GET")
+        }
+        let portalDelegate = PortalSSORedirectDelegate(portal: portal)
+        portalDelegate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request) {
+            #expect($0?.url == expected)
+        }
+        let landing = try #require(portalDelegate.landingURL)
+        #expect(landing.scheme == "https")
+        #expect(PortalLanding(url: landing, portal: portal).tokenID == "synthetic+token")
+    }
+
+    @Test func callbackUpgradeIsRestrictedToTheKnownReadOnlyHomeNavigation() throws {
+        let source = URL(string: "https://portal.wust.edu.cn/shiro-cas")!
+        let policy = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
+        let response = try #require(HTTPURLResponse(url: source, statusCode: 302, httpVersion: nil, headerFields: nil))
+        for destination in ["http://other.invalid/", "http://portaltest.wust.edu.cn/", "http://portal.wust.edu.cn:8080/", "http://user:pass@portal.wust.edu.cn/", "http://portal.wust.edu.cn/api/private", "http://auth.wust.edu.cn/authserver/login"] {
+            let request = URLRequest(url: URL(string: destination)!)
+            #expect(CampusShuttlePortal.secureCallbackRequest(request, from: response) == nil)
+            #expect(!policy.permits(request))
+        }
+        var request = URLRequest(url: URL(string: "http://portal.wust.edu.cn/")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data("sensitive".utf8)
+        #expect(CampusShuttlePortal.secureCallbackRequest(request, from: response) == nil)
+        request.httpMethod = "GET"
+        #expect(CampusShuttlePortal.secureCallbackRequest(request, from: response) == nil)
+        request.httpBody = nil
+        for address in ["https://portal.wust.edu.cn/auth", "http://portal.wust.edu.cn/shiro-cas", "https://other.invalid/shiro-cas"] {
+            let other = try #require(HTTPURLResponse(url: URL(string: address)!, statusCode: 302, httpVersion: nil, headerFields: nil))
+            #expect(CampusShuttlePortal.secureCallbackRequest(request, from: other) == nil)
+        }
+    }
+
     @Test func adoptingSchoolCookiesKeepsPortalCookiesScopedToTheirHost() throws {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }

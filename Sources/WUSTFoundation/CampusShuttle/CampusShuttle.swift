@@ -21,6 +21,27 @@ enum CampusShuttlePortal: String, Sendable {
         URL(string: origin + (self == .primary ? "/#/index70" : "/#/xcxq"))!
     }
 
+    /// The portal callback can emit an HTTP home-page Location behind its TLS proxy.
+    /// Upgrade this one known navigation before URLSession sends anything; keep all other
+    /// HTTP redirects subject to the caller's normal rejection policy.
+    static func secureCallbackRequest(_ request: URLRequest, from response: HTTPURLResponse) -> URLRequest? {
+        guard let source = response.url, let host = source.host,
+              let portal = Self(rawValue: host), portal.contains(source), source.path == "/shiro-cas",
+              [301, 302, 303].contains(response.statusCode),
+              let target = request.url, target.scheme == "http", target.host == host,
+              target.port == nil || target.port == 80, target.path == "/" || target.path.isEmpty,
+              target.user == nil, target.password == nil,
+              request.httpMethod == "GET" || request.httpMethod == "HEAD",
+              request.httpBody == nil, request.httpBodyStream == nil,
+              var components = URLComponents(url: target, resolvingAgainstBaseURL: false) else { return nil }
+        components.scheme = "https"
+        components.port = nil
+        guard let url = components.url else { return nil }
+        var upgraded = request
+        upgraded.url = url
+        return upgraded
+    }
+
     func contains(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == rawValue && (url.port ?? 443) == 443
             && url.user == nil && url.password == nil

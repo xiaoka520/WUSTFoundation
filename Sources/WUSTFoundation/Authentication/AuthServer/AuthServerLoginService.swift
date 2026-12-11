@@ -269,6 +269,7 @@ final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         LoginSessionDiagnostic.record(.authenticationRedirect, using: session, response: response,
                                       redirectURL: request.url, diagnostics: diagnostics)
-        completionHandler(followsRedirects && permits(request) ? request : nil)
+        let next = CampusShuttlePortal.secureCallbackRequest(request, from: response) ?? request
+        completionHandler(followsRedirects && permits(next) ? next : nil)
     }
 }
