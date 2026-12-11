@@ -71,6 +71,7 @@ public struct AuthServerLoginService: Sendable {
     func prepare(service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
                  using session: URLSession,
                  prepareAutomaticCaptcha: Bool = true,
+                 sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
                  diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws -> AuthServerLoginPreparation {
         guard service.scheme == "https", service.host != nil else { throw AuthServerLoginError.invalidInput }
         let createdAt = Date()
@@ -82,7 +83,8 @@ public struct AuthServerLoginService: Sendable {
         var initialRequest = URLRequest(url: loginURL)
         AuthServerRequestHeaders.apply(to: &initialRequest, ajax: false)
         diagnostics?(.requestProfile(name: "Safari-compatible/18.0"))
-        let (data, response) = try await Self.load(initialRequest, using: session)
+        let (data, response) = try await Self.load(initialRequest, using: session, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics))
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         let initial = try Self.http(response)
         diagnostics?(.httpResponse(endpoint: "login", status: initial.statusCode,
                                    expectedHost: initial.url?.host == loginURL.host,
