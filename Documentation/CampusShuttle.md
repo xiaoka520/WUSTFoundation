@@ -29,3 +29,5 @@ let schedule = try await client.fetchCampusShuttleSchedule()
 二次验证提交兼容 JSON 和 HTTP 301/302/303 导航响应。导航仅允许指向学校登录页或本次原始 CAS service；随后仍需沿用同一会话完成 CAS 并确认业务落地，重定向本身不代表 OTP 已通过。返回二次验证页、缺少 Location 或其他目标均不会记为认证成功。
 
 校车门户 `/shiro-cas` 回调若返回指向同一门户主页的 HTTP Location，认证和门户 SSO 的跳转代理会先改为 HTTPS 再跟随。此兼容仅适用于已知主备门户、HTTPS 回调来源、只读且无请求体的主页导航；其他 HTTP 跳转仍被拒绝。诊断另记录源与目标 scheme，避免将业务回跳故障误判成验证码提交拒绝。
+
+通行密钥向门户 service 登录后，WF 在同一个 Cookie 容器中继续向教务 service 完成学校身份认证，再执行原有会话与身份校验。门户签发的会话未必包含可复用的学校 SSO；仅凭门户 Cookie 去交换教务或访问个人中心会被误判为未登录。第二次认证按服务器要求使用同一验证器，已有 SSO 可直接完成；新 challenge 和取消继续遵循原生命周期。门户 Cookie 保留到最终客户端，校车查询使用已验证的门户会话。

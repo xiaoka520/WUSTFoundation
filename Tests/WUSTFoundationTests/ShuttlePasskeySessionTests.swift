@@ -1,0 +1,89 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import WUSTFoundation
+
+private final class ShuttlePasskeyProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var targets: [String] = []
+    static func reset() { lock.withLock { targets = [] } }
+    static var services: [String] { lock.withLock { targets } }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        var final = url
+        let data: Data
+        if url.path == "/authserver/startAssertion" {
+            data = Data(#"{"result":{"request":{"requestId":"fixture","publicKeyCredentialRequestOptions":{"challenge":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","rpId":"auth.wust.edu.cn","allowCredentials":[{"type":"public-key","id":"AQID"}]}}}}"#.utf8)
+        } else if url.path == "/authserver/login" {
+            let service = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "service" }!.value!
+            if request.httpMethod == "POST" {
+                Self.lock.withLock { Self.targets.append(service) }
+                final = URL(string: service)!
+                data = Data("<html>service landing</html>".utf8)
+            } else {
+                data = Data("""
+                <form id="pwdFromId" method="post" action="/authserver/login">
+                <input id="pwdEncryptSalt" value="0123456789abcdef">
+                <input type="hidden" name="execution" value="fixture">
+                <input type="hidden" name="_eventId" value="submit"></form>
+                <div id="fidoLoginDiv"><form method="post" action="/authserver/login">
+                <input type="hidden" name="execution" value="fixture">
+                <input type="hidden" name="_eventId" value="submit">
+                <input type="hidden" name="cllt" value="fidoLogin"></form></div>
+                """.utf8)
+            }
+        } else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
+        }
+        let response = HTTPURLResponse(url: final, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@Suite(.serialized)
+struct ShuttlePasskeySessionTests {
+    init() { ShuttlePasskeyProtocol.reset() }
+    private func client() throws -> WUSTLoginClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ShuttlePasskeyProtocol.self]
+        return try WUSTLoginClient(username: "fixture-account", sessionConfiguration: configuration, allowsIPv6: true)
+    }
+    private static func assertion(_ request: AuthServerPasskeyRequest) throws -> AuthServerPasskeyAssertion {
+        var authenticator = Data(SHA256.hash(data: Data(request.relyingPartyID.utf8)))
+        authenticator.append(contentsOf: [5, 0, 0, 0, 0])
+        let client: [String: Any] = ["type": "webauthn.get", "origin": "https://auth.wust.edu.cn",
+                                   "challenge": AuthServerPasskeyService.encode(request.challenge)]
+        return AuthServerPasskeyAssertion(credentialID: Data([1, 2, 3]), authenticatorData: authenticator,
+            clientDataJSON: try JSONSerialization.data(withJSONObject: client), signature: Data([1]))
+    }
+    @Test(arguments: [SchoolLoginDestination.teaching, .campusShuttle])
+    func verifiesSchoolIdentityAfterPortalAuthentication(_ destination: SchoolLoginDestination) async throws {
+        let client = try client()
+        // Landing pages alone have no authenticated cookies in this fixture: both services must
+        // be visited in the right order, but they must still fail final identity validation.
+        await #expect(throws: UndergraduateAuthServiceError.teachingCookieNotReceived) {
+            try await client.loginWithPasskey(binding: .init(userID: "fixture-user", deviceID: "fixture-device"),
+                destination: destination, authenticate: { try Self.assertion($0) })
+        }
+        let teaching = SchoolLoginDestination.teaching.serviceURL.absoluteString
+        let portal = SchoolLoginDestination.campusShuttle.serviceURL.absoluteString
+        #expect(ShuttlePasskeyProtocol.services == (destination == .campusShuttle ? [portal, teaching] : [teaching]))
+    }
+    @Test func cancellationDuringSchoolConfirmationDoesNotAdoptThePortalSession() async throws {
+        let client = try client()
+        await #expect(throws: CancellationError.self) {
+            try await client.loginWithPasskey(binding: .init(userID: "fixture-user", deviceID: "fixture-device"),
+                destination: .campusShuttle, authenticate: { request in
+                    if !ShuttlePasskeyProtocol.services.isEmpty { throw CancellationError() }
+                    return try Self.assertion(request)
+                })
+        }
+        #expect(ShuttlePasskeyProtocol.services == [SchoolLoginDestination.campusShuttle.serviceURL.absoluteString])
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) { try await client.fetchStudentInfo() }
+    }
+}

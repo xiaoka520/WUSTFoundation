@@ -254,6 +254,21 @@ extension WUSTLoginClient {
             retained = true
             return try await continueWithReAuth(challenge, using: candidate)
         }
+        if destination == .campusShuttle {
+            // Portal CAS can issue its own session without a reusable school SSO session.
+            // Complete school identity verification in this same cookie jar, retaining the
+            // portal session rather than discarding it and falling back to password + OTP.
+            let school = try await AuthServerPasskeyService().login(
+                binding: binding, using: candidate, userAgent: identity.userAgent,
+                service: SchoolLoginDestination.teaching.serviceURL,
+                sessionDiagnostics: sessionDiagnostics, authenticate: authenticate
+            )
+            try checkActive(expectedVersion)
+            if case .reAuthRequired(let challenge) = school {
+                retained = true
+                return try await continueWithReAuth(challenge, using: candidate)
+            }
+        }
         return try await completeSchoolLogin(using: candidate)
     }
 
