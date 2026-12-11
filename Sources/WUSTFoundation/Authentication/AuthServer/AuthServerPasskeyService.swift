@@ -66,13 +66,14 @@ struct AuthServerPasskeyService {
     }
 
     func login(binding: AuthServerPasskeyBinding, using session: URLSession, userAgent: String = Self.userAgent,
+               service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
                authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion)
         async throws -> AuthServerPasswordOutcome {
         guard !binding.userID.isEmpty, !binding.deviceID.isEmpty,
               binding.userID.utf8.count <= 1024, binding.deviceID.utf8.count <= 4096 else {
             throw AuthServerPasskeyError.invalidBinding
         }
-        let preparation = try await AuthServerLoginService().prepare(using: session, prepareAutomaticCaptcha: false, diagnostics: nil)
+        let preparation = try await AuthServerLoginService().prepare(service: service, using: session, prepareAutomaticCaptcha: false, diagnostics: nil)
         guard let html = preparation.html else { return .completed }
         let fields = try Self.formFields(html: html, loginURL: preparation.loginURL)
         let endpoint = URL(string: "https://auth.wust.edu.cn/authserver/startAssertion")!

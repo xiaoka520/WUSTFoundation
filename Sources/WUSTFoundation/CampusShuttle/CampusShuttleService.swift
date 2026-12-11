@@ -62,7 +62,8 @@ struct CampusShuttleService: Sendable {
         case .backup:
             [landing?.authorization, profile.tokenID, landing?.tokenID, token].compactMap { $0 }.first { !$0.isEmpty }
         }
-        guard !profile.userID.value.isEmpty, let cardToken, !cardToken.isEmpty else {
+        guard !profile.userID.value.isEmpty,
+              portal == .primary || cardToken?.isEmpty == false else {
             throw CampusShuttleError.authenticationRequired
         }
 
