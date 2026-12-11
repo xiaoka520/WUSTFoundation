@@ -4,6 +4,7 @@ import Foundation
 struct AuthenticationCoordinator {
     var pendingSMSLogin: (context: AuthServerSMSLoginContext, session: URLSession)?
     var pendingReAuth: PendingReAuth?
+    var automaticReAuthFailure: AutomaticReAuthFailure?
     var pendingPasswordPreparation: PasswordPreparation?
     var pendingManualLogin: ManualSliderCaptchaSession?
 
@@ -33,6 +34,7 @@ struct AuthenticationCoordinator {
     mutating func clearPendingReAuth() {
         pendingReAuth?.session.invalidateAndCancel()
         pendingReAuth = nil
+        automaticReAuthFailure = nil
     }
 
     mutating func clearPendingSMSLogin() {
@@ -56,6 +58,52 @@ struct AuthenticationCoordinator {
         clearPendingPasswordPreparation()
         clearPendingSMSLogin()
         clearPendingReAuth()
+    }
+}
+
+/// Safe metadata describing why automatic secondary verification stopped.
+/// Contains no account identifiers, secrets, verification codes or response bodies.
+public struct AutomaticReAuthFailure: Sendable, Equatable, LocalizedError {
+    public enum Stage: String, Sendable {
+        case otpNotOffered, secretMissing, secretRead, selectMethod, submitOTP, completeLogin, rejected
+    }
+
+    public let stage: Stage
+    public let errorType: String?
+    public let errorCode: Int?
+    public let cause: String?
+
+    init(stage: Stage, error: (any Error)? = nil) {
+        self.stage = stage
+        errorType = error.map { String(reflecting: type(of: $0)) }
+        if let storeError = error as? OTPSecretStoreError, case .keychain(let status) = storeError {
+            errorCode = Int(status)
+        } else {
+            errorCode = error.map { ($0 as NSError).code }
+        }
+        switch error {
+        case let error as OTPSecretStoreError: cause = error.errorDescription
+        case let error as AuthServerReAuthError: cause = error.errorDescription
+        case let error as AuthServerLoginError: cause = error.errorDescription
+        case let error as UndergraduateAuthServiceError: cause = error.errorDescription
+        default: cause = nil
+        }
+    }
+
+    public var errorDescription: String? {
+        let detail: String
+        switch stage {
+        case .otpNotOffered: detail = "学校本次认证未提供 OTP 验证方式。"
+        case .secretMissing: detail = "当前账号没有可读取的已保存 OTP 密钥。"
+        case .secretRead: detail = "读取已保存的 OTP 密钥失败。"
+        case .selectMethod: detail = "切换到学校 OTP 验证方式失败。"
+        case .submitOTP: detail = "向学校提交自动生成的 OTP 时失败。"
+        case .completeLogin: detail = "OTP 已通过，但认证回跳或登录会话校验失败。"
+        case .rejected: detail = "学校未接受自动生成的 OTP，已达到自动尝试上限。"
+        }
+        let message = detail + (cause ?? "")
+        guard let errorCode else { return message }
+        return message + "错误码 " + String(errorCode) + "。"
     }
 }
 
@@ -251,11 +299,27 @@ extension WUSTLoginClient {
     ) async throws -> WUSTLoginResult {
         let pending = AuthenticationCoordinator.PendingReAuth(id: UUID(), session: session, challenge: challenge)
         authentication.pendingReAuth = pending
-        guard challenge.availableMethods.contains(.otp),
-              let secret = try? otp.load() else {
+        authentication.automaticReAuthFailure = nil
+        guard challenge.availableMethods.contains(.otp) else {
+            authentication.automaticReAuthFailure = AutomaticReAuthFailure(stage: .otpNotOffered)
             throw AuthServerLoginError.reAuthRequired(challenge)
         }
-        _ = try await performSelectOTP(id: pending.id)
+        let storedSecret: OTPSecret?
+        do { storedSecret = try otp.load() }
+        catch {
+            authentication.automaticReAuthFailure = AutomaticReAuthFailure(stage: .secretRead, error: error)
+            throw error
+        }
+        guard let secret = storedSecret else {
+            authentication.automaticReAuthFailure = AutomaticReAuthFailure(stage: .secretMissing)
+            throw AuthServerLoginError.reAuthRequired(challenge)
+        }
+        do { _ = try await performSelectOTP(id: pending.id) }
+        catch {
+            try Task.checkCancellation()
+            authentication.automaticReAuthFailure = AutomaticReAuthFailure(stage: .selectMethod, error: error)
+            throw error
+        }
         // The school's clock may differ from this device's. Submit the current step's code, then
         // the next and previous steps' codes, so a clock skew of up to one step still signs in.
         // At most `maxAutomaticOTPAttempts` submissions, about one second apart (two seconds in
@@ -270,8 +334,15 @@ extension WUSTLoginClient {
                 continue
             } catch OTPVerificationError.attemptsExhausted {
                 break
+            } catch {
+                try Task.checkCancellation()
+                if authentication.automaticReAuthFailure == nil {
+                    authentication.automaticReAuthFailure = AutomaticReAuthFailure(stage: .submitOTP, error: error)
+                }
+                throw error
             }
         }
+        authentication.automaticReAuthFailure = AutomaticReAuthFailure(stage: .rejected)
         // The challenge stays pending: the App may show SMS / WeCom or a typed code.
         throw OTPVerificationError.rejectedByServer
     }
@@ -279,6 +350,8 @@ extension WUSTLoginClient {
     private static let automaticOTPAttempts = 3
     private static let automaticOTPStepOffsets = [0, 1, -1]
     private static let automaticOTPRetryDelay: TimeInterval = 1
+
+    public var automaticReAuthFailure: AutomaticReAuthFailure? { authentication.automaticReAuthFailure }
 
     public var pendingReAuthChallenge: AuthServerReAuthChallenge? { authentication.pendingReAuth?.challenge }
 
