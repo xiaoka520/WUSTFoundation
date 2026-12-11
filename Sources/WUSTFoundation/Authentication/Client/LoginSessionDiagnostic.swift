@@ -12,6 +12,9 @@ public struct LoginSessionDiagnostic: Sendable {
         case sessionCheckResponse
         case studentInfoRequest
         case studentInfoResponse
+        case shuttlePortalSSOResponse
+        case shuttlePortalProfileResponse
+        case shuttlePortalCardResponse
     }
 
     public let stage: Stage
