@@ -248,8 +248,10 @@ public struct AuthServerLoginService: Sendable {
 final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     let authenticationHost: String
     private let diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
-    init(authenticationHost: String, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) {
+    private let followsRedirects: Bool
+    init(authenticationHost: String, followsRedirects: Bool = true, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) {
         self.authenticationHost = authenticationHost
+        self.followsRedirects = followsRedirects
         self.diagnostics = diagnostics
     }
 
@@ -267,6 +269,6 @@ final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         LoginSessionDiagnostic.record(.authenticationRedirect, using: session, response: response,
                                       redirectURL: request.url, diagnostics: diagnostics)
-        completionHandler(permits(request) ? request : nil)
+        completionHandler(followsRedirects && permits(request) ? request : nil)
     }
 }

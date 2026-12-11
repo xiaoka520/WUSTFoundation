@@ -27,6 +27,8 @@ private final class ReAuthServer: @unchecked Sendable {
     let lock = NSLock()
     struct Scenario {
         var submitCode = "success"
+        var submitRedirect: String?
+        var followUpNeedsReAuth = false
         /// When > 0, the first N reAuthSubmit answers are "reAuth_failed", then `submitCode`.
         var rejectedSubmits = 0
         var submittedOTPCodes: [String] = []
@@ -37,6 +39,10 @@ private final class ReAuthServer: @unchecked Sendable {
     }
     var scenario = Scenario()
     func reset() { lock.lock(); scenario = Scenario(); lock.unlock() }
+    func setSubmitRedirect(_ location: String, followUpNeedsReAuth: Bool = false) {
+        lock.lock(); defer { lock.unlock() }
+        scenario.submitRedirect = location; scenario.followUpNeedsReAuth = followUpNeedsReAuth
+    }
     func setSubmitCode(_ code: String) { lock.lock(); scenario.submitCode = code; lock.unlock() }
     func rejectFirstSubmits(_ count: Int) { lock.lock(); scenario.rejectedSubmits = count; lock.unlock() }
     func submittedOTPCodes() -> [String] { lock.lock(); defer { lock.unlock() }; return scenario.submittedOTPCodes }
@@ -103,6 +109,7 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
         server.lock.unlock()
 
         var finalURL = url
+        var status = 200
         var data = Data()
         var headers: [String: String]? = nil
         switch (url.path, request.httpMethod) {
@@ -113,6 +120,11 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
                 finalURL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/?ticket=synthetic")!
                 data = Data("<html>jsxsd landing</html>".utf8)
                 headers = ["Set-Cookie": "JSESSIONID=synthetic-mfa-session; Domain=bkjx.wust.edu.cn; Path=/jsxsd/"]
+                if scenario.followUpNeedsReAuth {
+                    finalURL = ReAuthServer.view
+                    data = Data(ReAuthServer.page.utf8)
+                    headers = nil
+                }
             } else { data = Data(ReAuthServer.loginForm.utf8) }
         case ("/authserver/login", "POST"):
             finalURL = ReAuthServer.view
@@ -136,6 +148,9 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
             if rejected { server.scenario.rejectedSubmits -= 1 }
             server.lock.unlock()
             data = Data("{\"code\":\"\(rejected ? "reAuth_failed" : scenario.submitCode)\"}".utf8)
+            if let location = scenario.submitRedirect {
+                status = 302; headers = ["Location": location]; data = Data()
+            }
         default:
             if let (response, body, _) = try? LoginTestServer.shared.response(captured), response.url?.host == url.host {
                 client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -144,7 +159,7 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
             } else { client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)) }
             return
         }
-        let response = HTTPURLResponse(url: finalURL, statusCode: 200, httpVersion: nil, headerFields: headers)!
+        let response = HTTPURLResponse(url: finalURL, statusCode: status, httpVersion: nil, headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
@@ -364,6 +379,55 @@ struct AuthServerReAuthTests {
         _ = try await reachChallenge(client)
         try await client.logout()
         #expect(await client.pendingReAuthChallenge == nil)
+    }
+
+    @Test func otpSubmitRedirectContinuesCASWithoutResubmittingTheCode() async throws {
+        let client = try reAuthClient()
+        _ = try await reachChallenge(client)
+        _ = try await client.selectOTPMethod()
+        let challenge = try #require(await client.pendingReAuthChallenge)
+        ReAuthServer.shared.setSubmitRedirect("/authserver/login")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ReAuthProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let outcome = try await AuthServerReAuthService().submit("123456", for: challenge, using: session)
+        #expect(outcome == .verified)
+        #expect(ReAuthServer.shared.submittedOTPCodes() == ["123456"])
+        #expect(ReAuthServer.shared.requests().last == "GET /authserver/login")
+    }
+
+    @Test func submitRedirectDoesNotAcceptAnUnfinishedLogin() async throws {
+        let client = try reAuthClient()
+        let challenge = try await reachChallenge(client)
+        ReAuthServer.shared.setSubmitRedirect("/authserver/login", followUpNeedsReAuth: true)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ReAuthProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        await #expect(throws: AuthServerReAuthError.challengeExpired) {
+            try await AuthServerReAuthService().submit("123456", for: challenge, using: session)
+        }
+        #expect(ReAuthServer.shared.requests().filter { $0 == "POST /authserver/reAuthCheck/reAuthSubmit.do" }.count == 1)
+    }
+
+    @Test func submitRedirectOnlyRecognisesTheOriginalServiceOrOfficialLogin() throws {
+        let challenge = try AuthServerReAuthService.challenge(from: Data(ReAuthServer.page.utf8), url: ReAuthServer.view)
+        let source = URL(string: "https://auth.wust.edu.cn" + AuthServerReAuthService.submitPath)!
+        for target in ["/authserver/login", "/lyuapServer/login", ReAuthServer.service.absoluteString + "?ticket=synthetic"] {
+            let response = HTTPURLResponse(url: source, statusCode: 302, httpVersion: nil, headerFields: ["Location": target])!
+            #expect(try AuthServerReAuthService.isSubmitContinuation(response, for: challenge))
+        }
+        for target in ["http://auth.wust.edu.cn/authserver/login", "https://other.invalid/", "https://auth.wust.edu.cn:8000/authserver/login", "https://user:pass@auth.wust.edu.cn/authserver/login", "https://bkjx.wust.edu.cn/other"] {
+            let response = HTTPURLResponse(url: source, statusCode: 302, httpVersion: nil, headerFields: ["Location": target])!
+            #expect(throws: AuthServerLoginError.invalidResponse) {
+                try AuthServerReAuthService.isSubmitContinuation(response, for: challenge)
+            }
+        }
+        let expired = HTTPURLResponse(url: source, statusCode: 302, httpVersion: nil, headerFields: ["Location": ReAuthServer.view.absoluteString])!
+        #expect(throws: AuthServerReAuthError.challengeExpired) {
+            try AuthServerReAuthService.isSubmitContinuation(expired, for: challenge)
+        }
     }
 
     @Test func unauthorisedAndMalformedAnswersFailClosed() async throws {
