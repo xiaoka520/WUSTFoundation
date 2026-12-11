@@ -19,3 +19,5 @@ let schedule = try await client.fetchCampusShuttleSchedule()
 一次查询中每个门户最多恢复一次。跳转仅允许当前门户和学校认证站点的 HTTPS GET/HEAD。两个门户的请求不会直接传递彼此的凭据；不记录 Cookie、Token、查询参数或响应正文。
 
 已登录的 Safari 可从两个门户读取校车卡片。自动回归覆盖主源成功、主源失败后的切换、各门户的凭据选取及取消。App 内真实账号的自动切换仍需验证。
+
+宿主可通过 `fetchCampusShuttleSchedule(renewSession:)` 提供凭证续期回调。主备门户均要求认证后，WF 调用一次回调并用返回的客户端重试。App 从安全存储选择通行密钥或密码，WF 的现有登录接口处理自动 OTP 和待完成二次验证。回调应强制凭证登录，避免只恢复教务 Cookie。重试失败直接返回错误，不重复调用回调。

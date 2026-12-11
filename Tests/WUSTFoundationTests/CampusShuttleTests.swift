@@ -4,6 +4,25 @@ import Testing
 
 @Suite(.serialized)
 struct CampusShuttleTests {
+    @Test func clientRenewsCredentialsThenRetriesPortalQuery() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ShuttleProtocol.self]
+        let client = try WUSTLoginClient(username: "synthetic-account", sessionConfiguration: configuration)
+        let renewed = try WUSTLoginClient(username: "synthetic-account", sessionConfiguration: configuration)
+        ShuttleProtocol.state.reset(primary: .authenticationRequired, backup: .authenticationRequired, storage: nil)
+
+        let schedule = try await client.fetchCampusShuttleSchedule(renewSession: {
+            try await renewed.withSiteSession { session in
+                ShuttleProtocol.state.reset(primary: .available, backup: .unavailable,
+                                            storage: session.configuration.httpCookieStorage)
+            }
+            return renewed
+        })
+
+        #expect(schedule.departures.map(\.departureTime) == ["08:00"])
+        #expect(ShuttleProtocol.state.visitedPortals() == [.primary])
+    }
+
     @Test func primarySuccessDoesNotContactBackup() async throws {
         let session = makeSession(primary: .available, backup: .unavailable)
         defer { session.invalidateAndCancel() }
