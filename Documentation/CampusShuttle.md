@@ -31,3 +31,5 @@ let schedule = try await client.fetchCampusShuttleSchedule()
 校车门户 `/shiro-cas` 回调若返回指向同一门户主页的 HTTP Location，认证和门户 SSO 的跳转代理会先改为 HTTPS 再跟随。此兼容仅适用于已知主备门户、HTTPS 回调来源、只读且无请求体的主页导航；其他 HTTP 跳转仍被拒绝。诊断另记录源与目标 scheme，避免将业务回跳故障误判成验证码提交拒绝。
 
 通行密钥向门户 service 登录后，WF 在同一个 Cookie 容器中继续向教务 service 完成学校身份认证，再执行原有会话与身份校验。门户签发的会话未必包含可复用的学校 SSO；仅凭门户 Cookie 去交换教务或访问个人中心会被误判为未登录。第二次认证按服务器要求使用同一验证器，已有 SSO 可直接完成；新 challenge 和取消继续遵循原生命周期。门户 Cookie 保留到最终客户端，校车查询使用已验证的门户会话。
+
+若同一会话已收到有效教务域 Cookie，完成登录时直接执行教务会话及学生身份校验，不再次交换 CAS ticket，以免覆盖刚建立的会话。已在 iPhone 验证强制校车通行密钥续期、身份校验和 16 条班次读取成功，未回退密码或 OTP。

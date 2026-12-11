@@ -48,7 +48,11 @@ extension WUSTLoginClient {
                 $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
             )
         }
-        if hasPortalSession {
+        let hasTeachingCookie = initialCookies.contains {
+            $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() == "bkjx.wust.edu.cn" &&
+                LoginSessionDiagnostic.scope($0).appliesToStudentInfo
+        }
+        if hasPortalSession && !hasTeachingCookie {
             let expectedVersion = version
             do { try await UndergraduateAuthService().establishSession(using: authenticatedSession) }
             catch where Self.canDeferTeachingSession(error) { }
