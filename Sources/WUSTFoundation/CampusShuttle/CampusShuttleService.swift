@@ -30,7 +30,7 @@ struct CampusShuttleService: Sendable {
         components.queryItems = [URLQueryItem(name: "service", value: portal.scheduleURL.absoluteString)]
         var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
         request.timeoutInterval = 30
-        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        AuthServerRequestHeaders.apply(to: &request, ajax: false)
         let delegate = PortalSSORedirectDelegate(portal: portal)
         let (_, response) = try await session.data(for: request, delegate: delegate)
         LoginSessionDiagnostic.record(.shuttlePortalSSOResponse, using: session, response: response, diagnostics: diagnostics)
