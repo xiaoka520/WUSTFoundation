@@ -172,12 +172,16 @@ final class PortalSSORedirectDelegate: NSObject, URLSessionTaskDelegate, @unchec
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        guard permits(request) else { completionHandler(nil); return }
+        let next = CampusShuttlePortal.secureCallbackRequest(request, from: response) ?? request
+        guard permits(next) else { completionHandler(nil); return }
         if let location = response.value(forHTTPHeaderField: "Location"),
-           let url = URL(string: location, relativeTo: response.url)?.absoluteURL, portal.contains(url) {
-            landingLock.withLock { redirectLanding = url }
+           let url = URL(string: location, relativeTo: response.url)?.absoluteURL {
+            var landingRequest = next
+            landingRequest.url = url
+            let landing = CampusShuttlePortal.secureCallbackRequest(landingRequest, from: response)?.url ?? url
+            if portal.contains(landing) { landingLock.withLock { redirectLanding = landing } }
         }
-        completionHandler(request)
+        completionHandler(next)
     }
 }
 

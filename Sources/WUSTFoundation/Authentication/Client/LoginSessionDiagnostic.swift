@@ -19,6 +19,7 @@ public struct LoginSessionDiagnostic: Sendable {
 
     public let stage: Stage
     public let statusCode: Int?
+    public let scheme: String?
     public let host: String?
     public let path: String?
     public struct CookieScope: Sendable {
@@ -36,6 +37,7 @@ public struct LoginSessionDiagnostic: Sendable {
     public let cookieAcceptPolicy: String?
     public let storageAcceptPolicy: UInt?
     public let httpShouldSetCookies: Bool?
+    public let redirectScheme: String?
     public let redirectHost: String?
     public let redirectPath: String?
     public let scriptNavigationHost: String?
@@ -107,11 +109,11 @@ public struct LoginSessionDiagnostic: Sendable {
         }
         let scriptTarget = body.flatMap { AuthServerNavigation.targets(in: $0, relativeTo: url).first }
         diagnostics(LoginSessionDiagnostic(stage: stage, statusCode: response?.statusCode ?? status,
-            host: url?.host, path: url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
+            scheme: url?.scheme, host: url?.host, path: url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
             storedCookieScopes: cookies.map(scope), responseCookieScopes: responseCookies.map(scope),
             setCookieHeaderPresent: headers.keys.contains { $0.lowercased() == "set-cookie" },
             cookieAcceptPolicy: policy, storageAcceptPolicy: storagePolicy, httpShouldSetCookies: shouldSetCookies,
-            redirectHost: redirectURL?.host,
+            redirectScheme: redirectURL?.scheme, redirectHost: redirectURL?.host,
             redirectPath: redirectURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
             scriptNavigationHost: scriptTarget?.host,
             scriptNavigationPath: scriptTarget?.path,
