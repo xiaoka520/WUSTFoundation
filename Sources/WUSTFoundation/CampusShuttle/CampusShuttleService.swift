@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 struct CampusShuttleService: Sendable {
-    private static let portalURL = URL(string: "https://portal.wust.edu.cn/")!
+    private static let portalURL = CampusShuttle.portalURL
     private static let cardPath = "api/upp/contentDisplay/queryAppointCard/e05973ba27214e7a97234733848f05d5"
 
     func fetchSchedule(
@@ -37,21 +37,21 @@ struct CampusShuttleService: Sendable {
         var login = makeRequest(path: "tryLoginUserInfo", method: "POST", using: session)
         login.setValue("ly-upp", forHTTPHeaderField: "gatewayAppId")
         login.setValue("application/x-www-form-urlencoded;charset=utf-8", forHTTPHeaderField: "Content-Type")
-        login.setValue("https://portal.wust.edu.cn", forHTTPHeaderField: "Origin")
+        login.setValue(CampusShuttle.portalOrigin, forHTTPHeaderField: "Origin")
         let token = session.configuration.httpCookieStorage?.cookies(for: Self.portalURL)?
             .first(where: { $0.name == "tokenId" }).map { $0.value.removingPercentEncoding ?? $0.value }
         login.setValue(authorization ?? token ?? "undefined", forHTTPHeaderField: "Authorization")
         let profile: PortalProfile = try await fetch(login, using: session)
-        guard !profile.userID.value.isEmpty else {
+        let cardToken = [profile.tokenID, token, authorization].compactMap { $0 }.first { !$0.isEmpty }
+        guard !profile.userID.value.isEmpty, let cardToken else {
             throw CampusShuttleError.authenticationRequired
         }
 
         var request = makeRequest(path: Self.cardPath, method: "GET", using: session)
-        request.setValue(profile.accessToken ?? "null", forHTTPHeaderField: "Authorization")
+        request.setValue(cardToken, forHTTPHeaderField: "Authorization")
         request.setValue(profile.userID.value, forHTTPHeaderField: "loginUserId")
         request.setValue(profile.userID.value, forHTTPHeaderField: "loginUserName")
         request.setValue(profile.orgID?.value, forHTTPHeaderField: "loginUserOrgId")
-        request.setValue(profile.departmentID?.value, forHTTPHeaderField: "loginUserDeptId")
 
         let card: PortalCard = try await fetch(request, using: session)
         return try CampusShuttleParser().parse(card.contentDisplay.html)
@@ -114,7 +114,7 @@ final class PortalSSORedirectDelegate: NSObject, URLSessionTaskDelegate, Sendabl
     func permits(_ request: URLRequest) -> Bool {
         guard let url = request.url, url.scheme == "https", (url.port ?? 443) == 443,
               url.user == nil, url.password == nil,
-              ["portal.wust.edu.cn", "auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? ""),
+              CampusShuttleService.isPortalURL(url) || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? ""),
               request.httpMethod == "GET" || request.httpMethod == "HEAD",
               request.httpBody == nil, request.httpBodyStream == nil else { return false }
         return true
@@ -153,16 +153,14 @@ private struct PortalResponse<Value: Decodable>: Decodable {
 }
 
 private struct PortalProfile: Decodable {
-    let accessToken: String?
+    let tokenID: String?
     let userID: PortalID
     let orgID: PortalID?
-    let departmentID: PortalID?
 
     private enum CodingKeys: String, CodingKey {
-        case accessToken
+        case tokenID = "tokenId"
         case userID = "userId"
         case orgID = "orgId"
-        case departmentID = "departmentId"
     }
 }
 

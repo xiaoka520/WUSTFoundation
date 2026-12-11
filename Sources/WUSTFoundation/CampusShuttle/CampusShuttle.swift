@@ -1,7 +1,9 @@
 import Foundation
 
 public enum CampusShuttle {
-    public static let scheduleURL = URL(string: "https://portal.wust.edu.cn/#/index70")!
+    static let portalOrigin = "https://portaltest.wust.edu.cn"
+    static let portalURL = URL(string: "\(portalOrigin)/")!
+    public static let scheduleURL = URL(string: "\(portalOrigin)/#/xcxq")!
 }
 
 public struct CampusShuttleSchedule: Codable, Hashable, Sendable {
