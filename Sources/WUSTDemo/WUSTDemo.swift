@@ -128,6 +128,12 @@ struct WUSTDemo {
             try await NoticeDemo.run()
             return
         }
+        #if os(macOS)
+        if CommandLine.arguments.contains("--zhihuishu-preview") {
+            try await ZhihuishuDemo.preview()
+            return
+        }
+        #endif
         let savedLogin = !CommandLine.arguments.contains("--sms-login") && DemoLoginFile.exists ? try DemoLoginFile.load() : nil
         let username: String
         if let savedLogin {
@@ -137,6 +143,16 @@ struct WUSTDemo {
             username = try input("请输入登录账号：")
         }
         let client = try makeClient(username: username)
+        #if os(macOS)
+        if CommandLine.arguments.contains("--zhihuishu-login") {
+            log("将把教务学号和密码填入智慧树官网。请在页面确认登录。")
+            let password: String
+            if let saved = savedLogin?.password, !CommandLine.arguments.contains("--prompt-password") { password = saved }
+            else { password = try await DemoPasswordInput.read(savingLocally: false) }
+            try await ZhihuishuDemo(client: client, password: password).run()
+            return
+        }
+        #endif
         let choice: String?
         if CommandLine.arguments.contains("--manual-slider-login") {
             choice = "6"
