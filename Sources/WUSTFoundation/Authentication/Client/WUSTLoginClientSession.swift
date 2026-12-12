@@ -74,13 +74,11 @@ extension WUSTLoginClient {
         }
         let cookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         let result = try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: requiredID)
-        // Keep only cookies applicable to the inbox from this authenticated login.
-        // External web-session imports must not inject a third-party account.
-        if schoolLogin != nil {
-            let storage = authenticatedSession.configuration.httpCookieStorage
-            for cookie in storage?.cookies(for: ChaoxingInbox.list) ?? [] {
-                sessions.session.configuration.httpCookieStorage?.setCookie(cookie)
-            }
+        // Only the internal login flow can transfer third-party cookies. A second
+        // teaching MFA can finish without the original schoolLogin continuation.
+        if let source = authenticatedSession.configuration.httpCookieStorage,
+           let target = sessions.session.configuration.httpCookieStorage {
+            ChaoxingInbox.copySessionCookies(from: source, to: target)
         }
         return result
     }
