@@ -115,10 +115,12 @@ public struct AutomaticReAuthFailure: Sendable, Equatable, LocalizedError {
 public enum SchoolLoginDestination: Sendable {
     case teaching
     case campusShuttle
+    case library
 
     var serviceURL: URL {
         switch self {
         case .teaching: URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
+        case .library: LibraryAuthentication.serviceURL
         case .campusShuttle: URL(string: "https://portal.wust.edu.cn/shiro-cas")!
         }
     }
@@ -262,7 +264,7 @@ extension WUSTLoginClient {
         let outcome = try await credential(destination.serviceURL, candidate)
         try checkActive(expectedVersion)
         retained = true
-        return try await finishCredentialLogin(outcome, using: candidate, schoolLogin: destination == .campusShuttle ? credential : nil)
+        return try await finishCredentialLogin(outcome, using: candidate, schoolLogin: destination == .teaching ? nil : credential)
     }
 
     private func performAuthServerLogin(password: String, maxSliderAttempts: Int, destination: SchoolLoginDestination,
@@ -273,7 +275,7 @@ extension WUSTLoginClient {
         authentication.clearPendingSMSLogin()
         authentication.clearPendingReAuth()
         let expectedVersion = version
-        if destination == .campusShuttle { authentication.clearPendingPasswordPreparation() }
+        if destination != .teaching { authentication.clearPendingPasswordPreparation() }
         let pending = authentication.pendingPasswordPreparation
         authentication.pendingPasswordPreparation = nil
         let candidate = pending?.session ?? Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
@@ -303,7 +305,7 @@ extension WUSTLoginClient {
                 sessionDiagnostics: sessionDiagnostics)
         }
         retained = true
-        return try await finishCredentialLogin(outcome, using: candidate, schoolLogin: destination == .campusShuttle ? credential : nil)
+        return try await finishCredentialLogin(outcome, using: candidate, schoolLogin: destination == .teaching ? nil : credential)
     }
 
     func finishCredentialLogin(_ outcome: AuthServerPasswordOutcome, using session: URLSession,

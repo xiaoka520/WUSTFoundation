@@ -2,7 +2,15 @@
 
 图书馆查询现在优先复用当前 Client 的统一认证会话。缺少图书馆 Cookie 或业务响应未认证时，库通过官方 CAS 登录入口为精确的 `https://libsys.wust.edu.cn:443/meta-local/opac/cas/rosetta` service 请求票据、跟随正常 HTTPS 重定向，在同一 URLSession 中建立图书馆 Cookie，并用 `/meta-local/opac/users/stats` 验证，之后重试原查询一次。不保存密码、不恢复旧 TGT 接口、不在后台循环保活。
 
-FiveEggs 可先调用 `try await client.ensureLibrarySession()` 获取经验证的 `LibraryStatistics`，也可直接使用下方原有查询 API，它们都按需恢复。低层请求仍可能抛出 `LibraryError.authenticationRequired`。自动单点登录失败时，请匹配 `LibraryError.ssoFailed(let reason)`，并更新原有穷举分支。错误只描述当前响应，不能据此推断密码错误或学校账号已过期。
+FiveEggs 可先调用 `try await client.ensureLibrarySession()` 获取经验证的 `LibraryStatistics`，也可直接使用下方原有查询 API，它们都按需恢复。
+
+### 按图书馆目标续登
+
+宿主已有授权的登录方式时，可以对只读查询使用 `client.withLibrarySession(renewSession:perform:)`。先执行原查询。仅当 CAS 明确返回登录表单，WF 才调用一次续登回调，传入 `SchoolLoginDestination.library`。宿主将该目标传给现有登录接口，核对学号后返回客户端。WF 用返回的客户端再查一次，失败直接上抛。宿主应合并并发续登，并在连续失败时停止自动尝试。
+
+与校车相同，认证先以目标服务为入口。图书馆使用保留 `:443` 的 `LibraryAuthentication.serviceURL`，如需教务身份校验则沿用同一认证流程补齐教务会话。只有读者业务接口成功才算查询成功。未传入续登回调的原查询行为不变。
+
+低层请求仍可能抛出 `LibraryError.authenticationRequired`。自动单点登录失败时，请匹配 `LibraryError.ssoFailed(let reason)`，并更新原有穷举分支。错误只描述当前响应，不能据此推断密码错误或学校账号已过期。
 
 | LibrarySSOFailure | 观察到的结果 |
 | --- | --- |
