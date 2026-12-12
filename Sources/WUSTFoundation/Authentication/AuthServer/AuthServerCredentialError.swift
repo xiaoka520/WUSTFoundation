@@ -66,7 +66,10 @@ enum AuthServerPasswordResponse {
     }
 
     static func credentialError(_ html: String) throws -> AuthServerCredentialError? {
-        let document = try SwiftSoup.parse(html)
+        try credentialError(in: SwiftSoup.parse(html))
+    }
+
+    static func credentialError(in document: Document) throws -> AuthServerCredentialError? {
         guard try document.getElementById("pwdFromId") != nil else { return nil }
         let knownMessages: Set<String> = [
             "用户名或密码错误", "用户名或密码有误", "用户名密码错误",

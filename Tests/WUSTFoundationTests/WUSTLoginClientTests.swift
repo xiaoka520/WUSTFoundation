@@ -486,7 +486,7 @@ struct WUSTLoginClientTests {
             return
         }
         let teachingChecks = LoginTestServer.shared.count("/jsxsd/framework/blankPage.jsp")
-        await #expect(throws: LibraryError.authenticationRequired) { try await client.fetchLibraryDashboard() }
+        await #expect(throws: LibraryError.ssoFailed(.loginForm)) { try await client.fetchLibraryDashboard() }
         #expect(LoginTestServer.shared.count("/jsxsd/framework/blankPage.jsp") == teachingChecks)
         #expect(LoginTestServer.shared.count("/authserver/login") == 1)
         #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.path.contains("/v1/tickets") != true })

@@ -106,9 +106,13 @@ public struct LibraryService: Sendable {
         } catch LibraryError.authenticationRequired {
             try Task.checkCancellation()
             try await LibraryAuthentication.establish(using: session)
-            guard let cookie = readCookie(for: url, using: session) else { throw LibraryError.authenticationRequired }
-            _ = try await fetchStatistics(cookie: cookie, using: session)
-            return try await query(cookie)
+            guard let cookie = readCookie(for: url, using: session) else {
+                throw LibraryError.ssoFailed(.missingLibrarySession)
+            }
+            do { _ = try await fetchStatistics(cookie: cookie, using: session) }
+            catch LibraryError.authenticationRequired { throw LibraryError.ssoFailed(.statisticsRejected) }
+            do { return try await query(cookie) }
+            catch LibraryError.authenticationRequired { throw LibraryError.ssoFailed(.queryRejected) }
         }
     }
 
