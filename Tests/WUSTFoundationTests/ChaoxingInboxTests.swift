@@ -191,12 +191,18 @@ extension ChaoxingInboxTests {
             return try course.homework("""
             <div class="work-progress-box"><span>24/25</span></div>
             <div class="bottomList"><ul>\(rows)\(history)</ul></div>
+            <input id="courseId" value="1"><input id="classId" value="2"><input id="cpi" value="3">
+            <input id="enc" value="sample\(number)"><input id="status" value="0"><input id="topicId" value="">
             <script>init({ nowPage : \(number), pageNum : 3, });</script>
             """, reference: now)
         }
         let work = try await ChaoxingCourses.homeworkPages(list) { url in
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
             let index = query?.first { $0.name == "pageNum" }?.value.flatMap(Int.init) ?? 1
+            if index > 1 {
+                #expect(url.path == "/mooc-ans/mooc2/work/list")
+                #expect(url.query == "courseId=1&classId=2&cpi=3&enc=sample\(index - 1)&status=0&pageNum=\(index)&topicId=")
+            }
             return try page(index)
         }
         let short = try await ChaoxingCourses.homeworkPages(list) { _ in try page(1) }
