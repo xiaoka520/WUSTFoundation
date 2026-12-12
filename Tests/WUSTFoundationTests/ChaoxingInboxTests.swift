@@ -171,3 +171,25 @@ private final class InboxProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
+
+extension ChaoxingInboxTests {
+    @Test func courseTaskGroups() throws {
+        let html = """
+        <h3><a href="https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=1&amp;clazzid=2&amp;cpi=3">英语</a></h3>
+        """
+        let course = try #require(try ChaoxingCourse.parse(html).first)
+        let now = Date(timeIntervalSince1970: 1_000)
+        let work = try course.homework("""
+        <div class="bottomList"><ul><li><div class="icon-zy"></div><div class="right-content">
+        <p class="overHidden2 fl">朗读（5-5）</p><p class="status fl">未交</p></div>
+        <div class="time notOver">剩余146小时53分钟</div></li></ul></div>
+        """, reference: now)
+        let ai = #"{"status":true,"data":{"activeList":[{"type":77,"nameOne":"对话"},{"type":1,"nameOne":"签到"}]}}"#
+        let exam = #"{"status":true,"data":[{"title":"期末考试","endTime":2000000},{"title":"过期","endTime":1000000}]}"#
+        let tasks = try work + course.tasks(Data(ai.utf8), icon: .aiPractice) + course.tasks(Data(exam.utf8), icon: .exam)
+        let result = ChaoxingCourseTasks(tasks, missing: [], now: now)
+        #expect(result.exams.map(\.title) == ["期末考试"])
+        #expect(result.assignments.map(\.title) == ["朗读（5-5）", "对话"])
+        #expect(result.assignments.first?.deadline == now.addingTimeInterval(528780))
+    }
+}
