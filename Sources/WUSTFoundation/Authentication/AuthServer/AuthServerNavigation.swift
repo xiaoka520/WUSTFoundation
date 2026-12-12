@@ -8,13 +8,9 @@ enum AuthServerNavigation {
     static func reachedService(_ service: URL, at url: URL?) -> Bool {
         guard let url, url.scheme == "https", url.user == nil, url.password == nil,
               (url.port ?? 443) == (service.port ?? 443) else { return false }
-        // The WUST CAS callback redirects to the university's Fanya home page.
-        // This is a landing only. The inbox must still confirm the business session.
-        if service == ChaoxingInbox.entry {
-            return (url.host == service.host && url.path == service.path)
-                || ChaoxingInbox.isSSOLanding(url)
-                || (url.host == "whkjdx.fanya.chaoxing.com" && ["", "/"].contains(url.path))
-        }
+        // A recognized terminal URL only completes CAS navigation. The inbox
+        // response must independently confirm the Chaoxing business session.
+        if service == ChaoxingInbox.entry { return ChaoxingInbox.isSSOLanding(url) }
         guard url.host == service.host else { return false }
         return service.host != "auth.wust.edu.cn" || url.path == service.path
     }

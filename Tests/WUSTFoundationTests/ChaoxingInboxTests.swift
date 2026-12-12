@@ -14,20 +14,44 @@ struct ChaoxingInboxTests {
         #expect(notice.isExpired(at: deadline))
     }
 
-    @Test func numberedFanyaCallbackIsRestrictedToWUSTSSO() throws {
+    @Test func wustSSORoutesAndCookieScope() throws {
+        let policy = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
         let host = "whkjdx1.fanya.chaoxing.com"
-        let callback = try #require(URL(string: "https://\(host)/sso/logindsso?example=1"))
-        #expect(IPv4TunnelConnection.target("CONNECT \(host):443 HTTP/1.1") == host)
-        #expect(ChaoxingInbox.permitsRedirect(to: callback))
-        #expect(AuthServerNavigation.reachedService(ChaoxingInbox.entry, at: callback))
-        #expect(!AuthServerNavigation.reachedService(SchoolLoginDestination.library.serviceURL, at: callback))
+        for route in ["fysso.chaoxing.com/cassso/whkjdx", "\(host)/sso/logindsso",
+                      "passport2.chaoxing.com/v2/loginfanya", "\(host)/login/auth",
+                      "mh.chaoxing.com/cookie/cname", "whkjdx.fanya.chaoxing.com/"] {
+            let url = try #require(URL(string: "https://\(route)?example=1"))
+            let name = try #require(url.host)
+            #expect(IPv4TunnelConnection.target("CONNECT \(name):443 HTTP/1.1") == name)
+            #expect(policy.permits(URLRequest(url: url)))
+            #expect(ChaoxingInbox.permitsRedirect(to: url))
+            #expect(AuthServerNavigation.reachedService(ChaoxingInbox.entry, at: url) == (name != "passport2.chaoxing.com"))
+            #expect(!AuthServerNavigation.reachedService(SchoolLoginDestination.library.serviceURL, at: url))
+        }
         for invalid in ["https://\(host)/", "https://\(host)/sso/logindsso/other",
                         "http://\(host)/sso/logindsso", "https://\(host):444/sso/logindsso",
-                        "https://user@\(host)/sso/logindsso", "https://whkjdx2.fanya.chaoxing.com/sso/logindsso"] {
+                        "https://user@\(host)/sso/logindsso", "https://whkjdx2.fanya.chaoxing.com/sso/logindsso",
+                        "https://mh.chaoxing.com/cookie/other", "https://mh.chaoxing.com/cookie/cname/extra",
+                        "https://\(host)/login/other", "https://passport2.chaoxing.com/login"] {
             let url = try #require(URL(string: invalid))
+            #expect(!policy.permits(URLRequest(url: url)))
             #expect(!ChaoxingInbox.permitsRedirect(to: url))
             #expect(!AuthServerNavigation.reachedService(ChaoxingInbox.entry, at: url))
         }
+        let bridge = try #require(URL(string: "https://mh.chaoxing.com/cookie/cname"))
+        let foreign = try #require(URL(string: "https://example.org/cookie/cname"))
+        #expect(!policy.permits(URLRequest(url: foreign), from: bridge))
+        let source = try #require(URLSessionConfiguration.ephemeral.httpCookieStorage)
+        let target = try #require(URLSessionConfiguration.ephemeral.httpCookieStorage)
+        for (domain, name, path) in [(".chaoxing.com", "shared", "/"), ("mh.chaoxing.com", "bridge", "/cookie"),
+                                     ("mh.chaoxing.com", "unrelated", "/other"), ("example.org", "foreign", "/")] {
+            let cookie = try #require(HTTPCookie(properties: [.domain: domain, .name: name, .value: "test",
+                                                              .path: path, .secure: "TRUE"]))
+            source.setCookie(cookie)
+        }
+        ChaoxingInbox.copySessionCookies(from: source, to: target)
+        #expect(target.cookies?.map(\.name).sorted() == ["bridge", "shared"])
+        #expect(target.cookies(for: ChaoxingInbox.list)?.map(\.name) == ["shared"])
     }
 
     @Test func renewAndContinuePastExpiredPage() async throws {

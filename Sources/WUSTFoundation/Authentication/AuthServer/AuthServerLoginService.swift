@@ -257,10 +257,16 @@ final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
         self.diagnostics = diagnostics
     }
 
-    func permits(_ request: URLRequest) -> Bool {
+    func permits(_ request: URLRequest, from origin: URL? = nil) -> Bool {
         guard let url = request.url, url.scheme == "https", url.user == nil, url.password == nil else { return false }
         if request.httpMethod != "GET" && request.httpMethod != "HEAD" {
             return url.host == authenticationHost && (url.port == nil || url.port == 443)
+        }
+        if let source = origin?.host, ChaoxingInbox.hosts.contains(source) {
+            return ChaoxingInbox.permitsRedirect(to: url)
+        }
+        if let host = url.host, host == "chaoxing.com" || host.hasSuffix(".chaoxing.com") {
+            return ChaoxingInbox.permitsRedirect(to: url)
         }
         return true
     }
@@ -272,6 +278,6 @@ final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
         LoginSessionDiagnostic.record(.authenticationRedirect, using: session, response: response,
                                       redirectURL: request.url, diagnostics: diagnostics)
         let next = CampusShuttlePortal.secureCallbackRequest(request, from: response) ?? request
-        completionHandler(followsRedirects && permits(next) ? next : nil)
+        completionHandler(followsRedirects && permits(next, from: response.url) ? next : nil)
     }
 }

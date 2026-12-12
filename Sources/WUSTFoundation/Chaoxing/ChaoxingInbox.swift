@@ -24,25 +24,55 @@ extension WUSTLoginClient {
 }
 
 struct ChaoxingInbox {
-    private static let ssoHost = "whkjdx1.fanya.chaoxing.com"
-    static let hosts: Set<String> = [
-        ssoHost,
-        "notice.chaoxing.com", "fysso.chaoxing.com", "whkjdx.fanya.chaoxing.com", "passport2.chaoxing.com"
-    ]
+    // One inventory for CONNECT, HTTPS navigation, CAS landing and Cookie scope.
+    // Query parameters vary per login and are never stored as part of a route.
+    private enum Route: String, CaseIterable {
+        case entry = "https://fysso.chaoxing.com/cassso/whkjdx"
+        case fanyaSSO = "https://whkjdx1.fanya.chaoxing.com/sso/logindsso"
+        case passport = "https://passport2.chaoxing.com/v2/loginfanya"
+        case fanyaAuth = "https://whkjdx1.fanya.chaoxing.com/login/auth"
+        case cookieBridge = "https://mh.chaoxing.com/cookie/cname"
+        case home = "https://whkjdx.fanya.chaoxing.com/"
+        case list = "https://notice.chaoxing.com/pc/notice/getNoticeList"
+
+        var url: URL { URL(string: rawValue)! }
+
+        static func match(_ url: URL) -> Route? {
+            guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  parts.scheme == "https", (parts.port ?? 443) == 443,
+                  parts.user == nil, parts.password == nil, let host = parts.host else { return nil }
+            let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
+            return Route(rawValue: "https://\(host)\(path)")
+        }
+    }
+
+    static let hosts = Set(Route.allCases.compactMap { $0.url.host })
+    static let entry = Route.entry.url
+    static let list = Route.list.url
+
     static func isSSOLanding(_ url: URL) -> Bool {
-        url.scheme == "https" && (url.port ?? 443) == 443 && url.user == nil && url.password == nil
-            && url.host == ssoHost && URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath == "/sso/logindsso"
+        switch Route.match(url) {
+        case .entry, .fanyaSSO, .fanyaAuth, .cookieBridge, .home: true
+        case .passport, .list, nil: false
+        }
     }
 
     static func permitsRedirect(to url: URL) -> Bool {
-        guard url.scheme == "https", (url.port ?? 443) == 443, url.user == nil, url.password == nil,
-              let host = url.host else { return false }
-        if host == ssoHost { return isSSOLanding(url) }
-        return host == "auth.wust.edu.cn" || hosts.contains(host)
+        if url.host == "auth.wust.edu.cn" {
+            return url.scheme == "https" && (url.port ?? 443) == 443 && url.user == nil && url.password == nil
+        }
+        return Route.match(url) != nil
     }
 
-    static let entry = URL(string: "https://fysso.chaoxing.com/cassso/whkjdx")!
-    static let list = URL(string: "https://notice.chaoxing.com/pc/notice/getNoticeList")!
+    static func copySessionCookies(from source: HTTPCookieStorage, to target: HTTPCookieStorage) {
+        for route in Route.allCases {
+            for cookie in source.cookies(for: route.url) ?? [] {
+                // Keep the original domain, path and secure flags. Host-only bridge
+                // cookies must never be promoted to shared inbox cookies.
+                target.setCookie(cookie)
+            }
+        }
+    }
 
     static func string(_ value: Any?) -> String? {
         if let value = value as? String { return value.isEmpty ? nil : value }
