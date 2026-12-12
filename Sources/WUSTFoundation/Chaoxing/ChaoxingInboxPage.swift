@@ -18,6 +18,7 @@ public struct ChaoxingInboxResponseIssue: Equatable, Sendable {
 struct ChaoxingInboxPage {
     let rows: [[String: Any]]
     let next: String?
+    let incompleteReason: ChaoxingInboxResponseIssue?
 
     private static func typeLabel(_ value: Any?) -> String {
         switch value {
@@ -54,6 +55,15 @@ struct ChaoxingInboxPage {
         case false: throw ChaoxingInboxError.rejected
         case nil: throw failure(.invalidStatus, status)
         }
+        // Observed after two valid pages. An omitted key is not equivalent to
+        // an explicit empty list. Null and malformed containers remain errors.
+        if page > 1, httpStatus == 200, root["notices"] == nil {
+            rows = []
+            next = nil
+            incompleteReason = .init(page: page, httpStatus: httpStatus, reason: .invalidNotices, valueType: "missing")
+            return
+        }
+        incompleteReason = nil
         guard let notices = Self.container(root["notices"]) as? [String: Any] else {
             throw failure(.invalidNotices, root["notices"])
         }
