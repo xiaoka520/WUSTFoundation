@@ -1,6 +1,31 @@
 import Foundation
 import SwiftSoup
 
+// Swift's stable sort preserves source order for equal deadlines and titles.
+protocol ChaoxingDatedItem {
+    var deadline: Date? { get }
+    var title: String { get }
+}
+
+extension ChaoxingCourseTask: ChaoxingDatedItem {}
+extension ChaoxingAssignmentNotice: ChaoxingDatedItem {}
+
+extension Sequence where Element: ChaoxingDatedItem {
+    func sortedByDeadlineAndTitle() -> [Element] {
+        let locale = Locale(identifier: "zh_CN")
+        return sorted { lhs, rhs in
+            switch (lhs.deadline, rhs.deadline) {
+            case let (a?, b?) where a != b: return a < b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default:
+                return lhs.title.compare(rhs.title, options: [.numeric, .widthInsensitive],
+                                         locale: locale) == .orderedAscending
+            }
+        }
+    }
+}
+
 public struct ChaoxingCourseTask: Sendable, Codable, Equatable {
     public enum Icon: String, Sendable, Codable, CaseIterable {
         case exam, homework, aiPractice
@@ -27,9 +52,7 @@ public struct ChaoxingCourseTasks: Sendable, Equatable {
     public let missingLists: [MissingList]
 
     init(_ tasks: [ChaoxingCourseTask], missing: [MissingList], now: Date = Date()) {
-        let active = tasks.filter { !$0.isExpired(at: now) }.sorted {
-            ($0.deadline ?? .distantFuture) < ($1.deadline ?? .distantFuture)
-        }
+        let active = tasks.filter { !$0.isExpired(at: now) }.sortedByDeadlineAndTitle()
         exams = active.filter { $0.icon == .exam }
         assignments = active.filter { $0.icon != .exam }
         missingLists = missing
@@ -70,29 +93,44 @@ struct ChaoxingCourse {
         return courses
     }
 
-    func homework(_ html: String, reference: Date) throws -> [ChaoxingCourseTask] {
+    struct HomeworkPage {
+        let tasks: [ChaoxingCourseTask]
+        let incomplete: Bool
+    }
+
+    func homework(_ html: String, reference: Date) throws -> HomeworkPage {
         let doc = try SwiftSoup.parse(html)
         let rows = try doc.select(".bottomList li")
-        if let progress = try doc.select(".work-progress-box span").last()?.text(),
-           let total = Int(progress.split(separator: "/").last ?? ""), total > rows.size() {
+        let progress = try doc.select(".work-progress-box span").last()?.text() ?? ""
+        let counts = progress.split(separator: "/").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard !rows.isEmpty() || html.contains("暂无作业") || counts == [0, 0] else {
             throw ChaoxingInboxError.invalidResponse
         }
-        guard !rows.isEmpty() || html.contains("暂无作业") || html.contains("0/0") else {
-            throw ChaoxingInboxError.invalidResponse
-        }
-        return try rows.compactMap { row in
-            guard try row.select(".icon-zy").first() != nil else { return nil }
+        var incomplete = false
+        var tasks: [ChaoxingCourseTask] = []
+        for row in rows {
+            guard try row.select(".icon-zy").first() != nil else { continue }
             let state = try row.select(".status").text()
-            let title = try row.select(".right-content p.overHidden2").text()
-            guard !title.isEmpty, !state.isEmpty else { throw ChaoxingInboxError.invalidResponse }
             let time = try row.select(".time").text()
             guard !["已完成", "已交", "已批阅", "待批阅", "已提交", "已过期"].contains(state),
-                  !time.contains("已截止"), !time.contains("已结束"), !time.contains("已过期") else { return nil }
+                  !time.contains("已截止"), !time.contains("已结束"), !time.contains("已过期") else { continue }
+            let title = try row.select(".right-content p.overHidden2").text()
+            guard !title.isEmpty, !state.isEmpty else {
+                incomplete = true
+                continue
+            }
             let remaining = time.contains("剩余") ? time : nil
             let deadline = remaining.flatMap { Self.countdown($0, reference: reference) }
-            return ChaoxingCourseTask(courseName: name, title: title, icon: .homework,
-                                      deadline: deadline, remainingText: remaining)
+            tasks.append(ChaoxingCourseTask(courseName: name, title: title, icon: .homework,
+                                            deadline: deadline, remainingText: remaining))
         }
+        // Progress counts completed work across pages. A short page may already
+        // contain every outstanding item. Never discard parsed rows on mismatch.
+        if counts.count == 2, counts[1] > rows.size(),
+           counts[0] > counts[1] || tasks.count != counts[1] - counts[0] {
+            incomplete = true
+        }
+        return HomeworkPage(tasks: tasks, incomplete: incomplete)
     }
 
     static func countdown(_ text: String, reference: Date) -> Date? {

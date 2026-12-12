@@ -125,7 +125,7 @@ struct ChaoxingInbox {
             cursor = next
         }
         let now = Date()
-        return ChaoxingAssignmentResult(notices: results.filter { !$0.isExpired(at: now) },
+        return ChaoxingAssignmentResult(notices: results.filter { !$0.isExpired(at: now) }.sortedByDeadlineAndTitle(),
                                         incompleteReason: incompleteReason)
     }
 
