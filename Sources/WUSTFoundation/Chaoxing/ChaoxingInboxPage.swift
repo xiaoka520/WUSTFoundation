@@ -55,12 +55,13 @@ struct ChaoxingInboxPage {
         case false: throw ChaoxingInboxError.rejected
         case nil: throw failure(.invalidStatus, status)
         }
-        // Observed after two valid pages. An omitted key is not equivalent to
-        // an explicit empty list. Null and malformed containers remain errors.
-        if page > 1, httpStatus == 200, root["notices"] == nil {
+        // The last populated page can still advertise lastPage=0. Only after a
+        // validated cursor does a bare success envelope terminate pagination.
+        if page > 1, !seen.isEmpty, httpStatus == 200, root["notices"] == nil {
             rows = []
             next = nil
-            incompleteReason = .init(page: page, httpStatus: httpStatus, reason: .invalidNotices, valueType: "missing")
+            incompleteReason = root.count == 1 ? nil :
+                .init(page: page, httpStatus: httpStatus, reason: .invalidNotices, valueType: "missing")
             return
         }
         incompleteReason = nil
