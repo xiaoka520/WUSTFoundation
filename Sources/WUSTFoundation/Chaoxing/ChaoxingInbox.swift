@@ -29,7 +29,7 @@ extension WUSTLoginClient {
         return result.notices
     }
 
-    /// Retains earlier pages when a successful continuation omits the notices container.
+    /// Returns validated pages and flags ambiguous continuations that lack a notices container.
     public func fetchChaoxingAssignmentResult() async throws -> ChaoxingAssignmentResult {
         try await withSiteSession { session in
             try await ChaoxingInbox().fetch(using: session)

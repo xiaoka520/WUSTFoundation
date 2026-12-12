@@ -12,8 +12,9 @@ public struct ChaoxingAssignmentNotice: Sendable, Equatable {
     }
 
     init?(row: [String: Any]) throws {
-        guard let title = (row["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              title.hasPrefix("作业：") else { return nil }
+        guard let title = row["title"] as? String else { return nil }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("作业：") || trimmed.hasPrefix("作业:") else { return nil }
         self.title = title
         noticeID = ChaoxingInbox.string(row["id"] ?? row["noticeId"])
         let body = row["content"] as? String ?? ""

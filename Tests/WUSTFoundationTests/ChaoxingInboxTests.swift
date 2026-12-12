@@ -10,6 +10,12 @@ struct ChaoxingInboxTests {
             "content": "<p>开始时间：2026-12-05 15:26</p><p>结束时间：&nbsp;2026-12-12 00:26</p>"
         ]))
         let deadline = try #require(ISO8601DateFormatter().date(from: "2026-12-11T16:26:00Z"))
+        let reading = try #require(try ChaoxingAssignmentNotice(row: [
+            "title": "作业:英语朗读 5-5", "content": "结束时间：2026-12-19 00:23"
+        ]))
+        #expect(reading.title == "作业:英语朗读 5-5")
+        #expect(!reading.isExpired(at: deadline))
+        #expect(reading.deadline == ISO8601DateFormatter().date(from: "2026-12-18T16:23:00Z"))
         #expect(notice.deadline == deadline)
         #expect(!notice.isExpired(at: deadline.addingTimeInterval(-1)))
         #expect(notice.isExpired(at: deadline))
@@ -86,16 +92,24 @@ struct ChaoxingInboxTests {
         let first = #"{"status":true,"notices":{"list":[{"id":1,"title":"作业：一"}],"lastGetId":10}}"#
         let second = #"{"status":1,"notices":{"list":[{"id":1,"title":"作业：一"},{"id":2,"title":"作业：二"},{"title":"作业：旧","content":"结束时间：2000-01-01 10:00"}],"lastGetId":20}}"#
         let tail = #"{"status":true}"#
+        let ambiguous = #"{"status":true,"message":"unknown"}"#
         let issue = ChaoxingInboxResponseIssue(page: 3, httpStatus: 200, reason: .invalidNotices, valueType: "missing")
-        InboxProtocol.reset([first, second, tail])
+        InboxProtocol.reset([first, second, ambiguous])
         let partial = try await client.fetchChaoxingAssignmentResult()
         #expect(partial.notices.map(\.title) == ["作业：一", "作业：二"])
         #expect(partial.incompleteReason == issue)
-        InboxProtocol.reset([first, second, tail])
+        InboxProtocol.reset([first, second, ambiguous])
         await #expect(throws: ChaoxingInboxError.response(issue)) { try await client.fetchChaoxingAssignmentNotices() }
         InboxProtocol.reset([first, #"{"status":true,"notices":{"list":[]}}"#])
         let complete = try await client.fetchChaoxingAssignmentResult()
         #expect(complete.incompleteReason == nil && complete.notices.count == 1)
+        let padding = Array(repeating: #"{"title":"提醒作业:不匹配"}"#, count: 16).joined(separator: ",")
+        let page1 = #"{"status":1,"notices":{"list":[{"title":"作业:英语朗读 5-5"},{"title":"作业：练习"},{"title":"作业 :其他"},{"title":"作业:旧","content":"结束时间：2000-01-01 00:00"},\#(padding)],"lastPage":0,"lastGetId":10}}"#
+        let page2 = #"{"status":1,"notices":{"list":[{"title":"作业:第二页"},\#(padding)],"lastPage":0,"lastGetId":20}}"#
+        InboxProtocol.reset([page1, page2, tail])
+        let result = try await client.fetchChaoxingAssignmentResult()
+        #expect(result.incompleteReason == nil)
+        #expect(result.notices.map(\.title) == ["作业:英语朗读 5-5", "作业：练习", "作业:第二页"])
         for pages in [[tail], [first, #"{"status":false}"#], [first, first],
                       [first, #"{"status":true,"notices":null}"#], [first, #"{"status":true,"notices":[]}"#]] {
             InboxProtocol.reset(pages)
@@ -113,7 +127,7 @@ struct ChaoxingInboxTests {
             #expect(AuthServerNavigation.reachedService(destination.serviceURL, at: URL(string: "https://whkjdx.fanya.chaoxing.com/")))
             return try WUSTLoginClient(username: "synthetic", sessionConfiguration: Self.configuration(), allowsIPv6: true)
         }
-        #expect(notices.map(\.title) == ["作业：新"])
+        #expect(notices.map(\.title) == ["作业：新", "作业:A"])
     }
 }
 
