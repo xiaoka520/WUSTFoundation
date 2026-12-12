@@ -19,6 +19,8 @@ final class LoginTestServer: @unchecked Sendable {
         var selectedTermID: String? = "2026-2027-1"
         var avatarJSON = #"{"code":"0","datas":{"headImageIcon":null}}"#
         var avatarLoginRequired = false
+        var personalEntryExpired = false
+        var codeIssueExpired = false
         var requests: [URLRequest] = []
     }
 
@@ -58,13 +60,13 @@ final class LoginTestServer: @unchecked Sendable {
             text = "<table id='xjkpTable'><tbody>" + rows.map { "<tr>" + $0.map { "<td>" + $0 + "</td>" }.joined() + "</tr>" }.joined() + "</tbody></table>"
         case ("auth.wust.edu.cn", "/personalInfo/personalMobile/index.html"):
             if scenario.avatarLoginRequired { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
-            text = "<html>personal center</html>"
+            text = scenario.personalEntryExpired ? #"{"code":"2106040302"}"# : "<html>personal center</html>"
         case ("auth.wust.edu.cn", "/personalInfo/personalInfo/mobile/queryPersonalInfo"):
             text = #"{"code":"0","data":{"nickName":"测试昵称","identityQrCodeH5Url":"/authserver/identityQrCode/getExIdentityQrCode.do?isCenter=true"}}"#
         case ("auth.wust.edu.cn", "/authserver/identityQrCode/getExIdentityQrCode.do"):
             text = "<script>var app={tabList:'[{&quot;wid&quot;:&quot;test-scene&quot;,&quot;sceneName&quot;:&quot;通行&quot;}]'}</script>"
         case ("auth.wust.edu.cn", "/authserver/identityQrCode/getExIdentityQrCodePhoto.htl"):
-            text = #"{"errcode":"0","validTime":15,"qrCodeImageBase64":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="}"#
+            text = scenario.codeIssueExpired ? #"{"errcode":"2106040302"}"# : #"{"errcode":"0","validTime":15,"qrCodeImageBase64":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="}"#
         case ("auth.wust.edu.cn", "/personalInfo/personCenter/index.html"):
             if scenario.avatarLoginRequired { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
             text = "<html>personal center</html>"

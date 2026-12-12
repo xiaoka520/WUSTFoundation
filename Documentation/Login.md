@@ -675,3 +675,9 @@ client 的 `deviceIdentifier` 为当前安装、当前账号使用的 32 位十�
 
 学校官网已接受 Safari 的信任登记，重复登记后列表仍只有一条 Safari 记录。
 实际后续登录仍曾触发校外多因子校验。该接口请求学校信任当前设备，是否免二次验证由学校判断。
+
+### 个人中心会话续登
+
+昵称、头像和身份码可分别调用 `fetchStudentNickname(renewSession:)`、`fetchStudentAvatar(renewSession:)` 和 `fetchIdentityQRCode(sceneID:renewSession:)`。原有无回调接口仍可直接使用。入口页以普通网页请求访问，业务接口保留异步请求头。个人中心与统一认证同域，必须核对服务路径，不能把登录页当作已登录。
+
+只读查询明确要求认证时，WF 最多调用一次回调，传入 `SchoolLoginDestination.personalCenter`。宿主按用户授权选择登录方式，核对账号并返回客户端。并发查询应合并续登，冻结时立即停止。HTTP 403、未知跳转、网络错误和解析错误不触发该回调。身份码只允许在准备阶段续登，发码 POST 不自动重放。头像缺失仍返回 nil。

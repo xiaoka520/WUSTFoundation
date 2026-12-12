@@ -23,7 +23,7 @@ public struct IdentityQRCode: Sendable, CustomStringConvertible, CustomDebugStri
 }
 
 public struct PersonalCenterService: Sendable {
-    private static let page = URL(string: "https://auth.wust.edu.cn/personalInfo/personalMobile/index.html")!
+    static let page = URL(string: "https://auth.wust.edu.cn/personalInfo/personalMobile/index.html")!
     private static let profile = URL(string: "https://auth.wust.edu.cn/personalInfo/personalInfo/mobile/queryPersonalInfo")!
     private static let photo = URL(string: "https://auth.wust.edu.cn/authserver/identityQrCode/getExIdentityQrCodePhoto.htl")!
     private static let maximumResponseBytes = 12 * 1024 * 1024
@@ -35,6 +35,16 @@ public struct PersonalCenterService: Sendable {
     }
 
     public func fetchIdentityQRCode(sceneID: String? = nil, using session: URLSession) async throws -> IdentityQRCode {
+        let preparation = try await prepareCode(sceneID: sceneID, using: session)
+        return try await issueCode(preparation, using: session)
+    }
+
+    struct CodePreparation: Sendable {
+        let page: URL
+        let scene: Scene
+    }
+
+    func prepareCode(sceneID: String?, using session: URLSession) async throws -> CodePreparation {
         let fields = try await profile(using: session)
         guard let raw = fields.identityQrCodeH5Url, !raw.isEmpty else { throw PersonalCenterError.unavailable }
         guard let page = URL(string: raw, relativeTo: Self.page)?.absoluteURL,
@@ -47,13 +57,23 @@ public struct PersonalCenterService: Sendable {
         guard let scene = sceneID == nil ? scenes.first : scenes.first(where: { $0.wid == sceneID }) else {
             throw sceneID == nil ? PersonalCenterError.unavailable : PersonalCenterError.invalidScene
         }
-        let started = Date()
-        let data = try await load(Self.photo, referer: page, sceneID: scene.wid, using: session)
-        return try Self.qrCode(from: data, scene: scene, started: started, received: Date())
+        return CodePreparation(page: page, scene: scene)
     }
 
+    func issueCode(_ preparation: CodePreparation, using session: URLSession) async throws -> IdentityQRCode {
+        try Task.checkCancellation()
+        let started = Date()
+        let data = try await load(Self.photo, referer: preparation.page, sceneID: preparation.scene.wid, using: session)
+        return try Self.qrCode(from: data, scene: preparation.scene, started: started, received: Date())
+    }
+
+    private struct EntryResponse: Decodable { let code: String }
+
     private func profile(using session: URLSession) async throws -> Profile {
-        _ = try await load(Self.page, referer: Self.page, using: session)
+        let landing = try await load(Self.page, referer: Self.page, using: session)
+        if let result = try? JSONDecoder().decode(EntryResponse.self, from: landing) {
+            try Self.check(result.code)
+        }
         let data = try await load(Self.profile, referer: Self.page, using: session)
         guard let result = try? JSONDecoder().decode(ProfileResponse.self, from: data) else { throw PersonalCenterError.invalidResponse }
         try Self.check(result.code)
@@ -64,7 +84,10 @@ public struct PersonalCenterService: Sendable {
     private func load(_ url: URL, referer: URL, sceneID: String? = nil, using session: URLSession) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
-        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        // Navigate normally so CAS can redirect back and establish the site session.
+        if url != Self.page {
+            request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        }
         if let token = session.configuration.httpCookieStorage?.cookies(for: url)?.first(where: { $0.name == "REFERERCE_TOKEN" })?.value {
             request.setValue(token, forHTTPHeaderField: "refererToken")
         }
@@ -76,17 +99,22 @@ public struct PersonalCenterService: Sendable {
             request.httpBody = Data((form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
         }
         do {
-            let (data, _) = try await HTTPTransport().bounded(
+            let (data, response) = try await HTTPTransport().bounded(
                 request, limit: Self.maximumResponseBytes, using: session, delegate: PersonalCenterRedirectPolicy()
             ) { response in
                 guard let http = response as? HTTPURLResponse, let final = http.url else { throw PersonalCenterError.invalidResponse }
-                if http.statusCode == 401 || http.statusCode == 403 || (300..<400).contains(http.statusCode) || final.path == "/authserver/login" {
+                guard Self.allowed(final) else { throw PersonalCenterError.invalidResponse }
+                if http.statusCode == 401 {
                     throw PersonalCenterError.authenticationRequired
                 }
                 guard http.statusCode == 200 else { throw PersonalCenterError.unexpectedStatusCode(http.statusCode) }
-                guard Self.allowed(final), final.path == url.path else { throw PersonalCenterError.invalidResponse }
+                guard final.path == url.path || final.path == "/authserver/login" else { throw PersonalCenterError.invalidResponse }
             }
             try Task.checkCancellation()
+            if response.url?.path == "/authserver/login" {
+                _ = try AuthServerNavigation.loginPage(in: data)
+                throw PersonalCenterError.authenticationRequired
+            }
             return data
         } catch HTTPError.responseTooLarge {
             throw PersonalCenterError.invalidResponse

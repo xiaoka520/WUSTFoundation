@@ -61,7 +61,7 @@ struct ShuttlePasskeySessionTests {
         return AuthServerPasskeyAssertion(credentialID: Data([1, 2, 3]), authenticatorData: authenticator,
             clientDataJSON: try JSONSerialization.data(withJSONObject: client), signature: Data([1]))
     }
-    @Test(arguments: [SchoolLoginDestination.teaching, .campusShuttle, .library, .secondClass])
+    @Test(arguments: [SchoolLoginDestination.teaching, .campusShuttle, .library, .secondClass, .personalCenter])
     func verifiesSchoolIdentityAfterPortalAuthentication(_ destination: SchoolLoginDestination) async throws {
         let client = try client()
         // Landing pages alone have no authenticated cookies in this fixture: both services must

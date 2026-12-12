@@ -51,7 +51,7 @@ enum AuthServerPasswordResponse {
             guard challenge.service == service else { throw AuthServerLoginError.invalidForm }
             return .reAuthRequired(challenge)
         }
-        if url.host == service.host, (url.port ?? 443) == (service.port ?? 443) {
+        if AuthServerNavigation.reachedService(service, at: url) {
             try AuthServerNavigation.checkServiceLanding(data: data, url: url)
             return .completed
         }
