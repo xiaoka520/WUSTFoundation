@@ -26,7 +26,12 @@ struct LibrarySSOTests {
     func failureIsExplicitAndDoesNotLoop(_ mode: Int) async throws {
         let session = makeSession(mode: mode)
         defer { session.invalidateAndCancel() }
-        let expected: LibraryError = mode == 4 ? .casServiceNotRegistered : mode == 3 ? .unexpectedStatusCode(403) : .authenticationRequired
+        let expected: LibraryError = switch mode {
+        case 1: .ssoFailed(.loginForm)
+        case 2: .ssoFailed(.statisticsRejected)
+        case 3: .unexpectedStatusCode(403)
+        default: .casServiceNotRegistered
+        }
         await #expect(throws: expected) {
             try await LibraryService().withLibraryCookie(using: session) { cookie in
                 try await LibraryService().fetchStatistics(cookie: cookie, using: session)
@@ -34,6 +39,26 @@ struct LibrarySSOTests {
         }
         #expect(LibraryProtocol.state.logins() == 1)
     }
+    @Test func classifiesLibraryLanding() {
+        let login = LibraryAuthentication.loginURL
+        let examples: [(URL, Int, String, LibraryError)] = [
+            (login, 503, "<form id='pwdFromId'></form>", .ssoFailed(.httpStatus(503))),
+            (login, 200, "<script>let tip='应用未注册'</script>", .ssoFailed(.unrecognizedPage)),
+            (URL(string: "https://auth.wust.edu.cn/authserver/reAuthCheck/reAuthLoginView.do")!, 200, "", .ssoFailed(.secondaryVerification)),
+            (URL(string: "https://atrust.wust.edu.cn/controller/v1/public/verify")!, 200, "", .ssoFailed(.gatewayVerification)),
+            (login, 302, "", .unexpectedRedirect)
+        ]
+        for (url, status, body, expected) in examples {
+            #expect(throws: expected) {
+                try LibraryAuthentication.validateLanding(url: url, status: status, data: Data(body.utf8))
+            }
+        }
+        let frozen = "<form id='pwdFromId'><span id='showErrorTip'>账号已冻结</span></form>"
+        #expect(throws: AuthServerCredentialError.accountFrozen) {
+            try LibraryAuthentication.validateLanding(url: login, status: 200, data: Data(frozen.utf8))
+        }
+    }
+
     @Test func redirectsCannotForwardCredentialsToForeignOrInsecureSites() {
         let policy = LibrarySSORedirectDelegate()
         #expect(policy.permits(URLRequest(url: LibraryAuthentication.serviceURL)))

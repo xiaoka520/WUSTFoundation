@@ -1,4 +1,5 @@
 import Foundation
+import SwiftSoup
 
 public enum LibraryAuthentication {
     public static let serviceURL = URL(string: "https://libsys.wust.edu.cn:443/meta-local/opac/cas/rosetta")!
@@ -14,16 +15,33 @@ public enum LibraryAuthentication {
         request.setValue("text/html", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request, delegate: LibrarySSORedirectDelegate())
         guard let http = response as? HTTPURLResponse, let url = http.url else { throw LibraryError.invalidResponse }
-        if url.host == "auth.wust.edu.cn", let html = String(data: data, encoding: .utf8), html.contains("应用未注册") {
+        try validateLanding(url: url, status: http.statusCode, data: data)
+    }
+
+    static func validateLanding(url: URL, status: Int, data: Data) throws {
+        guard url.scheme == "https", (url.port ?? 443) == 443, url.user == nil, url.password == nil,
+              let host = url.host, ["auth.wust.edu.cn", "libsys.wust.edu.cn", "atrust.wust.edu.cn"].contains(host),
+              !(300..<400).contains(status) else { throw LibraryError.unexpectedRedirect }
+        guard status == 200 else { throw LibraryError.ssoFailed(.httpStatus(status)) }
+        if AuthServerNavigation.target(for: url)?.requiresGatewayVerification == true ||
+            AuthServerNavigation.targets(in: data, relativeTo: url).contains(where: \.requiresGatewayVerification) {
+            throw LibraryError.ssoFailed(.gatewayVerification)
+        }
+        if host == "libsys.wust.edu.cn" { return }
+        guard host == "auth.wust.edu.cn" else { throw LibraryError.ssoFailed(.unrecognizedPage) }
+        if AuthServerReAuthService.isView(url) { throw LibraryError.ssoFailed(.secondaryVerification) }
+        guard data.count <= 12_000_000, let html = String(data: data, encoding: .utf8),
+              let page = try? SwiftSoup.parse(html) else { throw LibraryError.ssoFailed(.unrecognizedPage) }
+        if try AuthServerPasswordResponse.credentialError(in: page) == .accountFrozen {
+            throw AuthServerCredentialError.accountFrozen
+        }
+        if try page.text().contains("应用未注册") || page.title().contains("应用未注册") {
             throw LibraryError.casServiceNotRegistered
         }
-        if http.statusCode == 401 || (300..<400).contains(http.statusCode) ||
-            ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? "") {
-            throw LibraryError.authenticationRequired
+        if try !page.select("form#pwdFromId, form#phoneFromId, form#loginFromId, form#qrLoginForm").isEmpty() {
+            throw LibraryError.ssoFailed(.loginForm)
         }
-        guard http.statusCode == 200 else { throw LibraryError.unexpectedStatusCode(http.statusCode) }
-        guard url.scheme == "https", url.host == "libsys.wust.edu.cn", (url.port ?? 443) == 443,
-              url.user == nil, url.password == nil else { throw LibraryError.unexpectedRedirect }
+        throw LibraryError.ssoFailed(.unrecognizedPage)
     }
 }
 

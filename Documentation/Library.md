@@ -2,7 +2,19 @@
 
 图书馆查询现在优先复用当前 Client 的统一认证会话。缺少图书馆 Cookie 或业务响应未认证时，库通过官方 CAS 登录入口为精确的 `https://libsys.wust.edu.cn:443/meta-local/opac/cas/rosetta` service 请求票据、跟随正常 HTTPS 重定向，在同一 URLSession 中建立图书馆 Cookie，并用 `/meta-local/opac/users/stats` 验证，之后重试原查询一次。不保存密码、不恢复旧 TGT 接口、不在后台循环保活。
 
-FiveEggs 可先调用 `try await client.ensureLibrarySession()` 获取经验证的 `LibraryStatistics`，也可直接使用下方原有查询 API，它们都按需恢复。`LibraryError.authenticationRequired` 表示静默认证无法完成，需要用户在官方 `LibraryAuthentication.loginURL` 完成验证；`casServiceNotRegistered` 表示 CAS 返回“应用未注册”，应更新 service 配置，不应提示账号密码错误。新增错误枚举项需补齐下游 exhaustive switch。显式传 Cookie 的低层查询不自动代替调用者重新认证。
+FiveEggs 可先调用 `try await client.ensureLibrarySession()` 获取经验证的 `LibraryStatistics`，也可直接使用下方原有查询 API，它们都按需恢复。低层请求仍可能抛出 `LibraryError.authenticationRequired`。自动单点登录失败时，请匹配 `LibraryError.ssoFailed(let reason)`，并更新原有穷举分支。错误只描述当前响应，不能据此推断密码错误或学校账号已过期。
+
+| LibrarySSOFailure | 观察到的结果 |
+| --- | --- |
+| `.loginForm` | 统一认证返回登录表单 |
+| `.secondaryVerification` / `.gatewayVerification` | 需要二次验证或网关验证 |
+| `.unrecognizedPage` | 未识别的认证页 |
+| `.httpStatus(Int)` | 认证过程返回非 200 状态，重定向另行处理 |
+| `.missingLibrarySession` | 已到达图书馆，缺少适用于统计接口的会话 |
+| `.statisticsRejected` | 统计接口拒绝新会话 |
+| `.queryRejected` | 统计已成功，后续查询仍要求认证 |
+
+明确冻结时抛出 `AuthServerCredentialError.accountFrozen`，应停止自动认证。未注册服务和未完成的重定向分别为 `LibraryError.casServiceNotRegistered` 和 `.unexpectedRedirect`。只有需要交互时才引导用户通过官方 `LibraryAuthentication.loginURL` 验证。库不重放密码，不附带响应正文、票据或账号信息。
 
 匿名实测：图书馆首页返回 HTTP 403；完整 CAS 回调入口跳转认证中心，学校生成的 service 保留 `:443`。直接访问 CAS 时，精确 service 返回登录表单；省略 `:443` 或用首页作 service 返回“应用未注册”（HTTP 200）；统计接口匿名返回 401。因此首页 403 与错误 service 是两种不同现象，不能仅凭旧 403 判定是 CAS 拒绝。成功判定只使用统计业务响应，并要求合法的非负 `loanCount`，不以 HTML 200 或仅收到 Cookie 为准。
 
