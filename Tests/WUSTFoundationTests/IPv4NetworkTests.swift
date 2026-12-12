@@ -3,9 +3,12 @@ import Testing
 @testable import WUSTFoundation
 
 struct IPv4NetworkTests {
-    @Test func tunnelOnlyAcceptsSchoolHTTPSDestinations() {
+    @Test func tunnelOnlyAcceptsSchoolAndApprovedChaoxingHTTPSDestinations() {
         #expect(IPv4TunnelConnection.target("CONNECT bkjx.wust.edu.cn:443 HTTP/1.1\r\nHost: bkjx.wust.edu.cn") == "bkjx.wust.edu.cn")
-        for target in ["evil.invalid:443", "wust.edu.cn.evil.invalid:443", "127.0.0.1:443",
+        for host in ChaoxingInbox.hosts {
+            #expect(IPv4TunnelConnection.target("CONNECT \(host):443 HTTP/1.1") == host)
+        }
+        for target in ["other.chaoxing.com:443", "notice.chaoxing.com.evil.invalid:443", "evil.invalid:443", "wust.edu.cn.evil.invalid:443", "127.0.0.1:443",
                        "bkjx.wust.edu.cn:80", "secret@bkjx.wust.edu.cn:443", "bkjx.wust.edu.cn:443?token=secret"] {
             #expect(IPv4TunnelConnection.target("CONNECT \(target) HTTP/1.1") == nil)
         }

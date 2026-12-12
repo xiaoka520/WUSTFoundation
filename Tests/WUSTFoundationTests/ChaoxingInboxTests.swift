@@ -16,11 +16,23 @@ struct ChaoxingInboxTests {
 
     @Test func renewAndContinuePastExpiredPage() async throws {
         InboxProtocol.reset()
+        let config = Self.configuration()
+        let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: config, allowsIPv6: true)
+
+        let notices = try await client.fetchChaoxingAssignmentNotices { destination in
+            #expect(destination == .chaoxing)
+            #expect(AuthServerNavigation.reachedService(destination.serviceURL, at: URL(string: "https://whkjdx.fanya.chaoxing.com/")))
+            return try WUSTLoginClient(username: "synthetic", sessionConfiguration: Self.configuration(), allowsIPv6: true)
+        }
+        #expect(notices.map(\.title) == ["作业：新"])
+    }
+}
+
+private extension ChaoxingInboxTests {
+    static func configuration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [InboxProtocol.self]
-        let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: config, allowsIPv6: true)
-        let notices = try await client.fetchChaoxingAssignmentNotices()
-        #expect(notices.map(\.title) == ["作业：新"])
+        return config
     }
 }
 
@@ -30,7 +42,7 @@ private final class InboxProtocol: URLProtocol, @unchecked Sendable {
     static func reset() { lock.withLock { responses = pages } }
 
     private static let pages = [
-        (401, ""), (200, ""),
+        (401, ""), (200, "login"),
         (200, #"{"status":true,"notices":{"list":[{"title":"作业：旧","content":"结束时间：2000-01-01 10:00"}],"lastPage":false,"lastGetId":12}}"#),
         (200, #"{"status":1,"notices":{"list":[{"id":2,"title":"作业：新"},{"id":"2","title":"作业：新"},{"title":"提醒作业：A"},{"title":"作业:A"}],"lastPage":true}}"#)
     ]
@@ -41,15 +53,16 @@ private final class InboxProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let (code, body) = Self.lock.withLock { Self.responses.isEmpty ? (500, "") : Self.responses.removeFirst() }
         let url = request.url!
-        if code == 200 && body.isEmpty {
+        if body == "login" {
             #expect(url.absoluteString == "https://fysso.chaoxing.com/cassso/whkjdx")
         } else {
             #expect(url.absoluteString == "https://notice.chaoxing.com/pc/notice/getNoticeList")
             #expect(request.httpMethod == "POST")
         }
-        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!
+        let final = body == "login" ? URL(string: "https://auth.wust.edu.cn/authserver/login")! : url
+        let response = HTTPURLResponse(url: final, statusCode: code, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocol(self, didLoad: Data((body == "login" ? "<form id='pwdFromId'></form>" : body).utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 }

@@ -427,7 +427,7 @@ let dualStackClient = try WUSTLoginClient(username: account, allowsIPv6: true)
 
 开关固定于 Client 创建时；切换时新建 Client 并正常登录。此策略覆盖该 Client 创建的全部会话，包括预取、滑块、短信、密码登录、Cookie 导入校验及各业务请求。外部自行传入底层 Service 的 URLSession、独立洗衣机会话和 WKWebView 不受这个 Client 开关控制。
 
-实现使用仅监听 `127.0.0.1` 随机端口的包内 CONNECT 转发，仅接受 `wust.edu.cn` 及其子域的 HTTPS 443。远端连接以域名交给 Network.framework 动态解析，明确要求 `.v4`；没有固定学校 IP，没有改写请求 URL、Host、SNI 或证书信任。URLSession 仍处理端到端 TLS、HTTP、重定向和 Cookie。iOS 17+/macOS 14+ 使用公开 `proxyConfigurations`，明确禁用直连回退；较早 iOS 使用会话代理字典。
+实现使用仅监听 `127.0.0.1` 随机端口的包内 CONNECT 转发，仅接受 `wust.edu.cn` 及其子域、超星收件箱与登录指定主机（见 `ChaoxingInbox.hosts`）的 HTTPS 443。远端连接以域名交给 Network.framework 动态解析，明确要求 `.v4`；没有固定学校 IP，没有改写请求 URL、Host、SNI 或证书信任。URLSession 仍处理端到端 TLS、HTTP、重定向和 Cookie。iOS 17+/macOS 14+ 使用公开 `proxyConfigurations`，明确禁用直连回退；较早 iOS 使用会话代理字典。
 
 每个 Client 持有自己的回环转发层，销毁时关闭；不修改系统代理、系统 DNS、全局 IPv6，也不监听局域网。IPv4 模式会为本 Client 配置直连转发，无法与调用方的自定义会话代理同时启用；冲突时抛出 `WUSTNetworkError.conflictingProxyConfiguration`，不会静默覆盖。需要保留自定义/系统代理选路时，设置 `allowsIPv6: true`。
 

@@ -7,7 +7,14 @@ enum AuthServerNavigation {
     /// that host is not a successful landing for the requested service.
     static func reachedService(_ service: URL, at url: URL?) -> Bool {
         guard let url, url.scheme == "https", url.user == nil, url.password == nil,
-              url.host == service.host, (url.port ?? 443) == (service.port ?? 443) else { return false }
+              (url.port ?? 443) == (service.port ?? 443) else { return false }
+        // The WUST CAS callback redirects to the university's Fanya home page.
+        // This is a landing only. The inbox must still confirm the business session.
+        if service == ChaoxingInbox.entry {
+            return (url.host == service.host && url.path == service.path)
+                || (url.host == "whkjdx.fanya.chaoxing.com" && ["", "/"].contains(url.path))
+        }
+        guard url.host == service.host else { return false }
         return service.host != "auth.wust.edu.cn" || url.path == service.path
     }
 
