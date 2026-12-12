@@ -143,9 +143,12 @@ struct ChaoxingCourses {
         guard (first.number ?? 1) == 1, pages > 0 else { return (tasks, true) }
         if pages > 1 {
             guard let total = first.total, pages <= total, first.rows > 0 else { return (tasks, true) }
+            var next = first.next
             for index in 2...pages {
                 do {
-                    let page = try await loadPage(first.url(after: list, page: index))
+                    guard let url = next else { return (tasks, true) }
+                    let page = try await loadPage(url)
+                    next = page.next
                     guard page.number == index, page.pages == pages, page.rows > 0,
                           page.total == total, page.rows <= total - rows else { return (tasks, true) }
                     tasks += page.tasks

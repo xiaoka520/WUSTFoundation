@@ -100,21 +100,29 @@ struct ChaoxingCourse {
         let total: Int?
         let number: Int?
         let pages: Int?
-        let status: String?
-        let topic: String?
+        let next: URL?
+    }
 
-        func url(after base: URL, page: Int) throws -> URL {
-            guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
-                throw ChaoxingInboxError.invalidResponse
+    private func nextPage(_ doc: Document, number: Int?, pages: Int?) throws -> URL? {
+        guard let number, let pages, number > 0, number < pages else { return nil }
+        // The pager uses a different path and rotates the form values on each page.
+        var link = URLComponents(string: ChaoxingCourses.one + "/mooc-ans/mooc2/work/list")!
+        var items: [URLQueryItem] = []
+        for key in ["courseId", "classId", "cpi", "enc", "status", "pageNum", "topicId"] {
+            if key == "pageNum" {
+                items.append(.init(name: key, value: String(number + 1)))
+                continue
             }
-            var items = components.queryItems ?? []
-            if let status { items.append(.init(name: "status", value: status)) }
-            items.append(.init(name: "pageNum", value: String(page)))
-            if let topic { items.append(.init(name: "topicId", value: topic)) }
-            components.queryItems = items
-            guard let url = components.url else { throw ChaoxingInboxError.invalidResponse }
-            return url
+            guard let input = try doc.select("input#\(key)").first() else { return nil }
+            let value = try input.val()
+            switch key {
+            case "courseId" where value != course, "classId" where value != clazz,
+                 "cpi" where value != cpi, "enc" where value.isEmpty: return nil
+            default: items.append(.init(name: key, value: value))
+            }
         }
+        link.queryItems = items
+        return link.url
     }
 
     func homework(_ html: String, reference: Date) throws -> HomeworkPage {
@@ -149,19 +157,13 @@ struct ChaoxingCourse {
             guard let range = html.range(of: key + #"\s*:\s*['"]?[0-9]+"#, options: .regularExpression) else { return nil }
             return Int(html[range].filter(\.isNumber))
         }
-        func parameter(_ key: String) throws -> String? {
-            if let input = try doc.select("input#\(key), input[name=\(key)]").first() {
-                return try input.val()
-            }
-            guard let range = html.range(of: #"\b"# + key + #"\s*=\s*['"]?-?[0-9]+"#, options: .regularExpression) else { return nil }
-            return String(html[range].filter { $0.isNumber || $0 == "-" })
-        }
+        let current = number("nowPage")
         let total = counts.count == 2 ? counts[1] : nil
         let pages = number("pageNum")
         if pages == nil, let total, total > rows.size() { incomplete = true }
         return try HomeworkPage(tasks: tasks, incomplete: incomplete, rows: rows.size(), total: total,
-                                number: number("nowPage"), pages: pages,
-                                status: parameter("status"), topic: parameter("topicId"))
+                                number: current, pages: pages,
+                                next: nextPage(doc, number: current, pages: pages))
     }
 
     static func countdown(_ text: String, reference: Date) -> Date? {
