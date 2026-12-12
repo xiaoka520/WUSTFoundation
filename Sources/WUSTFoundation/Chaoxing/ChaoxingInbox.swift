@@ -1,6 +1,7 @@
 import Foundation
 
 public enum ChaoxingInboxError: Error, Equatable {
+    case loginForm
     case authenticationRequired
     case unexpectedStatusCode(Int)
     case invalidResponse
@@ -8,6 +9,20 @@ public enum ChaoxingInboxError: Error, Equatable {
 }
 
 extension WUSTLoginClient {
+    public func fetchChaoxingAssignmentNotices(
+        renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
+    ) async throws -> [ChaoxingAssignmentNotice] {
+        let expectedVersion = version
+        do {
+            return try await fetchChaoxingAssignmentNotices()
+        } catch ChaoxingInboxError.loginForm {
+            try checkActive(expectedVersion)
+            let renewed = try await renewSession(.chaoxing)
+            try checkActive(expectedVersion)
+            return try await renewed.fetchChaoxingAssignmentNotices()
+        }
+    }
+
     /// Reads only the inbox list. Unknown deadlines are retained.
     public func fetchChaoxingAssignmentNotices() async throws -> [ChaoxingAssignmentNotice] {
         try await withSiteSession { session in
@@ -17,8 +32,11 @@ extension WUSTLoginClient {
 }
 
 struct ChaoxingInbox {
-    private static let entry = URL(string: "https://fysso.chaoxing.com/cassso/whkjdx")!
-    private static let list = URL(string: "https://notice.chaoxing.com/pc/notice/getNoticeList")!
+    static let hosts: Set<String> = [
+        "notice.chaoxing.com", "fysso.chaoxing.com", "whkjdx.fanya.chaoxing.com", "passport2.chaoxing.com"
+    ]
+    static let entry = URL(string: "https://fysso.chaoxing.com/cassso/whkjdx")!
+    static let list = URL(string: "https://notice.chaoxing.com/pc/notice/getNoticeList")!
 
     static func string(_ value: Any?) -> String? {
         if let value = value as? String { return value.isEmpty ? nil : value }
@@ -76,6 +94,11 @@ struct ChaoxingInbox {
         guard let http = response as? HTTPURLResponse, let url = http.url else {
             throw ChaoxingInboxError.invalidResponse
         }
+        if request.url == Self.entry, http.statusCode == 200,
+           url.scheme == "https", url.host == "auth.wust.edu.cn", (url.port ?? 443) == 443,
+           url.path == "/authserver/login", case .form = try AuthServerNavigation.loginPage(in: data) {
+            throw ChaoxingInboxError.loginForm
+        }
         if [301, 302, 303, 307, 308, 401].contains(http.statusCode)
             || url.host == "auth.wust.edu.cn" || url.host == "passport2.chaoxing.com" {
             throw ChaoxingInboxError.authenticationRequired
@@ -90,8 +113,9 @@ private final class InboxRedirects: NSObject, URLSessionTaskDelegate {
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        guard let url = request.url, url.scheme == "https", let host = url.host,
-              host == "auth.wust.edu.cn" || host.hasSuffix(".chaoxing.com") else { return completionHandler(nil) }
+        guard let url = request.url, url.scheme == "https", (url.port ?? 443) == 443,
+              url.user == nil, url.password == nil, let host = url.host,
+              host == "auth.wust.edu.cn" || ChaoxingInbox.hosts.contains(host) else { return completionHandler(nil) }
         if task.originalRequest?.url?.host == "notice.chaoxing.com" && host != "notice.chaoxing.com" {
             return completionHandler(nil)
         }

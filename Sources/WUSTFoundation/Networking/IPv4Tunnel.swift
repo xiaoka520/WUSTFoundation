@@ -161,7 +161,7 @@ final class IPv4TunnelConnection: @unchecked Sendable {
               let url = URL(string: "https://" + parts[1]), url.port == 443,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               url.path.isEmpty || url.path == "/", let host = url.host?.lowercased(),
-              host == "wust.edu.cn" || host.hasSuffix(".wust.edu.cn"),
+              host == "wust.edu.cn" || host.hasSuffix(".wust.edu.cn") || ChaoxingInbox.hosts.contains(host),
               parts[1].lowercased() == host + ":443",
               host.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 46 }) else { return nil }
         return host

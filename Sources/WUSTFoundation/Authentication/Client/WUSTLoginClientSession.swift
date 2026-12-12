@@ -73,7 +73,16 @@ extension WUSTLoginClient {
             if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
         }
         let cookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
-        return try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: requiredID)
+        let result = try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: requiredID)
+        // Keep only cookies applicable to the inbox from this authenticated login.
+        // External web-session imports must not inject a third-party account.
+        if schoolLogin != nil {
+            let storage = authenticatedSession.configuration.httpCookieStorage
+            for cookie in storage?.cookies(for: ChaoxingInbox.list) ?? [] {
+                sessions.session.configuration.httpCookieStorage?.setCookie(cookie)
+            }
+        }
+        return result
     }
 
     func validateUndergraduateWebSession(_ cookies: [HTTPCookie],
