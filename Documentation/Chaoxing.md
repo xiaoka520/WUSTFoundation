@@ -1,4 +1,25 @@
-# 超星作业通知
+# 超星课程任务与通知
+
+## 课程任务
+
+```swift
+let tasks = try await sites.read(.chaoxing, using: current, authenticate: authenticateSite) {
+    try await $0.fetchChaoxingCourseTasks()
+}
+let exams = tasks.exams
+let assignments = tasks.assignments
+let canReplaceTaskCache = tasks.missingLists.isEmpty
+```
+
+读取「我学的课」根目录中的在学课程。逐课读取列表，不进入作答页，也不访问收件箱。课程文件夹和归档课程暂不展开。
+
+- 考试取自任务中心考试列表。作业合并旧版作业列表的作业图标和课堂活动中的 AI 实践（类型 77）。通过 `icon` 区分三种来源。签到等其他活动忽略。
+- 旧版作业列表需要课程首页下发的临时参数。只在本次请求期间使用。新版任务中心的 `endTime` 可能为零，即使作业已有截止时间。
+- `remainingText` 保存旧版倒计时原文。此时 `deadline` 根据响应的 HTTP Date 加上倒计时估算，缺少 Date 时使用本机时间。显示时请标注约数，缓存后不要直接展示旧倒计时。考试和 AI 实践使用服务端毫秒时间戳。未知截止时间保留并排在最后。
+- 已识别为完成或过期的项目不返回。展示缓存前再次调用 `isExpired()`。当 `missingLists` 非空时提示对应课程和来源加载不完整，避免将空结果当作全部完成。
+- 任务和通知分别缓存。课程入口和参数已在 Safari 核对，Swift 客户端仍需真机端到端验证。
+
+## 作业通知
 
 使用已有学校登录态的 `WUSTLoginClient` 查询个人收件箱。
 

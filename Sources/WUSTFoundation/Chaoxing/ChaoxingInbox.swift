@@ -139,7 +139,7 @@ struct ChaoxingInbox {
         return try await send(request, using: session)
     }
 
-    private func send(_ request: URLRequest, using session: URLSession) async throws -> (data: Data, status: Int) {
+    func send(_ request: URLRequest, using session: URLSession) async throws -> (data: Data, status: Int) {
         let (data, response) = try await session.data(for: request, delegate: InboxRedirects())
         guard let http = response as? HTTPURLResponse, let url = http.url else {
             throw ChaoxingInboxError.invalidResponse
