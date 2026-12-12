@@ -105,12 +105,14 @@ struct ManualSliderCaptchaTests {
         #expect(fixture.requests().count == 1)
     }
 
-    @Test func badPasswordPropagatesAsTheDistinctCredentialError() async throws {
-        let fixture = try ManualFixture(passwordError: "用户名或密码错误")
+    @Test(arguments: ["用户名或密码错误", "账号已冻结"])
+    func credentialErrorPropagatesWithoutRetry(_ message: String) async throws {
+        let expected: AuthServerCredentialError = message == "账号已冻结" ? .accountFrozen : .invalidCredentials
+        let fixture = try ManualFixture(passwordError: message)
         defer { fixture.close() }
         let handle = ManualSliderCaptchaSession(using: fixture.session)
         try await accept(handle, handle.webConfiguration())
-        await #expect(throws: AuthServerCredentialError.invalidCredentials) {
+        await #expect(throws: expected) {
             _ = try await handle.complete(username: "synthetic-account", password: "synthetic-password")
         }
         #expect(fixture.requests().map(\.httpMethod) == ["GET", "POST"])
