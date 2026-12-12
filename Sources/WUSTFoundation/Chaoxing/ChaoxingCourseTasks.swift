@@ -96,6 +96,25 @@ struct ChaoxingCourse {
     struct HomeworkPage {
         let tasks: [ChaoxingCourseTask]
         let incomplete: Bool
+        let rows: Int
+        let total: Int?
+        let number: Int?
+        let pages: Int?
+        let status: String?
+        let topic: String?
+
+        func url(after base: URL, page: Int) throws -> URL {
+            guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+                throw ChaoxingInboxError.invalidResponse
+            }
+            var items = components.queryItems ?? []
+            if let status { items.append(.init(name: "status", value: status)) }
+            items.append(.init(name: "pageNum", value: String(page)))
+            if let topic { items.append(.init(name: "topicId", value: topic)) }
+            components.queryItems = items
+            guard let url = components.url else { throw ChaoxingInboxError.invalidResponse }
+            return url
+        }
     }
 
     func homework(_ html: String, reference: Date) throws -> HomeworkPage {
@@ -124,13 +143,25 @@ struct ChaoxingCourse {
             tasks.append(ChaoxingCourseTask(courseName: name, title: title, icon: .homework,
                                             deadline: deadline, remainingText: remaining))
         }
-        // Progress counts completed work across pages. A short page may already
-        // contain every outstanding item. Never discard parsed rows on mismatch.
-        if counts.count == 2, counts[1] > rows.size(),
-           counts[0] > counts[1] || tasks.count != counts[1] - counts[0] {
-            incomplete = true
+        // xlPaging renders its links in JavaScript. Only read numeric metadata,
+        // never navigate to a URL supplied by a script.
+        func number(_ key: String) -> Int? {
+            guard let range = html.range(of: key + #"\s*:\s*['"]?[0-9]+"#, options: .regularExpression) else { return nil }
+            return Int(html[range].filter(\.isNumber))
         }
-        return HomeworkPage(tasks: tasks, incomplete: incomplete)
+        func parameter(_ key: String) throws -> String? {
+            if let input = try doc.select("input#\(key), input[name=\(key)]").first() {
+                return try input.val()
+            }
+            guard let range = html.range(of: #"\b"# + key + #"\s*=\s*['"]?-?[0-9]+"#, options: .regularExpression) else { return nil }
+            return String(html[range].filter { $0.isNumber || $0 == "-" })
+        }
+        let total = counts.count == 2 ? counts[1] : nil
+        let pages = number("pageNum")
+        if pages == nil, let total, total > rows.size() { incomplete = true }
+        return try HomeworkPage(tasks: tasks, incomplete: incomplete, rows: rows.size(), total: total,
+                                number: number("nowPage"), pages: pages,
+                                status: parameter("status"), topic: parameter("topicId"))
     }
 
     static func countdown(_ text: String, reference: Date) -> Date? {

@@ -98,7 +98,7 @@ struct ChaoxingCourses {
         return ChaoxingCourseTasks(tasks, missing: missing)
     }
 
-    private func homework(_ course: ChaoxingCourse) async throws -> ChaoxingCourse.HomeworkPage {
+    private func homework(_ course: ChaoxingCourse) async throws -> (tasks: [ChaoxingCourseTask], incomplete: Bool) {
         let (entry, response) = try await read(course.entry)
         guard let url = response.url else { throw ChaoxingInboxError.invalidResponse }
         let page: Data
@@ -119,12 +119,47 @@ struct ChaoxingCourses {
             page = try await read(target).0
         }
         let list = try Self.workURL(String(decoding: page, as: UTF8.self), course: course)
-        let (data, http) = try await read(list)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
-        let date = http.value(forHTTPHeaderField: "Date").flatMap(formatter.date(from:)) ?? Date()
-        return try course.homework(String(decoding: data, as: UTF8.self), reference: date)
+        func loadPage(_ url: URL) async throws -> ChaoxingCourse.HomeworkPage {
+            let (data, http) = try await read(url)
+            let date = http.value(forHTTPHeaderField: "Date").flatMap(formatter.date(from:)) ?? Date()
+            return try course.homework(String(decoding: data, as: UTF8.self), reference: date)
+        }
+
+        return try await Self.homeworkPages(list, loadPage: loadPage)
+    }
+
+    static func homeworkPages(
+        _ list: URL, loadPage: (URL) async throws -> ChaoxingCourse.HomeworkPage
+    ) async throws -> (tasks: [ChaoxingCourseTask], incomplete: Bool) {
+        let first = try await loadPage(list)
+        var tasks = first.tasks
+        var rows = first.rows
+        var incomplete = first.incomplete
+        let pages = first.pages ?? 1
+        if pages == 0 && rows == 0 && first.total == 0 { return (tasks, incomplete) }
+        guard (first.number ?? 1) == 1, pages > 0 else { return (tasks, true) }
+        if pages > 1 {
+            guard let total = first.total, pages <= total, first.rows > 0 else { return (tasks, true) }
+            for index in 2...pages {
+                do {
+                    let page = try await loadPage(first.url(after: list, page: index))
+                    guard page.number == index, page.pages == pages, page.rows > 0,
+                          page.total == total, page.rows <= total - rows else { return (tasks, true) }
+                    tasks += page.tasks
+                    rows += page.rows
+                    incomplete = incomplete || page.incomplete
+                } catch ChaoxingInboxError.authenticationRequired {
+                    throw ChaoxingInboxError.authenticationRequired
+                } catch {
+                    try Task.checkCancellation()
+                    return (tasks, true)
+                }
+            }
+        }
+        return (tasks, incomplete || (first.total.map { $0 != rows } ?? false))
     }
 
     static func workURL(_ html: String, course: ChaoxingCourse) throws -> URL {
