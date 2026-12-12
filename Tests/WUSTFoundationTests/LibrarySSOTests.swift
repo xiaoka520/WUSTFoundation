@@ -39,6 +39,20 @@ struct LibrarySSOTests {
         }
         #expect(LibraryProtocol.state.logins() == 1)
     }
+    @Test func onlyOneLibraryRenewalWhenCASStillReturnsLoginForm() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [LibraryProtocol.self]
+        LibraryProtocol.state.reset(1, storage: configuration.httpCookieStorage!)
+        let client = try WUSTLoginClient(username: "fixture", sessionConfiguration: configuration, allowsIPv6: true)
+        await #expect(throws: LibraryError.ssoFailed(.loginForm)) {
+            try await client.withLibrarySession(renewSession: { destination in
+                #expect(destination == .library)
+                return client
+            }) { try await $0.fetchLibraryStatistics() }
+        }
+        #expect(LibraryProtocol.state.logins() == 2)
+    }
+
     @Test func classifiesLibraryLanding() {
         let login = LibraryAuthentication.loginURL
         let examples: [(URL, Int, String, LibraryError)] = [

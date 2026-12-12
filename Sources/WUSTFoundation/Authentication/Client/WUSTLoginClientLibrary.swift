@@ -1,6 +1,24 @@
 import Foundation
 
 extension WUSTLoginClient {
+    /// Run a read-only library query. Only an explicit CAS sign-in form can request
+    /// one host-authorized renewal. Errors from the second read propagate directly.
+    public func withLibrarySession<Value: Sendable>(
+        renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient,
+        perform query: @Sendable (WUSTLoginClient) async throws -> Value
+    ) async throws -> Value {
+        let expectedVersion = version
+        try checkActive(expectedVersion)
+        do {
+            return try await query(self)
+        } catch LibraryError.ssoFailed(.loginForm) {
+            try checkActive(expectedVersion)
+            let renewed = try await renewSession(.library)
+            try Task.checkCancellation()
+            return try await query(renewed)
+        }
+    }
+
     public func ensureLibrarySession() async throws -> LibraryStatistics {
         try await fetchLibraryStatistics()
     }
