@@ -665,7 +665,7 @@ do {
 | `GradeReport` | 成绩单模型 | `query: GradeQuery`、`records: [GradeRecord]`、`columns: [String]` |
 | `ExamSchedule` | 考试安排模型 | `query: ExamQuery`、`arrangements: [ExamArrangement]` |
 | `NoticeService` | 学校公开通知服务 | `fetchPage(source:at:using:)`、`fetchDetail(_:using:)`、`fetchPDF(_:using:)` |
-| `LaundryDeviceService`| 胖乖设备服务 | `fetchNearbyShops(page:)`、`fetchInventory(for:)`、`fetchInventory(shopID:shopName:machineCount:)` |
+| `LaundryDeviceService`| 胖乖设备服务 | `fetchNearbyShops(page:)`、`fetchInventory(for:)`、`fetchInventory(shopID:shopName:)` |
 | `LaundryOrderMonitor` | 胖乖订单倒计时 Actor | `currentSnapshot()`（智能阶梯防抖缓存） |
 
 ### 9.2 常用模型协议支持

@@ -12,9 +12,7 @@ import WUSTFoundation
     #expect(inventory.shop.id == "saved")
     #expect(inventory.availableDevices.map(\.name) == ["南2-1", "南10-1", "北1-1"])
     #expect(inventory.allDevices == nil)
-    let known = try await service.fetchInventory(shopID: "saved", shopName: "示例", machineCount: 3)
-    #expect(known.shop.name == "示例")
-    #expect(known.allDevices?.count == 3)
+    #expect(inventory.shop.machineCount == nil)
 }
 
 private final class InventoryProtocol: URLProtocol, @unchecked Sendable {
