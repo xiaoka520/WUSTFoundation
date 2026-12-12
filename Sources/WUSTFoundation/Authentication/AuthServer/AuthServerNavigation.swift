@@ -3,6 +3,24 @@ import SwiftSoup
 
 // Recognizes a small static subset; never executes JavaScript or follows captured tickets.
 enum AuthServerNavigation {
+    enum LoginPage { case form, unregistered, unknown }
+
+    /// Only call for an HTTP 200 response on the official authentication origin.
+    static func loginPage(in data: Data) throws -> LoginPage {
+        guard data.count <= 12_000_000, let html = String(data: data, encoding: .utf8),
+              let page = try? SwiftSoup.parse(html) else { return .unknown }
+        if try AuthServerPasswordResponse.credentialError(in: page) == .accountFrozen {
+            throw AuthServerCredentialError.accountFrozen
+        }
+        if try page.text().contains("应用未注册") || page.title().contains("应用未注册") {
+            return .unregistered
+        }
+        if try !page.select("form#pwdFromId, form#phoneFromId, form#loginFromId, form#qrLoginForm").isEmpty() {
+            return .form
+        }
+        return .unknown
+    }
+
     struct Target {
         let host: String
         let path: String

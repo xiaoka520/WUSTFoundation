@@ -1,5 +1,4 @@
 import Foundation
-import SwiftSoup
 
 public enum LibraryAuthentication {
     public static let serviceURL = URL(string: "https://libsys.wust.edu.cn:443/meta-local/opac/cas/rosetta")!
@@ -30,18 +29,11 @@ public enum LibraryAuthentication {
         if host == "libsys.wust.edu.cn" { return }
         guard host == "auth.wust.edu.cn" else { throw LibraryError.ssoFailed(.unrecognizedPage) }
         if AuthServerReAuthService.isView(url) { throw LibraryError.ssoFailed(.secondaryVerification) }
-        guard data.count <= 12_000_000, let html = String(data: data, encoding: .utf8),
-              let page = try? SwiftSoup.parse(html) else { throw LibraryError.ssoFailed(.unrecognizedPage) }
-        if try AuthServerPasswordResponse.credentialError(in: page) == .accountFrozen {
-            throw AuthServerCredentialError.accountFrozen
+        switch try AuthServerNavigation.loginPage(in: data) {
+        case .form: throw LibraryError.ssoFailed(.loginForm)
+        case .unregistered: throw LibraryError.casServiceNotRegistered
+        case .unknown: throw LibraryError.ssoFailed(.unrecognizedPage)
         }
-        if try page.text().contains("应用未注册") || page.title().contains("应用未注册") {
-            throw LibraryError.casServiceNotRegistered
-        }
-        if try !page.select("form#pwdFromId, form#phoneFromId, form#loginFromId, form#qrLoginForm").isEmpty() {
-            throw LibraryError.ssoFailed(.loginForm)
-        }
-        throw LibraryError.ssoFailed(.unrecognizedPage)
     }
 }
 

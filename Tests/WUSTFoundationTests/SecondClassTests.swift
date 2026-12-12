@@ -35,11 +35,26 @@ struct SecondClassTests {
         configuration.protocolClasses = [SecondClassProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        await #expect(throws: SecondClassError.authenticationRequired) {
+        await #expect(throws: remainsUnauthorized ? SecondClassError.authenticationRequired : .loginForm) {
             try await SecondClassService().fetchTranscript(using: session)
         }
         #expect(SecondClassProtocol.calls().filter { $0 == "index.do" }.count == 1)
         #expect(!SecondClassProtocol.calls().contains("getCj.do"))
+    }
+
+    @Test func loginFormRenewsForStudentAffairsOnlyOnce() async throws {
+        SecondClassProtocol.reset(requiresSSO: true, remainsUnauthorized: false)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SecondClassProtocol.self]
+        let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: configuration, allowsIPv6: true)
+        await #expect(throws: SecondClassError.loginForm) {
+            try await client.fetchSecondClassTranscript { destination in
+                #expect(destination == .secondClass)
+                #expect(destination.serviceURL.absoluteString == "https://xg.wust.edu.cn/xsfw/sys/dektapp/*default/index.do")
+                return client
+            }
+        }
+        #expect(SecondClassProtocol.calls().filter { $0 == "index.do" }.count == 2)
     }
 
     @Test func SSORedirectsOnlyPermitSchoolHTTPSNavigationWithoutBodies() {
@@ -124,7 +139,8 @@ private final class SecondClassProtocol: URLProtocol, @unchecked Sendable {
         let headers = ["Content-Type": "application/json"]
         let response = HTTPURLResponse(url: finalURL, statusCode: status, httpVersion: nil, headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        let content = body == "login-required" ? "<form id='pwdFromId'></form>" : body
+        client?.urlProtocol(self, didLoad: Data(content.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 

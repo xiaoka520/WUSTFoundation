@@ -8,7 +8,9 @@ let transcript = try await client.fetchSecondClassTranscript()
 
 Client 复用当前登录 URLSession。先尝试读取学工业务接口；遇到未认证响应时，GET 官方第二课堂入口，允许学校在同一 Cookie 容器中执行 HTTPS CAS 重定向，再重新初始化应用并读取成绩单。每次调用最多恢复一次，后续调用可直接复用已建立的学工会话；不缓存额外密码、不使用旧 TGT 换票接口。
 
-统一认证会话仍有效时可由学校静默 SSO 建立学工会话。仅有教务 Cookie、统一认证会话已失效，或学校要求交互验证时，仍抛出 `SecondClassError.authenticationRequired`，App 应提示用户完成学校登录，不能把它当空成绩单或使教务会话失效。网络、HTTP 服务器错误和业务拒绝保留原错误，不触发无限登录重试。
+已有统一认证会话时优先复用。宿主支持自动续登时，调用 `fetchSecondClassTranscript(renewSession:)`。只有在官方 CAS 登录页识别到登录表单时才会调用一次回调，传入 `SchoolLoginDestination.secondClass`。宿主按用户授权的登录方式完成认证、核对学号并返回客户端，WF 再读一次成绩单。回调失败或复查失败直接上抛，宿主应合并并发续登，避免轮询。
+
+原无参接口仍然可用。需要补齐错误枚举的穷举分支。登录表单、额外验证和应用未注册分别对应 `SecondClassError.loginForm`、`.verificationRequired` 和 `.casServiceNotRegistered`。明确冻结沿用 `AuthServerCredentialError.accountFrozen`，应停止自动登录。其他未认证响应保留 `.authenticationRequired`。不能把认证错误当成空成绩单或使教务会话失效。
 
 底层 `SecondClassService.fetchTranscript(using:)` 也执行相同恢复流程，传入的会话必须保留正常统一认证 Cookie。恢复成功以配置接口和两次成绩 JSON 请求通过为准，入口页面返回 200 不单独视为登录成功。原有调用方法和返回模型不变。
 
