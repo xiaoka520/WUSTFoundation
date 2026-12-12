@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import WUSTFoundation
 
+@Suite(.serialized)
 struct ChaoxingInboxTests {
     @Test func deadlineInShanghai() throws {
         let notice = try #require(try ChaoxingAssignmentNotice(row: [
@@ -80,6 +81,28 @@ struct ChaoxingInboxTests {
         #expect(terminal.rows.count == 1 && terminal.next == nil)
     }
 
+    @Test func missingContinuationRetainsValidatedPagesOnly() async throws {
+        let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: Self.configuration(), allowsIPv6: true)
+        let first = #"{"status":true,"notices":{"list":[{"id":1,"title":"作业：一"}],"lastGetId":10}}"#
+        let second = #"{"status":1,"notices":{"list":[{"id":1,"title":"作业：一"},{"id":2,"title":"作业：二"},{"title":"作业：旧","content":"结束时间：2000-01-01 10:00"}],"lastGetId":20}}"#
+        let tail = #"{"status":true}"#
+        let issue = ChaoxingInboxResponseIssue(page: 3, httpStatus: 200, reason: .invalidNotices, valueType: "missing")
+        InboxProtocol.reset([first, second, tail])
+        let partial = try await client.fetchChaoxingAssignmentResult()
+        #expect(partial.notices.map(\.title) == ["作业：一", "作业：二"])
+        #expect(partial.incompleteReason == issue)
+        InboxProtocol.reset([first, second, tail])
+        await #expect(throws: ChaoxingInboxError.response(issue)) { try await client.fetchChaoxingAssignmentNotices() }
+        InboxProtocol.reset([first, #"{"status":true,"notices":{"list":[]}}"#])
+        let complete = try await client.fetchChaoxingAssignmentResult()
+        #expect(complete.incompleteReason == nil && complete.notices.count == 1)
+        for pages in [[tail], [first, #"{"status":false}"#], [first, first],
+                      [first, #"{"status":true,"notices":null}"#], [first, #"{"status":true,"notices":[]}"#]] {
+            InboxProtocol.reset(pages)
+            await #expect(throws: ChaoxingInboxError.self) { try await client.fetchChaoxingAssignmentResult() }
+        }
+    }
+
     @Test func renewAndContinuePastExpiredPage() async throws {
         InboxProtocol.reset()
         let config = Self.configuration()
@@ -105,7 +128,9 @@ private extension ChaoxingInboxTests {
 private final class InboxProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var responses: [(Int, String)] = []
-    static func reset() { lock.withLock { responses = pages } }
+    static func reset(_ bodies: [String]? = nil) {
+        lock.withLock { responses = bodies?.map { (200, $0) } ?? pages }
+    }
 
     private static let pages = [
         (401, ""), (200, "login"),

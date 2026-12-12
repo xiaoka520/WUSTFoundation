@@ -9,6 +9,12 @@ public enum ChaoxingInboxError: Error, Equatable {
     case rejected
 }
 
+/// Only results with a nil incompleteReason may replace a complete cached inbox.
+public struct ChaoxingAssignmentResult: Sendable, Equatable {
+    public let notices: [ChaoxingAssignmentNotice]
+    public let incompleteReason: ChaoxingInboxResponseIssue?
+}
+
 extension WUSTLoginClient {
     public func fetchChaoxingAssignmentNotices(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
@@ -18,6 +24,13 @@ extension WUSTLoginClient {
 
     /// Reads only the inbox list. Unknown deadlines are retained.
     public func fetchChaoxingAssignmentNotices() async throws -> [ChaoxingAssignmentNotice] {
+        let result = try await fetchChaoxingAssignmentResult()
+        if let issue = result.incompleteReason { throw ChaoxingInboxError.response(issue) }
+        return result.notices
+    }
+
+    /// Retains earlier pages when a successful continuation omits the notices container.
+    public func fetchChaoxingAssignmentResult() async throws -> ChaoxingAssignmentResult {
         try await withSiteSession { session in
             try await ChaoxingInbox().fetch(using: session)
         }
@@ -80,11 +93,12 @@ struct ChaoxingInbox {
         return (value as? NSNumber)?.stringValue
     }
 
-    func fetch(using session: URLSession) async throws -> [ChaoxingAssignmentNotice] {
+    func fetch(using session: URLSession) async throws -> ChaoxingAssignmentResult {
         var cursor = ""
         var cursors = Set<String>()
         var ids = Set<String>()
         var results = [ChaoxingAssignmentNotice]()
+        var incompleteReason: ChaoxingInboxResponseIssue?
         var attemptedSSO = false
         while true {
             try Task.checkCancellation()
@@ -98,6 +112,10 @@ struct ChaoxingInbox {
             }
             let page = try ChaoxingInboxPage(data: response.data, httpStatus: response.status,
                                              page: cursors.count + 1, seen: &cursors)
+            if let issue = page.incompleteReason {
+                incompleteReason = issue
+                break
+            }
             for row in page.rows {
                 guard let notice = try ChaoxingAssignmentNotice(row: row) else { continue }
                 if let id = notice.noticeID, !ids.insert(id).inserted { continue }
@@ -107,7 +125,8 @@ struct ChaoxingInbox {
             cursor = next
         }
         let now = Date()
-        return results.filter { !$0.isExpired(at: now) }
+        return ChaoxingAssignmentResult(notices: results.filter { !$0.isExpired(at: now) },
+                                        incompleteReason: incompleteReason)
     }
 
     private func requestPage(_ cursor: String, using session: URLSession) async throws -> (data: Data, status: Int) {
