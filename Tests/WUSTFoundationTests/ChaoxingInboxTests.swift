@@ -173,20 +173,33 @@ private final class InboxProtocol: URLProtocol, @unchecked Sendable {
 }
 
 extension ChaoxingInboxTests {
-    @Test func courseTaskGroups() throws {
+    @Test func courseTaskGroups() async throws {
         let html = """
         <h3><a href="https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=1&amp;clazzid=2&amp;cpi=3">英语</a></h3>
         """
         let course = try #require(try ChaoxingCourse.parse(html).first)
         let now = Date(timeIntervalSince1970: 1_000)
-        let page = """
-        <div class="work-progress-box"><span>24/25</span></div>
-        <div class="bottomList"><ul><li><div class="icon-zy"></div><div class="right-content">
-        <p class="overHidden2 fl">朗读（5-5）</p><p class="status fl">未交</p></div>
-        <div class="time notOver">剩余146小时53分钟</div></li></ul></div>
-        """
-        let work = try course.homework(page, reference: now)
-        let short = try course.homework(page.replacingOccurrences(of: "24/25", with: "20/25"), reference: now)
+        let list = try #require(URL(string: "https://mooc1.chaoxing.com/mooc2/work/list?enc=test"))
+        func page(_ number: Int) throws -> ChaoxingCourse.HomeworkPage {
+            let item = """
+            <li><div class="icon-zy"></div><div class="right-content">
+            <p class="overHidden2 fl">朗读（5-5）</p><p class="status fl">未交</p></div>
+            <div class="time notOver">剩余146小时53分钟</div></li>
+            """
+            let rows = number == 1 ? item : ""
+            let history = String(repeating: "<li>已完成</li>", count: number == 3 ? 1 : number == 1 ? 11 : 12)
+            return try course.homework("""
+            <div class="work-progress-box"><span>24/25</span></div>
+            <div class="bottomList"><ul>\(rows)\(history)</ul></div>
+            <script>init({ nowPage : \(number), pageNum : 3, });</script>
+            """, reference: now)
+        }
+        let work = try await ChaoxingCourses.homeworkPages(list) { url in
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            let index = query?.first { $0.name == "pageNum" }?.value.flatMap(Int.init) ?? 1
+            return try page(index)
+        }
+        let short = try await ChaoxingCourses.homeworkPages(list) { _ in try page(1) }
         #expect(short.incomplete && short.tasks == work.tasks)
         let ai = #"{"status":true,"data":{"activeList":[{"type":77,"nameOne":"对话10"},{"type":77,"nameOne":"对话2"},{"type":1,"nameOne":"签到"}]}}"#
         let exam = #"{"status":true,"data":[{"title":"考试10","endTime":2000000},{"title":"考试2","endTime":2000000},{"title":"考试3","endTime":1500000},{"title":"过期","endTime":1000000}]}"#
