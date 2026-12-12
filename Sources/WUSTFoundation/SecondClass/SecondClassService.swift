@@ -2,7 +2,7 @@ import Foundation
 
 public struct SecondClassService: Sendable {
     private static let baseURL = URL(string: "https://xg.wust.edu.cn/xsfw/sys/dektapp/")!
-    private static let entryURL = baseURL.appendingPathComponent("*default/index.do")
+    static let entryURL = baseURL.appendingPathComponent("*default/index.do")
 
     public init() {}
 
@@ -19,15 +19,25 @@ public struct SecondClassService: Sendable {
         var request = URLRequest(url: Self.entryURL, cachePolicy: .reloadIgnoringLocalCacheData)
         request.timeoutInterval = 30
         request.setValue("text/html", forHTTPHeaderField: "Accept")
-        let (_, response) = try await session.data(for: request, delegate: SecondClassSSORedirectDelegate())
+        let (data, response) = try await session.data(for: request, delegate: SecondClassSSORedirectDelegate())
         guard let http = response as? HTTPURLResponse, let url = http.url else {
             throw SecondClassError.invalidResponse
         }
-        if http.statusCode == 401 || (300..<400).contains(http.statusCode) ||
-            url.host == "auth.wust.edu.cn" || url.host == "atrust.wust.edu.cn" {
-            throw SecondClassError.authenticationRequired
-        }
+        guard url.scheme == "https", (url.port ?? 443) == 443, url.user == nil, url.password == nil,
+              !(300..<400).contains(http.statusCode) else { throw SecondClassError.unexpectedRedirect }
+        if http.statusCode == 401 { throw SecondClassError.authenticationRequired }
         guard http.statusCode == 200 else { throw SecondClassError.unexpectedStatusCode(http.statusCode) }
+        if url.host == "atrust.wust.edu.cn" || AuthServerReAuthService.isView(url) ||
+            AuthServerNavigation.targets(in: data, relativeTo: url).contains(where: \.requiresGatewayVerification) {
+            throw SecondClassError.verificationRequired
+        }
+        if url.host == "auth.wust.edu.cn" {
+            switch try AuthServerNavigation.loginPage(in: data) {
+            case .form where url.path == "/authserver/login": throw SecondClassError.loginForm
+            case .unregistered: throw SecondClassError.casServiceNotRegistered
+            default: throw SecondClassError.authenticationRequired
+            }
+        }
         guard Self.isStudentAffairsURL(url), url.path == Self.entryURL.path else {
             throw SecondClassError.unexpectedRedirect
         }

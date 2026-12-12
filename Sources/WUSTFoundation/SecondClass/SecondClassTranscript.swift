@@ -30,6 +30,9 @@ public struct SecondClassCreditRequirement: Codable, Hashable, Sendable {
 
 public enum SecondClassError: Error, Equatable, Sendable {
     case authenticationRequired
+    case loginForm
+    case verificationRequired
+    case casServiceNotRegistered
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
     case rejected(String)

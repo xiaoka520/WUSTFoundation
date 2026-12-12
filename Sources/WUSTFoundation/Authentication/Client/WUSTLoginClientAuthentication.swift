@@ -116,11 +116,13 @@ public enum SchoolLoginDestination: Sendable {
     case teaching
     case campusShuttle
     case library
+    case secondClass
 
     var serviceURL: URL {
         switch self {
         case .teaching: URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
         case .library: LibraryAuthentication.serviceURL
+        case .secondClass: SecondClassService.entryURL
         case .campusShuttle: URL(string: "https://portal.wust.edu.cn/shiro-cas")!
         }
     }
