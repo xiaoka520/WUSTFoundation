@@ -17,6 +17,7 @@
 | 本科成绩与考试 | 课程成绩筛选、统一安排考试和自主申请考试查询。已有真实查询记录 | [成绩](Documentation/Grades.md)、[考试安排](Documentation/Exams.md) |
 | 本科培养方案与学分 | 培养方案正文和合并表格、毕业学分进度、历史统计与修读明细 | [培养方案](Documentation/TrainingPlan.md)、[学分完成情况](Documentation/CreditProgress.md) |
 | 第二课堂 | 成绩单、分类学分要求、已获学分和评价。已有真实查询记录 | [第二课堂成绩单](Documentation/SecondClass.md) |
+| 超星作业通知 | 按标题前缀和截止时间筛选个人收件箱，待真实账号联调 | [超星作业通知](Documentation/Chaoxing.md) |
 | 学校通知 | 校园、教务、学工、科研、研究生院五个通知源，支持分页、详情纯文本和 PDF 附件 | [学校通知](Documentation/Notices.md) |
 | 图书馆 | 只读查询借阅、即将到期、滞纳金、请求与书单，按需尝试 CAS 会话恢复 | [图书馆](Documentation/Library.md) |
 | 校车 | 查询门户校车时刻表，按需尝试恢复门户会话 | [校车时刻表](Documentation/CampusShuttle.md) |
