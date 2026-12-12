@@ -5,15 +5,7 @@ extension WUSTLoginClient {
     public func fetchSecondClassTranscript(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> SecondClassTranscript {
-        let expectedVersion = version
-        do {
-            return try await fetchSecondClassTranscript()
-        } catch SecondClassError.loginForm {
-            try checkActive(expectedVersion)
-            let renewed = try await renewSession(.secondClass)
-            try Task.checkCancellation()
-            return try await renewed.fetchSecondClassTranscript()
-        }
+        try await siteRead(.secondClass, renew: renewSession) { try await $0.fetchSecondClassTranscript() }
     }
 
     public func fetchSecondClassTranscript() async throws -> SecondClassTranscript {

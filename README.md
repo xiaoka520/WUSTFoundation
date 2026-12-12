@@ -8,7 +8,7 @@
 
 | 功能 | 支持范围 | 接入文档 |
 | --- | --- | --- |
-| 统一身份认证 | 密码登录（自动或手动滑块）、手机短信登录、官方网页登录。支持校外短信、企业微信和 OTP 安全令牌二次验证，OTP 可使用本机或 iCloud 钥匙串 | [登录与会话](Documentation/Login.md) |
+| 统一身份认证 | 密码登录（自动或手动滑块）、手机短信登录、官方网页登录。支持校外短信、企业微信和 OTP 安全令牌二次验证，OTP 可使用本机或 iCloud 钥匙串 | [登录与会话](Documentation/Login.md)、[站点恢复](Documentation/SchoolSiteSessions.md) |
 | 找回密码 | 手机短信、邮件链接和企业微信验证码 | [找回密码](Documentation/Login.md#找回密码) |
 | 学校通行密钥 | 登记、登录和移除，支持系统用户验证及可选 iCloud 钥匙串同步的软件凭据 | [通行密钥](Documentation/Login.md#通行密钥学校生物识别登录) |
 | 学校与教务会话 | 按账号隔离会话，按需恢复教务会话。教务暂不可用时，可继续使用已认证的独立校园服务 | [登录与会话](Documentation/Login.md) |

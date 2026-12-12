@@ -12,15 +12,7 @@ extension WUSTLoginClient {
     public func fetchChaoxingAssignmentNotices(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> [ChaoxingAssignmentNotice] {
-        let expectedVersion = version
-        do {
-            return try await fetchChaoxingAssignmentNotices()
-        } catch ChaoxingInboxError.loginForm {
-            try checkActive(expectedVersion)
-            let renewed = try await renewSession(.chaoxing)
-            try checkActive(expectedVersion)
-            return try await renewed.fetchChaoxingAssignmentNotices()
-        }
+        try await siteRead(.chaoxing, renew: renewSession) { try await $0.fetchChaoxingAssignmentNotices() }
     }
 
     /// Reads only the inbox list. Unknown deadlines are retained.

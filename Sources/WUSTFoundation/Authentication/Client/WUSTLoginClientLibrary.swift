@@ -7,16 +7,7 @@ extension WUSTLoginClient {
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient,
         perform query: @Sendable (WUSTLoginClient) async throws -> Value
     ) async throws -> Value {
-        let expectedVersion = version
-        try checkActive(expectedVersion)
-        do {
-            return try await query(self)
-        } catch LibraryError.ssoFailed(.loginForm) {
-            try checkActive(expectedVersion)
-            let renewed = try await renewSession(.library)
-            try Task.checkCancellation()
-            return try await query(renewed)
-        }
+        try await siteRead(.library, renew: renewSession, perform: query)
     }
 
     public func ensureLibrarySession() async throws -> LibraryStatistics {

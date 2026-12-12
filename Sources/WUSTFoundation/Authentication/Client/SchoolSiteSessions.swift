@@ -1,0 +1,149 @@
+import Foundation
+
+extension SchoolLoginDestination {
+    /// Only these explicit failures can spend a credential attempt. A network,
+    /// parsing or business failure must never prompt for a new login.
+    func requiresRenewal(_ error: Error) -> Bool {
+        switch self {
+        case .teaching: return false
+        case .library:
+            if case LibraryError.ssoFailed(.loginForm) = error { return true }
+        case .secondClass:
+            if case SecondClassError.loginForm = error { return true }
+        case .chaoxing:
+            if case ChaoxingInboxError.loginForm = error { return true }
+        case .campusShuttle:
+            if case CampusShuttleError.authenticationRequired = error { return true }
+        case .personalCenter:
+            if case PersonalCenterError.authenticationRequired = error { return true }
+            if case StudentAvatarError.authenticationRequired = error { return true }
+        }
+        return false
+    }
+
+    public var signInRequired: any Error {
+        switch self {
+        case .teaching: WUSTLoginClientError.notAuthenticated
+        case .library: LibraryError.ssoFailed(.loginForm)
+        case .secondClass: SecondClassError.loginForm
+        case .chaoxing: ChaoxingInboxError.loginForm
+        case .campusShuttle: CampusShuttleError.authenticationRequired
+        case .personalCenter: PersonalCenterError.authenticationRequired
+        }
+    }
+}
+
+extension WUSTLoginClient {
+    public typealias SiteRenewal = @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
+
+    /// The caller supplies only an idempotent read, never the final action of a write.
+    func siteRead<Value: Sendable>(
+        _ site: SchoolLoginDestination, renew: SiteRenewal,
+        perform read: @Sendable (WUSTLoginClient) async throws -> Value
+    ) async throws -> Value {
+        let generation = version
+        try checkActive(generation)
+        let result: Value
+        do {
+            result = try await read(self)
+        } catch where site.requiresRenewal(error) {
+            try checkActive(generation)
+            let renewed = try await renew(site)
+            try checkActive(generation)
+            guard renewed.username == username else { throw WUSTLoginClientError.studentIDMismatch }
+            result = try await read(renewed)
+        }
+        try checkActive(generation)
+        return result
+    }
+}
+
+/// One instance per signed-in account. Same-site callers share a task. Different
+/// sites serialize credential entry without consuming one another's result.
+@MainActor
+public final class SchoolSiteSessions {
+    private let username: String
+    private var clients: [SchoolLoginDestination: WUSTLoginClient] = [:]
+    private var attempted: Set<SchoolLoginDestination> = []
+    private var pending: (site: SchoolLoginDestination, task: Task<WUSTLoginClient, Error>)?
+    private var closed = false
+
+    public init(username: String) { self.username = username }
+
+    /// Hosts can defer background school sign-in while a site owns the credential prompt.
+    public var isRenewing: Bool { pending != nil }
+
+    public func client(for site: SchoolLoginDestination) -> WUSTLoginClient? { clients[site] }
+
+    public func install(_ client: WUSTLoginClient, for site: SchoolLoginDestination) throws {
+        guard !closed, site != .teaching else { throw CancellationError() }
+        guard client.username == username else { throw WUSTLoginClientError.studentIDMismatch }
+        clients[site] = client
+    }
+
+    public func invalidate(_ site: SchoolLoginDestination) { clients[site] = nil }
+
+    public func close() {
+        closed = true
+        pending?.task.cancel()
+        clients.removeAll()
+    }
+
+    /// The normal entry point for site reads. The host provides credentials once
+    /// here, rather than wiring a renewal callback into every service method.
+    public func read<Value: Sendable>(
+        _ site: SchoolLoginDestination, using fallback: WUSTLoginClient,
+        authenticate: @escaping @MainActor @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient,
+        perform query: @Sendable (WUSTLoginClient) async throws -> Value
+    ) async throws -> Value {
+        guard !closed, site != .teaching else { throw CancellationError() }
+        guard fallback.username == username else { throw WUSTLoginClientError.studentIDMismatch }
+        let current = clients[site] ?? fallback
+        let result = try await current.siteRead(site, renew: { destination in
+            try await self.renew(destination, replacing: current) {
+                try await authenticate(destination)
+            }
+        }, perform: query)
+        guard !closed else { throw CancellationError() }
+        return result
+    }
+
+    public func renew(
+        _ site: SchoolLoginDestination, replacing rejected: WUSTLoginClient,
+        authenticate: @escaping @MainActor @Sendable () async throws -> WUSTLoginClient
+    ) async throws -> WUSTLoginClient {
+        guard rejected.username == username else { throw WUSTLoginClientError.studentIDMismatch }
+        guard site != .teaching else { throw site.signInRequired }
+        while true {
+            try Task.checkCancellation()
+            guard !closed else { throw CancellationError() }
+            if let current = clients[site], current !== rejected { return current }
+            guard let pending else { break }
+            if pending.site == site {
+                return try await value(of: pending.task)
+            }
+            _ = await pending.task.result
+        }
+        guard attempted.insert(site).inserted else { throw site.signInRequired }
+        clients[site] = nil
+        let task = Task {
+            defer { pending = nil }
+            try Task.checkCancellation()
+            let candidate = try await authenticate()
+            try Task.checkCancellation()
+            // An interactive login completed while credentials were being refreshed.
+            if let current = clients[site] { return current }
+            try install(candidate, for: site)
+            return candidate
+        }
+        pending = (site, task)
+        return try await value(of: task)
+    }
+
+    private func value(of task: Task<WUSTLoginClient, Error>) async throws -> WUSTLoginClient {
+        let result = try await task.value
+        try Task.checkCancellation()
+        guard !closed else { throw CancellationError() }
+        return result
+    }
+}
