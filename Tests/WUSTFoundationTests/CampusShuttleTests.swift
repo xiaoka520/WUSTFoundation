@@ -62,7 +62,11 @@ struct CampusShuttleTests {
         let unrelated = try #require(HTTPCookie(properties: [
             .name: "unrelated", .value: "synthetic", .domain: "example.com", .path: "/"
         ]))
-        try UndergraduateAuthService().importSessionCookies([portal, unrelated], into: session, diagnostics: nil)
+        let library = try #require(HTTPCookie(properties: [
+            .name: "library", .value: "synthetic", .domain: "libsys.wust.edu.cn", .path: "/", .secure: "TRUE"
+        ]))
+        try UndergraduateAuthService().importSessionCookies([portal, library, unrelated], into: session, diagnostics: nil)
+        #expect(session.configuration.httpCookieStorage?.cookies(for: LibraryAuthentication.serviceURL)?.contains { $0.name == "library" } == true)
         let storage = try #require(session.configuration.httpCookieStorage)
         #expect(storage.cookies(for: CampusShuttle.scheduleURL)?.contains { $0.name == "tokenId" } == true)
         #expect(storage.cookies(for: CampusShuttle.backupScheduleURL)?.contains { $0.name == "tokenId" } != true)

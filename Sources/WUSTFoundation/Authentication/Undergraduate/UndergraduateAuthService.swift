@@ -57,7 +57,7 @@ public struct UndergraduateAuthService {
         storage.setCookies(undergraduateCookies, for: url, mainDocumentURL: url)
         for cookie in cookies {
             let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
-            if ["auth.wust.edu.cn", "wust.edu.cn", "portal.wust.edu.cn", "portaltest.wust.edu.cn"].contains(domain.lowercased()) {
+            if ["auth.wust.edu.cn", "wust.edu.cn", "portal.wust.edu.cn", "portaltest.wust.edu.cn", "libsys.wust.edu.cn"].contains(domain.lowercased()) {
                 storage.setCookie(cookie)
             }
         }
