@@ -90,7 +90,7 @@ public struct AuthServerLoginService: Sendable {
                                    expectedHost: initial.url?.host == loginURL.host,
                                    cookieCount: session.configuration.httpCookieStorage?.cookies?.count ?? 0))
         try AuthServerNavigation.checkGateway(data: data, url: initial.url)
-        if initial.url?.host == service.host {
+        if AuthServerNavigation.reachedService(service, at: initial.url) {
             try AuthServerNavigation.checkServiceLanding(data: data, url: initial.url!)
             return AuthServerLoginPreparation(loginURL: loginURL, service: service,
                                                html: nil, captcha: nil, createdAt: createdAt)
@@ -148,7 +148,7 @@ public struct AuthServerLoginService: Sendable {
         let (data, response) = try await Self.load(initialRequest, using: session)
         let initial = try Self.http(response)
         try AuthServerNavigation.checkGateway(data: data, url: initial.url)
-        if initial.url?.host == service.host {
+        if AuthServerNavigation.reachedService(service, at: initial.url) {
             try AuthServerNavigation.checkServiceLanding(data: data, url: initial.url!)
             return ManualAuthServerLoginPreparation(loginURL: loginURL, service: service,
                                                html: nil)

@@ -629,8 +629,7 @@ public struct AuthServerReAuthService: Sendable {
         guard let final = http.url else { throw AuthServerLoginError.invalidResponse }
         try AuthServerNavigation.checkGateway(data: data, url: final)
         if Self.isView(final) { throw AuthServerReAuthError.challengeExpired }
-        guard final.scheme == "https", final.host == challenge.service.host,
-              (final.port ?? 443) == (challenge.service.port ?? 443) else {
+        guard AuthServerNavigation.reachedService(challenge.service, at: final) else {
             throw AuthServerLoginError.loginNotCompleted
         }
         try AuthServerNavigation.checkServiceLanding(data: data, url: final)

@@ -338,6 +338,25 @@ struct WUSTLoginClientTests {
         await #expect(throws: PersonalCenterError.authenticationRequired) { try await client.fetchStudentNickname() }
     }
 
+    @Test func personalRenewalStopsBeforeRepeatingCodeIssuance() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let server = LoginTestServer.shared
+        server.update { $0.personalEntryExpired = true; $0.codeIssueExpired = true }
+        await #expect(throws: PersonalCenterError.authenticationRequired) {
+            try await client.fetchIdentityQRCode { destination in
+                #expect(destination == .personalCenter)
+                #expect(server.count("/personalInfo/personalInfo/mobile/queryPersonalInfo") == 0)
+                server.update { $0.personalEntryExpired = false }
+                return client
+            }
+        }
+        let entries = server.requests().filter { $0.url?.path == "/personalInfo/personalMobile/index.html" }
+        #expect(entries.count == 2)
+        #expect(entries.allSatisfy { $0.value(forHTTPHeaderField: "X-Requested-With") == nil })
+        #expect(server.count("/authserver/identityQrCode/getExIdentityQrCodePhoto.htl") == 1)
+    }
+
     @Test func avatarUsesRetainedAuthCookiesAndExplicitStudentInfoOption() async throws {
         let image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
         LoginTestServer.shared.update {

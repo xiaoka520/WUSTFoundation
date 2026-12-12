@@ -3,6 +3,14 @@ import SwiftSoup
 
 // Recognizes a small static subset; never executes JavaScript or follows captured tickets.
 enum AuthServerNavigation {
+    /// The personal center and CAS share a host. A login or re-auth page on
+    /// that host is not a successful landing for the requested service.
+    static func reachedService(_ service: URL, at url: URL?) -> Bool {
+        guard let url, url.scheme == "https", url.user == nil, url.password == nil,
+              url.host == service.host, (url.port ?? 443) == (service.port ?? 443) else { return false }
+        return service.host != "auth.wust.edu.cn" || url.path == service.path
+    }
+
     enum LoginPage { case form, unregistered, unknown }
 
     /// Only call for an HTTP 200 response on the official authentication origin.

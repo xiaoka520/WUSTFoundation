@@ -40,16 +40,21 @@ public struct StudentAvatarService: Sendable {
 
     private func load(_ request: URLRequest, requiresJSON: Bool = false, using session: URLSession) async throws -> Data {
         do {
-            let (data, _) = try await HTTPTransport().bounded(
+            let (data, response) = try await HTTPTransport().bounded(
                 request, limit: Self.maximumResponseBytes, using: session, delegate: AvatarRedirectPolicy()
             ) { response in
                 let http = try Self.response(response)
-                guard http.url?.path == request.url?.path else { throw StudentAvatarError.authenticationRequired }
+                if http.url?.path == "/authserver/login" { return }
+                guard http.url?.path == request.url?.path else { throw StudentAvatarError.invalidResponse }
                 if requiresJSON, http.mimeType?.lowercased() != "application/json" {
                     throw StudentAvatarError.invalidResponse
                 }
             }
             try Task.checkCancellation()
+            if response.url?.path == "/authserver/login" {
+                _ = try AuthServerNavigation.loginPage(in: data)
+                throw StudentAvatarError.authenticationRequired
+            }
             return data
         } catch HTTPError.responseTooLarge {
             throw StudentAvatarError.imageTooLarge
@@ -82,9 +87,8 @@ public struct StudentAvatarService: Sendable {
         guard let http = response as? HTTPURLResponse, let url = http.url else {
             throw StudentAvatarError.invalidResponse
         }
-        guard url.scheme == "https", url.host == "auth.wust.edu.cn",
-              url.port == nil || url.port == 443 else { throw StudentAvatarError.authenticationRequired }
-        if http.statusCode == 401 || http.statusCode == 403 {
+        guard PersonalCenterService.allowed(url) else { throw StudentAvatarError.invalidResponse }
+        if http.statusCode == 401 {
             throw StudentAvatarError.authenticationRequired
         }
         guard http.statusCode == 200 else { throw StudentAvatarError.unexpectedStatusCode(http.statusCode) }
