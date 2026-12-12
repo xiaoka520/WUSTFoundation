@@ -555,6 +555,7 @@ let shopsPage = try await deviceService.fetchNearbyShops(page: 1)
 guard let shop = shopsPage.items.first else { return }
 
 // 2. 查询该洗衣房所有可用空闲洗衣机
+// 已保存门店时可跳过第 1 步，直接用 try await deviceService.fetchInventory(shopID: savedID)
 let inventory = try await deviceService.fetchInventory(for: shop)
 print("门店：\(shop.name)，当前空闲设备：\(inventory.availableDevices.count) 台")
 for washer in inventory.availableDevices {
@@ -664,7 +665,7 @@ do {
 | `GradeReport` | 成绩单模型 | `query: GradeQuery`、`records: [GradeRecord]`、`columns: [String]` |
 | `ExamSchedule` | 考试安排模型 | `query: ExamQuery`、`arrangements: [ExamArrangement]` |
 | `NoticeService` | 学校公开通知服务 | `fetchPage(source:at:using:)`、`fetchDetail(_:using:)`、`fetchPDF(_:using:)` |
-| `LaundryDeviceService`| 胖乖设备服务 | `fetchNearbyShops(page:)`、`fetchInventory(for:)` |
+| `LaundryDeviceService`| 胖乖设备服务 | `fetchNearbyShops(page:)`、`fetchInventory(for:)`、`fetchInventory(shopID:shopName:machineCount:)` |
 | `LaundryOrderMonitor` | 胖乖订单倒计时 Actor | `currentSnapshot()`（智能阶梯防抖缓存） |
 
 ### 9.2 常用模型协议支持

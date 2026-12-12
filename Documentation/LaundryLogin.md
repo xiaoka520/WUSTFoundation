@@ -27,6 +27,13 @@ let restored = try await auth.restore(credential)
 
 App 可以调用 `LaundryDeviceService.fetchNearbyShops(latitude:longitude:page:)` 传入高德坐标查询附近门店，也可以直接调用 `fetchNearbyShops()` 使用武汉科技大学黄家湖校区的默认定位。两种调用都支持用 `page` 指定页码。
 
+已保存门店 ID 时，直接调用 `fetchInventory(shopID:)` 即可。该方法只查询设备，不请求附近门店，也不需要坐标。可传入本地保存的门店名称和总数，缺省名称为空字符串，未提供总数时 `allDevices` 为 `nil`。门店距离与门店报告的空闲数均为 `nil`，实时空闲数量请读取 `availableDevices.count`。
+
+```swift
+let service = LaundryDeviceService()
+let inventory = try await service.fetchInventory(shopID: savedID)
+```
+
 取得门店后，用 `fetchInventory(for:)` 获取设备总数与名单。南区、北区依次排列，各区内按楼栋和机号自然排序。`南5-1` 和 `南楼5-3` 会排在同一栋，设备名称沿用胖乖返回的原文。
 
 `inventory.shop.machineCount` 是门店报告的设备总数，`inventory.availableDevices` 是实际查到的空闲设备。`inventory.allDevices` 只在空闲名单已覆盖门店设备总数时有值，否则为 `nil`。已验证的设备接口只提供空闲明细，门店统计与名单分开查询，设备状态变化时数字可能不同。

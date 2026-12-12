@@ -74,6 +74,17 @@ public struct LaundryDeviceService: Sendable {
         return LaundryWasherPage(items: result.items, nextPage: nextPage)
     }
 
+    /// Fetch all pages of idle washers without looking up nearby shops.
+    /// The name and total are caller-supplied metadata. Without a total, allDevices is nil.
+    public func fetchInventory(
+        shopID: String, shopName: String = "", machineCount: Int? = nil
+    ) async throws -> LaundryShopInventory {
+        let id = shopID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, (machineCount ?? 0) >= 0 else { throw LaundryQueryError.invalidQuery }
+        let shop = LaundryShop(id: id, name: shopName, distance: nil, machineCount: machineCount, freeMachine: nil)
+        return try await fetchInventory(for: shop)
+    }
+
     public func fetchInventory(for shop: LaundryShop) async throws -> LaundryShopInventory {
         var page: Int? = 1
         var seenIDs = Set<String>()
