@@ -54,6 +54,32 @@ struct ChaoxingInboxTests {
         #expect(target.cookies(for: ChaoxingInbox.list)?.map(\.name) == ["shared"])
     }
 
+    @Test func pageDiagnosticsNeverIncludeValues() throws {
+        var seen: Set<String> = ["private-cursor"]
+        let cases: [(String, ChaoxingInboxResponseIssue.Reason, String)] = [
+            ("  <html>private-body</html>", .html, "string"),
+            ("{", .invalidJSON, "string"),
+            ("[]", .invalidRoot, "array"),
+            ("{}", .missingStatus, "missing"),
+            (#"{"status":null}"#, .invalidStatus, "null"),
+            (#"{"status":true,"notices":[]}"#, .invalidNotices, "array"),
+            (#"{"status":true,"notices":{"list":null}}"#, .invalidList, "null"),
+            (#"{"status":true,"notices":{"list":["private-body"]}}"#, .invalidRow, "string"),
+            (#"{"status":true,"notices":{"list":[{}],"lastPage":false}}"#, .missingCursor, "missing"),
+            (#"{"status":true,"notices":{"list":[{}],"lastGetId":true}}"#, .invalidCursor, "boolean"),
+            (#"{"status":true,"notices":{"list":[{}],"lastGetId":"private-cursor"}}"#, .repeatedCursor, "string")
+        ]
+        for (body, reason, type) in cases {
+            let expected = ChaoxingInboxError.response(.init(page: 2, httpStatus: 200, reason: reason, valueType: type))
+            #expect(throws: expected) {
+                try ChaoxingInboxPage(data: Data(body.utf8), httpStatus: 200, page: 2, seen: &seen)
+            }
+        }
+        let wrapped = #"{"status":" TRUE ","notices":{"list":"[{}]","lastPage":"True"}}"#
+        let terminal = try ChaoxingInboxPage(data: Data(wrapped.utf8), httpStatus: 200, page: 2, seen: &seen)
+        #expect(terminal.rows.count == 1 && terminal.next == nil)
+    }
+
     @Test func renewAndContinuePastExpiredPage() async throws {
         InboxProtocol.reset()
         let config = Self.configuration()
