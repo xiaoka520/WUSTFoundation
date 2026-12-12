@@ -12,3 +12,9 @@ let assignments = try await client.fetchChaoxingAssignmentNotices()
 - 读取列表时按游标翻页，按非空通知 ID 去重。不会请求详情或主动标记已读。未认证时尝试一次[武科大超星 SSO](https://fysso.chaoxing.com/cassso/whkjdx)，遇到学校官方登录表单时，带 `renewSession` 的重载会请求一次 `.chaoxing` 定向续登并重查。普通重载抛出 `ChaoxingInboxError.loginForm`。其他未认证响应抛出 `ChaoxingInboxError.authenticationRequired`。请求失败时不要清空上一次缓存。
 
 列表参数与字段参考[公开客户端的通知查询](https://github.com/DanMo661/xuexitong-cli/blob/main/xuexitong_mcp/client.py)。已核对浏览器收件箱入口。匿名实测默认 IPv4 和允许 IPv6 的客户端均能从收件箱跳转到学校登录表单。Swift 全新登录、真实列表结构及服务端未读状态变化待验证。
+
+## 响应诊断
+
+捕获 `ChaoxingInboxError.response(let issue)`。可展示 `issue.page`（从 1 开始）、`issue.httpStatus`、`issue.reason.rawValue` 和 `issue.valueType`。这些字段不含原始内容或游标。不要依赖 Swift 枚举桥接到 NSError 时的数字编号，新增枚举成员可能改变编号。
+
+解析器仅对根对象、`notices` 和 `list` 额外尝试一次 JSON 字符串解码。空数组或明确的末页标志结束翻页。非空且未标记末页时，缺失、无效或重复的游标会抛出对应错误，不会把前几页作为完整结果返回。解析失败不会触发凭据续登。

@@ -5,6 +5,7 @@ public enum ChaoxingInboxError: Error, Equatable {
     case authenticationRequired
     case unexpectedStatusCode(Int)
     case invalidResponse
+    case response(ChaoxingInboxResponseIssue)
     case rejected
 }
 
@@ -87,35 +88,29 @@ struct ChaoxingInbox {
         var attemptedSSO = false
         while true {
             try Task.checkCancellation()
-            let data: Data
+            let response: (data: Data, status: Int)
             do {
-                data = try await requestPage(cursor, using: session)
+                response = try await requestPage(cursor, using: session)
             } catch ChaoxingInboxError.authenticationRequired where !attemptedSSO {
                 attemptedSSO = true
                 _ = try await send(URLRequest(url: Self.entry), using: session)
                 continue
             }
-            guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let status = Self.string(json["status"]) else { throw ChaoxingInboxError.invalidResponse }
-            guard ["1", "true"].contains(status) else { throw ChaoxingInboxError.rejected }
-            guard let page = json["notices"] as? [String: Any],
-                  let rows = page["list"] as? [[String: Any]] else { throw ChaoxingInboxError.invalidResponse }
-            for row in rows {
+            let page = try ChaoxingInboxPage(data: response.data, httpStatus: response.status,
+                                             page: cursors.count + 1, seen: &cursors)
+            for row in page.rows {
                 guard let notice = try ChaoxingAssignmentNotice(row: row) else { continue }
                 if let id = notice.noticeID, !ids.insert(id).inserted { continue }
                 results.append(notice)
             }
-            if rows.isEmpty || ["1", "true"].contains(Self.string(page["lastPage"]) ?? "") { break }
-            guard let next = Self.string(page["lastGetId"]), cursors.insert(next).inserted else {
-                throw ChaoxingInboxError.invalidResponse
-            }
+            guard let next = page.next else { break }
             cursor = next
         }
         let now = Date()
         return results.filter { !$0.isExpired(at: now) }
     }
 
-    private func requestPage(_ cursor: String, using session: URLSession) async throws -> Data {
+    private func requestPage(_ cursor: String, using session: URLSession) async throws -> (data: Data, status: Int) {
         var request = URLRequest(url: Self.list, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
@@ -125,7 +120,7 @@ struct ChaoxingInbox {
         return try await send(request, using: session)
     }
 
-    private func send(_ request: URLRequest, using session: URLSession) async throws -> Data {
+    private func send(_ request: URLRequest, using session: URLSession) async throws -> (data: Data, status: Int) {
         let (data, response) = try await session.data(for: request, delegate: InboxRedirects())
         guard let http = response as? HTTPURLResponse, let url = http.url else {
             throw ChaoxingInboxError.invalidResponse
@@ -140,7 +135,7 @@ struct ChaoxingInbox {
             throw ChaoxingInboxError.authenticationRequired
         }
         guard http.statusCode == 200 else { throw ChaoxingInboxError.unexpectedStatusCode(http.statusCode) }
-        return data
+        return (data, http.statusCode)
     }
 }
 
