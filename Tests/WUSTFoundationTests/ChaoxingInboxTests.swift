@@ -14,6 +14,22 @@ struct ChaoxingInboxTests {
         #expect(notice.isExpired(at: deadline))
     }
 
+    @Test func numberedFanyaCallbackIsRestrictedToWUSTSSO() throws {
+        let host = "whkjdx1.fanya.chaoxing.com"
+        let callback = try #require(URL(string: "https://\(host)/sso/logindsso?example=1"))
+        #expect(IPv4TunnelConnection.target("CONNECT \(host):443 HTTP/1.1") == host)
+        #expect(ChaoxingInbox.permitsRedirect(to: callback))
+        #expect(AuthServerNavigation.reachedService(ChaoxingInbox.entry, at: callback))
+        #expect(!AuthServerNavigation.reachedService(SchoolLoginDestination.library.serviceURL, at: callback))
+        for invalid in ["https://\(host)/", "https://\(host)/sso/logindsso/other",
+                        "http://\(host)/sso/logindsso", "https://\(host):444/sso/logindsso",
+                        "https://user@\(host)/sso/logindsso", "https://whkjdx2.fanya.chaoxing.com/sso/logindsso"] {
+            let url = try #require(URL(string: invalid))
+            #expect(!ChaoxingInbox.permitsRedirect(to: url))
+            #expect(!AuthServerNavigation.reachedService(ChaoxingInbox.entry, at: url))
+        }
+    }
+
     @Test func renewAndContinuePastExpiredPage() async throws {
         InboxProtocol.reset()
         let config = Self.configuration()

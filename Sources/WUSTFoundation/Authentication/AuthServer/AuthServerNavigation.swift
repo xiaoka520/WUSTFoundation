@@ -12,6 +12,7 @@ enum AuthServerNavigation {
         // This is a landing only. The inbox must still confirm the business session.
         if service == ChaoxingInbox.entry {
             return (url.host == service.host && url.path == service.path)
+                || ChaoxingInbox.isSSOLanding(url)
                 || (url.host == "whkjdx.fanya.chaoxing.com" && ["", "/"].contains(url.path))
         }
         guard url.host == service.host else { return false }
