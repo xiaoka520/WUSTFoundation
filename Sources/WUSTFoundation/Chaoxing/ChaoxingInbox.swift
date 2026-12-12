@@ -24,9 +24,23 @@ extension WUSTLoginClient {
 }
 
 struct ChaoxingInbox {
+    private static let ssoHost = "whkjdx1.fanya.chaoxing.com"
     static let hosts: Set<String> = [
+        ssoHost,
         "notice.chaoxing.com", "fysso.chaoxing.com", "whkjdx.fanya.chaoxing.com", "passport2.chaoxing.com"
     ]
+    static func isSSOLanding(_ url: URL) -> Bool {
+        url.scheme == "https" && (url.port ?? 443) == 443 && url.user == nil && url.password == nil
+            && url.host == ssoHost && URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath == "/sso/logindsso"
+    }
+
+    static func permitsRedirect(to url: URL) -> Bool {
+        guard url.scheme == "https", (url.port ?? 443) == 443, url.user == nil, url.password == nil,
+              let host = url.host else { return false }
+        if host == ssoHost { return isSSOLanding(url) }
+        return host == "auth.wust.edu.cn" || hosts.contains(host)
+    }
+
     static let entry = URL(string: "https://fysso.chaoxing.com/cassso/whkjdx")!
     static let list = URL(string: "https://notice.chaoxing.com/pc/notice/getNoticeList")!
 
@@ -105,10 +119,10 @@ private final class InboxRedirects: NSObject, URLSessionTaskDelegate {
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        guard let url = request.url, url.scheme == "https", (url.port ?? 443) == 443,
-              url.user == nil, url.password == nil, let host = url.host,
-              host == "auth.wust.edu.cn" || ChaoxingInbox.hosts.contains(host) else { return completionHandler(nil) }
-        if task.originalRequest?.url?.host == "notice.chaoxing.com" && host != "notice.chaoxing.com" {
+        guard let url = request.url, ChaoxingInbox.permitsRedirect(to: url) else {
+            return completionHandler(nil)
+        }
+        if task.originalRequest?.url?.host == "notice.chaoxing.com" && url.host != "notice.chaoxing.com" {
             return completionHandler(nil)
         }
         completionHandler(request)
