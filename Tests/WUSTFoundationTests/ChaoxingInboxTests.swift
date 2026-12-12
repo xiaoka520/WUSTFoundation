@@ -89,14 +89,14 @@ struct ChaoxingInboxTests {
 
     @Test func missingContinuationRetainsValidatedPagesOnly() async throws {
         let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: Self.configuration(), allowsIPv6: true)
-        let first = #"{"status":true,"notices":{"list":[{"id":1,"title":"作业：一"}],"lastGetId":10}}"#
-        let second = #"{"status":1,"notices":{"list":[{"id":1,"title":"作业：一"},{"id":2,"title":"作业：二"},{"title":"作业：旧","content":"结束时间：2000-01-01 10:00"}],"lastGetId":20}}"#
+        let first = #"{"status":true,"notices":{"list":[{"id":1,"title":"作业：练习10"}],"lastGetId":10}}"#
+        let second = #"{"status":1,"notices":{"list":[{"id":1,"title":"作业：练习10"},{"id":2,"title":"作业：练习2"},{"title":"作业：旧","content":"结束时间：2000-01-01 10:00"}],"lastGetId":20}}"#
         let tail = #"{"status":true}"#
         let ambiguous = #"{"status":true,"message":"unknown"}"#
         let issue = ChaoxingInboxResponseIssue(page: 3, httpStatus: 200, reason: .invalidNotices, valueType: "missing")
         InboxProtocol.reset([first, second, ambiguous])
         let partial = try await client.fetchChaoxingAssignmentResult()
-        #expect(partial.notices.map(\.title) == ["作业：一", "作业：二"])
+        #expect(partial.notices.map(\.title) == ["作业：练习2", "作业：练习10"])
         #expect(partial.incompleteReason == issue)
         InboxProtocol.reset([first, second, ambiguous])
         await #expect(throws: ChaoxingInboxError.response(issue)) { try await client.fetchChaoxingAssignmentNotices() }
@@ -109,7 +109,7 @@ struct ChaoxingInboxTests {
         InboxProtocol.reset([page1, page2, tail])
         let result = try await client.fetchChaoxingAssignmentResult()
         #expect(result.incompleteReason == nil)
-        #expect(result.notices.map(\.title) == ["作业:英语朗读 5-5", "作业：练习", "作业:第二页"])
+        #expect(result.notices.map(\.title) == ["作业:第二页", "作业：练习", "作业:英语朗读 5-5"])
         for pages in [[tail], [first, #"{"status":false}"#], [first, first],
                       [first, #"{"status":true,"notices":null}"#], [first, #"{"status":true,"notices":[]}"#]] {
             InboxProtocol.reset(pages)
@@ -179,17 +179,22 @@ extension ChaoxingInboxTests {
         """
         let course = try #require(try ChaoxingCourse.parse(html).first)
         let now = Date(timeIntervalSince1970: 1_000)
-        let work = try course.homework("""
+        let page = """
+        <div class="work-progress-box"><span>24/25</span></div>
         <div class="bottomList"><ul><li><div class="icon-zy"></div><div class="right-content">
         <p class="overHidden2 fl">朗读（5-5）</p><p class="status fl">未交</p></div>
         <div class="time notOver">剩余146小时53分钟</div></li></ul></div>
-        """, reference: now)
-        let ai = #"{"status":true,"data":{"activeList":[{"type":77,"nameOne":"对话"},{"type":1,"nameOne":"签到"}]}}"#
-        let exam = #"{"status":true,"data":[{"title":"期末考试","endTime":2000000},{"title":"过期","endTime":1000000}]}"#
-        let tasks = try work + course.tasks(Data(ai.utf8), icon: .aiPractice) + course.tasks(Data(exam.utf8), icon: .exam)
+        """
+        let work = try course.homework(page, reference: now)
+        let short = try course.homework(page.replacingOccurrences(of: "24/25", with: "20/25"), reference: now)
+        #expect(short.incomplete && short.tasks == work.tasks)
+        let ai = #"{"status":true,"data":{"activeList":[{"type":77,"nameOne":"对话10"},{"type":77,"nameOne":"对话2"},{"type":1,"nameOne":"签到"}]}}"#
+        let exam = #"{"status":true,"data":[{"title":"考试10","endTime":2000000},{"title":"考试2","endTime":2000000},{"title":"考试3","endTime":1500000},{"title":"过期","endTime":1000000}]}"#
+        #expect(!work.incomplete)
+        let tasks = try work.tasks + course.tasks(Data(ai.utf8), icon: .aiPractice) + course.tasks(Data(exam.utf8), icon: .exam)
         let result = ChaoxingCourseTasks(tasks, missing: [], now: now)
-        #expect(result.exams.map(\.title) == ["期末考试"])
-        #expect(result.assignments.map(\.title) == ["朗读（5-5）", "对话"])
+        #expect(result.exams.map(\.title) == ["考试3", "考试2", "考试10"])
+        #expect(result.assignments.map(\.title) == ["朗读（5-5）", "对话2", "对话10"])
         #expect(result.assignments.first?.deadline == now.addingTimeInterval(528780))
     }
 }

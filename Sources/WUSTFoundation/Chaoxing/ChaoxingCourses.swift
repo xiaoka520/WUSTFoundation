@@ -75,7 +75,11 @@ struct ChaoxingCourses {
                     let query = "?courseId=\(course.course)&classId=\(course.clazz)"
                     switch icon {
                     case .homework:
-                        tasks += try await homework(course)
+                        let page = try await homework(course)
+                        tasks += page.tasks
+                        if page.incomplete {
+                            missing.append(.init(courseName: course.name, icon: icon))
+                        }
                     case .exam:
                         let url = URL(string: Self.exam + query)!
                         tasks += try course.tasks(await read(url).0, icon: icon)
@@ -94,7 +98,7 @@ struct ChaoxingCourses {
         return ChaoxingCourseTasks(tasks, missing: missing)
     }
 
-    private func homework(_ course: ChaoxingCourse) async throws -> [ChaoxingCourseTask] {
+    private func homework(_ course: ChaoxingCourse) async throws -> ChaoxingCourse.HomeworkPage {
         let (entry, response) = try await read(course.entry)
         guard let url = response.url else { throw ChaoxingInboxError.invalidResponse }
         let page: Data
