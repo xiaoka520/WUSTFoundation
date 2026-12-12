@@ -19,7 +19,15 @@ struct AuthServerCredentialErrorTests {
         }
     }
 
-    @Test(arguments: ["验证码错误", "账号已锁定", "密码错误次数过多，账号已锁定", "密码错误，账号已锁定", "请完成二次认证", "密码已过期", "登录未完成", "注意：用户名或密码错误会导致锁定"])
+    @Test(arguments: ["账号已锁定", "密码错误次数过多，账号已锁定", "密码错误，账号已锁定",
+                      "账号被冻结", "您的帐号已被冻结，请稍后再试", "账户已临时冻结", "Your account has been locked."])
+    func frozenAccountTakesPrecedence(_ message: String) {
+        #expect(throws: AuthServerCredentialError.accountFrozen) {
+            try AuthServerPasswordResponse.validate(data: page(message), response: response(loginURL), loginURL: loginURL, service: service)
+        }
+    }
+
+    @Test(arguments: ["验证码错误", "错误次数过多将导致账号被冻结", "请完成二次认证", "密码已过期", "登录未完成", "注意：用户名或密码错误会导致锁定"])
     func otherFailuresAreNotMislabelledAsBadPassword(_ message: String) {
         #expect(throws: AuthServerLoginError.loginNotCompleted) {
             try AuthServerPasswordResponse.validate(data: page(message), response: response(loginURL), loginURL: loginURL, service: service)
@@ -31,10 +39,10 @@ struct AuthServerCredentialErrorTests {
         <form id='pwdFromId'><input placeholder='用户名或密码错误'>
         <span id='showErrorTip'></span><p>用户名或密码错误</p>
         <script>var unused = '用户名或密码错误';</script>
-        <span id='msg' hidden>用户名或密码错误</span></form>
+        <span id='msg' hidden>账号已冻结</span></form>
         """
-        #expect(try !AuthServerPasswordResponse.explicitlyRejectsCredentials(html))
-        #expect(try !AuthServerPasswordResponse.explicitlyRejectsCredentials("<form id='pwdFromId'><span id='showErrorTip'>密码错误</span><div role='alert'>账号已锁定</div></form>"))
+        #expect(try AuthServerPasswordResponse.credentialError(html) == nil)
+        #expect(try AuthServerPasswordResponse.credentialError("<form id='pwdFromId'><span id='showErrorTip'>密码错误</span><div role='alert'>账号已锁定</div></form>") == .accountFrozen)
     }
 
     @Test func HTTPAndOriginFailuresKeepTheirOwnMeaning() throws {

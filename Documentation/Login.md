@@ -135,7 +135,9 @@ macOS Demo 的入口运行 AppKit 事件循环，异步登录任务在循环内�
 
 服务器明确返回账号或密码拒绝文本时，密码登录接口抛出独立的 `AuthServerCredentialError.invalidCredentials`，不再使用通用的 `AuthServerLoginError.loginNotCompleted`。App 可单独捕获它并提示“账号或密码错误，请检查后重试”。学校若没有区分账号与密码，库也不推断一定是密码错。
 
-只有可信登录响应中指定错误区域的明确凭据拒绝文本才会触发该类型。验证码错误、账号锁定、密码过期、额外认证、未知页面和网络错误不会被归类为密码错误；未知的登录失败仍保留 `loginNotCompleted`。库不自动重新提交密码，Demo 也单独打印凭据错误提示。错误消息不附带账号、密码或原始响应内容。
+密码或通行密钥登录返回统一认证登录表单时，若可见错误区明确提示“账号已冻结”或“账号已锁定”，优先抛出 `AuthServerCredentialError.accountFrozen`。调用方应停止自动重试和切换登录方式。该错误不推断解冻时间。更新依赖时请补齐对该枚举的穷举匹配。
+
+只有可信登录响应中指定错误区域的明确凭据拒绝文本才会触发 `.invalidCredentials`。验证码错误、账号锁定、密码过期、额外认证、未知页面和网络错误不会被归类为密码错误；未知的登录失败仍保留 `loginNotCompleted`。库不自动重新提交密码，Demo 也单独打印凭据错误提示。错误消息不附带账号、密码或原始响应内容。
 
 ## 校外网络的短信 / 企业微信二次验证
 
@@ -282,6 +284,7 @@ try await client.logout()
 
 | 错误 | App 处理 |
 |---|---|
+| `AuthServerCredentialError.accountFrozen` | 账号已冻结或锁定，停止自动登录和凭据回退 |
 | `AuthServerCredentialError.invalidCredentials` | 独立提示账号或密码错误，由用户修改，不自动重复提交 |
 | `AuthServerLoginError.invalidInput` | 检查账号、短信码或传入参数 |
 | `.invalidForm`、`.invalidResponse` | 官网结构或响应变化，保留错误类别供排查 |
@@ -382,6 +385,7 @@ HTTP 200 或落到教务域名不代表登录完成。库仍要求有效教务 C
 
 | 错误 | 含义与 App 处理 |
 |---|---|
+| `AuthServerCredentialError.accountFrozen` | 账号已冻结或锁定，停止自动登录和凭据回退 |
 | `AuthServerCredentialError.invalidCredentials` | 可信登录页明确拒绝账号或密码，提示核对输入 |
 | `AuthServerLoginError.gatewayVerificationRequired` | 响应 URL 或已识别的静态导航指向官方 aTrust `/controller/v1/public/verify`，展示完整官方网页登录 |
 | `AuthServerLoginError.teachingSessionNotEstablished` | 教务响应静态导航回认证域，尚未确认会话建立；不能据此断言票据被拒或密码正确 |

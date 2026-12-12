@@ -1,12 +1,19 @@
 import Foundation
 import SwiftSoup
 
-/// Only emitted when the school's password-login response explicitly rejects the credentials.
-/// A CAPTCHA failure, network error, account lock, or another authentication step is not this error.
+/// Explicit rejections shown by the school's login form.
 public enum AuthServerCredentialError: Error, Sendable, Equatable, LocalizedError {
     case invalidCredentials
 
-    public var errorDescription: String? { "账号或密码错误，请检查后重试。" }
+    /// The school explicitly reports a frozen or locked account. Stop automatic sign-in.
+    case accountFrozen
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidCredentials: "账号或密码错误，请检查后重试。"
+        case .accountFrozen: "学校账号已被冻结或锁定，请按学校统一认证页面的提示处理。"
+        }
+    }
 }
 
 enum AuthServerPasswordResponse {
@@ -54,13 +61,13 @@ enum AuthServerPasswordResponse {
         guard data.count < 12_000_000, let html = String(data: data, encoding: .utf8) else {
             throw AuthServerLoginError.invalidResponse
         }
-        if try explicitlyRejectsCredentials(html) { throw AuthServerCredentialError.invalidCredentials }
+        if let rejection = try credentialError(html) { throw rejection }
         throw AuthServerLoginError.loginNotCompleted
     }
 
-    static func explicitlyRejectsCredentials(_ html: String) throws -> Bool {
+    static func credentialError(_ html: String) throws -> AuthServerCredentialError? {
         let document = try SwiftSoup.parse(html)
-        guard try document.getElementById("pwdFromId") != nil else { return false }
+        guard try document.getElementById("pwdFromId") != nil else { return nil }
         let knownMessages: Set<String> = [
             "用户名或密码错误", "用户名或密码有误", "用户名密码错误",
             "账号或密码错误", "账户或密码错误", "密码错误", "密码不正确",
@@ -74,14 +81,25 @@ enum AuthServerPasswordResponse {
             if style.contains("display:none") || style.contains("visibility:hidden") { continue }
             messages.append(try element.text().trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         }
+        // Match a reported account state, never a warning about a future lockout.
+        for message in messages {
+            let compact = message.filter { !$0.isWhitespace }
+            let state = #"(?:[账帐][号户]|用户)(?:已(?:经)?被?|处于)(?:暂时|临时)?(?:冻结|锁定)"#
+            let direct = #"(?:^|[，,。！!：:])(?:您的?|该|当前)?(?:[账帐][号户]|用户)被(?:暂时|临时)?(?:冻结|锁定)"#
+            if compact.range(of: state, options: .regularExpression) != nil ||
+                compact.range(of: direct, options: .regularExpression) != nil ||
+                message.range(of: #"\baccount (?:is |has been )(?:temporarily )?(?:locked|frozen)\b"#, options: .regularExpression) != nil {
+                return .accountFrozen
+            }
+        }
         // An accompanying lock/expiry/verification notice takes precedence over a password hint.
-        let otherCauses = ["锁定", "冻结", "禁用", "停用", "已过期", "密码过期", "验证码", "二次认证", "多因素", "locked", "disabled", "expired", "captcha", "two-factor"]
-        if messages.contains(where: { text in otherCauses.contains(where: { text.contains($0) }) }) { return false }
+        let otherCauses = ["锁定", "冻结", "禁用", "停用", "已过期", "密码过期", "验证码", "二次认证", "多因素", "locked", "frozen", "disabled", "expired", "captcha", "two-factor"]
+        if messages.contains(where: { text in otherCauses.contains(where: { text.contains($0) }) }) { return nil }
         for text in messages {
             let firstSentence = text.components(separatedBy: CharacterSet(charactersIn: "，,。.!！；;\n"))[0]
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if knownMessages.contains(firstSentence) { return true }
+            if knownMessages.contains(firstSentence) { return .invalidCredentials }
         }
-        return false
+        return nil
     }
 }
