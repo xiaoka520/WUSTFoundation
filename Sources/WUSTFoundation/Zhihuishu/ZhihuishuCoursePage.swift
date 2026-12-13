@@ -48,6 +48,13 @@ enum ZHSCoursePage {
       }
       const queues = Object.create(null);
       window.wfTakeList = key => queues[key]?.shift() ?? '';
+      if (location.host === 'onlineexamh5new.zhihuishu.com') {
+        window.wfPendingLists = () => {
+          if (!location.hash.startsWith('#/webExamList?recruitId=')) return -1;
+          if (document.querySelector('#examStateTabYsj.cur')) return -1;
+          return (queues.sharedWork?.length ? 1 : 0) | (queues.sharedExam?.length ? 2 : 0);
+        };
+      }
       const str = v => v == null ? null : String(v);
       const num = v => v == null || v === '' ? null : Number(v);
       function project(key, root) {
@@ -160,5 +167,35 @@ enum ZHSCoursePage {
     const more = [...section.querySelectorAll('span')].find(s => visible(s) && s.innerText.trim() === '查看更多');
     more.click(); return true;
     """#
+}
+
+extension ZHSCoursePage {
+    /// Only the two official service handshakes may return to the current enrollment.
+    static func permitsSharedLogin(_ url: URL, returningTo list: URL) -> Bool {
+        guard list.absoluteString.hasPrefix(shared + "#/webExamList?recruitId=") else { return false }
+
+        func parameters(_ url: URL, paths: Set<String>) -> [URLQueryItem]? {
+            guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  c.scheme == "https", c.user == nil, c.password == nil, c.port == nil,
+                  c.fragment == nil, let host = c.host,
+                  paths.contains(host + c.percentEncodedPath) else { return nil }
+            return c.queryItems
+        }
+
+        let passport = Set(["passport.zhihuishu.com", "passport.zhihuishu.com/", "passport.zhihuishu.com/login"])
+        let services = Set(["studentexam-api.zhihuishu.com/studentExam/gateway/f/v1/gologin/login",
+                            "taurusexam-api.zhihuishu.com/taurusExam/gateway/f/v1/gologin/login"])
+        var service = url
+        if let items = parameters(url, paths: passport) {
+            guard items.count == 1, items.first?.name == "service",
+                  let raw = items.first?.value, let target = URL(string: raw) else { return false }
+            service = target
+        }
+        guard let items = parameters(service, paths: services),
+              items.filter({ $0.name == "fromurl" }).count == 1,
+              items.allSatisfy({ $0.name == "fromurl" || $0.name == "ticket" }),
+              let target = items.first(where: { $0.name == "fromurl" })?.value else { return false }
+        return target == list.absoluteString
+    }
 }
 #endif
