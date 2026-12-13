@@ -9,6 +9,7 @@ final class LoginTestServer: @unchecked Sendable {
 
     struct Scenario {
         var offline = false
+        var refusedConnections = 0
         var blankPageBody = ""
         var blankPageStatus = 200
         var blankPageRedirect = false
@@ -33,6 +34,10 @@ final class LoginTestServer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         scenario.requests.append(request)
+        if scenario.refusedConnections > 0 {
+            scenario.refusedConnections -= 1
+            throw URLError(.cannotConnectToHost)
+        }
         if scenario.offline { throw URLError(.notConnectedToInternet) }
         let url = request.url!
         var finalURL = url

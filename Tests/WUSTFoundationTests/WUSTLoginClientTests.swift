@@ -6,6 +6,42 @@ import Testing
 struct WUSTLoginClientTests {
     init() { LoginTestServer.shared.reset() }
 
+    @Test func refusedIPv4CheckRotatesTransportAndKeepsSession() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let original = try #require(await client.ipv4Tunnel)
+        original.stop()
+        LoginTestServer.shared.update { $0.refusedConnections = 1 }
+        #expect(try await client.ensureSession().isTeachingReady)
+        let replacement = try #require(await client.ipv4Tunnel)
+        #expect(original !== replacement)
+        #expect(LoginTestServer.shared.count("/authserver/login") == 0)
+        LoginTestServer.shared.update { $0.refusedConnections = 3 }
+        let count = LoginTestServer.shared.requests().count
+        await #expect(throws: URLError.self) { try await client.ensureSession() }
+        #expect(LoginTestServer.shared.requests().count == count + 2)
+    }
+
+    @Test func siteFailureRepairsOnlyOnceWithoutReplayingCaller() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let original = try #require(await client.ipv4Tunnel)
+        let failed = try await client.withSchoolSession { $0 }
+        LoginTestServer.shared.update { $0.refusedConnections = 1 }
+        let count = LoginTestServer.shared.requests().count
+        await #expect(throws: URLError.self) {
+            try await client.withSchoolSession {
+                try await $0.data(from: URL(string: "https://bkjx.wust.edu.cn/jsxsd/framework/blankPage.jsp")!)
+            }
+        }
+        #expect(LoginTestServer.shared.requests().count == count + 1)
+        let replacement = try #require(await client.ipv4Tunnel)
+        #expect(original !== replacement)
+        _ = try await client.repairTransport(after: URLError(.cannotConnectToHost), using: failed)
+        #expect(await client.ipv4Tunnel === replacement)
+        #expect(try await client.ensureSession().isTeachingReady)
+    }
+
     @Test func signInResultsKeepSchoolAndTeachingReadinessSeparate() {
         #expect(WUSTLoginResult.authenticated(cookie: "fixture").isSignedIn)
         #expect(WUSTLoginResult.authenticated(cookie: "fixture").isTeachingReady)

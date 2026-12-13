@@ -8,8 +8,9 @@ public actor WUSTLoginClient {
     let otp: OTPManager
     let automaticOTPSleep: @Sendable (TimeInterval) async throws -> Void
     public static let otpHost = "auth.wust.edu.cn"
-    private let ipv4Tunnel: IPv4Tunnel?
-    let configuration: URLSessionConfiguration
+    private(set) var ipv4Tunnel: IPv4Tunnel?
+    private let directConfiguration: URLSessionConfiguration
+    private(set) var configuration: URLSessionConfiguration
     var sessions: SessionManager
     var authentication = AuthenticationCoordinator()
     var version = 0
@@ -41,6 +42,10 @@ public actor WUSTLoginClient {
         self.otp = OTPManager(store: otpSecretStore, account: username)
         self.automaticOTPSleep = automaticOTPSleep
         let configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        guard let base = configuration.copy() as? URLSessionConfiguration else {
+            throw WUSTLoginClientError.invalidConfiguration
+        }
+        self.directConfiguration = base
         let tunnel = allowsIPv6 ? nil : try IPv4Tunnel(configuration: configuration)
         do { try tunnel?.apply(to: configuration) }
         catch { tunnel?.stop(); throw error }
@@ -53,6 +58,28 @@ public actor WUSTLoginClient {
         ipv4Tunnel?.stop()
         sessions.session.invalidateAndCancel()
         authentication.cancelAll()
+    }
+
+    // After suspension the local CONNECT endpoint may refuse connections even
+    // though school cookies are still valid. Rotate only the failed transport.
+    func repairTransport(after error: Error, using failed: URLSession) throws -> Bool {
+        guard (error as? URLError)?.code == .cannotConnectToHost, let old = ipv4Tunnel else { return false }
+        guard sessions.session === failed else { return true }
+        guard let config = directConfiguration.copy() as? URLSessionConfiguration else {
+            throw WUSTLoginClientError.invalidConfiguration
+        }
+        let tunnel = try IPv4Tunnel(configuration: config)
+        try tunnel.apply(to: config)
+        guard let active = config.copy() as? URLSessionConfiguration else {
+            throw WUSTLoginClientError.invalidConfiguration
+        }
+        active.httpCookieStorage = failed.configuration.httpCookieStorage
+        active.urlCache = nil
+        sessions.replaceTransport(with: URLSession(configuration: active))
+        configuration = config
+        ipv4Tunnel = tunnel
+        old.stop()
+        return true
     }
 
     public func logout() async throws {
