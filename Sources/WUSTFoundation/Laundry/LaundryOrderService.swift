@@ -29,7 +29,7 @@ public struct LaundryOrderService: Sendable {
         guard let payload = response.data, payload.order.id == orderID else {
             throw LaundryQueryError.invalidResponse
         }
-        let completionTime = try Self.completionDate(payload.completeTime)
+        let completionTime = try LaundryOrder.parseTime(payload.completeTime)
         let seconds: Int?
         if payload.order.isRunningWasher, let completionTime {
             let duration = max(0, completionTime.timeIntervalSince(response.serverDate).rounded(.up))
@@ -73,19 +73,6 @@ public struct LaundryOrderService: Sendable {
         } catch LaundryQueryError.rejected(2) {
             throw LaundryAuthError.loginRequired
         }
-    }
-
-    private static func completionDate(_ value: String?) throws -> Date? {
-        guard let value, !value.isEmpty else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        formatter.isLenient = false
-        guard let date = formatter.date(from: value), formatter.string(from: date) == value else {
-            throw LaundryQueryError.invalidResponse
-        }
-        return date
     }
 
     private struct OrderPagePayload: Decodable {

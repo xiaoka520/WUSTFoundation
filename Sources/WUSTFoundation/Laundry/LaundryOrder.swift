@@ -4,13 +4,14 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
     public let id: String
     public let orderType: Int
     public let orderStatus: Int
+    public let createdAt: Date?
     public let machineName: String?
     public let shopName: String?
     public let machineFunctionName: String?
     public let parentTypeId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, orderType, orderStatus, machineName, shopName, machineFunctionName, parentTypeId
+        case id, orderType, orderStatus, createTime, machineName, shopName, machineFunctionName, parentTypeId
     }
 
     public init(from decoder: Decoder) throws {
@@ -18,6 +19,8 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
         id = try container.decode(String.self, forKey: .id)
         orderType = try container.decode(Int.self, forKey: .orderType)
         orderStatus = try container.decode(Int.self, forKey: .orderStatus)
+        let createTime = try? container.decode(String.self, forKey: .createTime)
+        createdAt = try? Self.parseTime(createTime)
         machineName = try container.decodeIfPresent(String.self, forKey: .machineName)
         shopName = try container.decodeIfPresent(String.self, forKey: .shopName)
         machineFunctionName = try container.decodeIfPresent(String.self, forKey: .machineFunctionName)
@@ -26,6 +29,19 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
         } else {
             parentTypeId = try container.decodeIfPresent(String.self, forKey: .parentTypeId)
         }
+    }
+
+    static func parseTime(_ value: String?) throws -> Date? {
+        guard let value, !value.isEmpty else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.isLenient = false
+        guard let date = formatter.date(from: value), formatter.string(from: date) == value else {
+            throw LaundryQueryError.invalidResponse
+        }
+        return date
     }
 
     public var isRunningWasher: Bool {

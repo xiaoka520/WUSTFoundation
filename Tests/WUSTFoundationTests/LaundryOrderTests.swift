@@ -13,6 +13,19 @@ struct LaundryOrderTests {
         LaundryCredential(userID: "fixture", firstVerifiedAt: .now, lastVerifiedAt: .now, token: "fixture+token")
     }
 
+    @Test func creationTimeUsesBeijingTimeAndToleratesInvalidEntries() async throws {
+        let orders = try await service().fetchOrders(credential: credential).items
+        #expect(orders.count == 10)
+        let expected = Date(timeIntervalSince1970: 1794229200)
+        #expect(orders.first?.createdAt == expected)
+        #expect(orders.dropFirst().dropLast().allSatisfy { $0.createdAt == nil })
+        #expect(orders.last?.createdAt == expected)
+
+        let detail = try await service().fetchOrderDetail(orderID: "running-washer", credential: credential)
+        #expect(detail.order.createdAt == expected)
+        #expect(detail.remainingSeconds == 142)
+    }
+
     @Test func findsRunningWasherOnLaterPageAndUsesServerClock() async throws {
         let snapshots = try await service().fetchRunningWashers(credential: credential)
         #expect(snapshots.count == 1)
@@ -111,9 +124,18 @@ private final class LaundryOrderProtocol: URLProtocol, @unchecked Sendable {
     }
 
     private func order(id: String, status: Int = 2, washer: Bool = true) -> [String: Any] {
-        [
-            "id": id, "orderType": 1, "orderStatus": status, "machineName": "测试设备",
+        var item: [String: Any] = [
+            "id": id, "orderType": washer ? 1 : 3, "orderStatus": status, "machineName": "测试设备",
             "parentTypeId": washer ? "c9892cb4-bd78-40f6-83c2-ba73383b090a" : "other"
         ]
+        switch id {
+        case "done-0", "running-water", "running-washer": item["createTime"] = "2026-11-09 21:00:00"
+        case "done-1": item["createTime"] = NSNull()
+        case "done-2": item["createTime"] = 123
+        case "done-3": item["createTime"] = "2026-02-30 12:00:00"
+        case "done-4": item["createTime"] = ""
+        default: break
+        }
+        return item
     }
 }

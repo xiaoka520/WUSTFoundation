@@ -57,6 +57,8 @@ for snapshot in snapshots {
 
 `fetchOrders(credential:page:)` 提供单页订单与 nextPage，`fetchOrderDetail(orderID:credential:)` 支持单独刷新某一订单。列表与详情之间已结束的订单会从使用中结果排除。
 
+列表和详情中的 `LaundryOrder.createdAt` 均来自 `createTime`，按北京时间解析 `yyyy-MM-dd HH:mm:ss`。所有设备类型共用此字段。时间缺失或格式异常时返回 `nil`，订单仍可读取。
+
 返回快照包括以下字段。
 
 | 字段 | 含义 |
