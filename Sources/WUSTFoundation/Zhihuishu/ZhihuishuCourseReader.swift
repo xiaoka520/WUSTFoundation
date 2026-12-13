@@ -1,6 +1,7 @@
 #if canImport(WebKit)
 import Foundation
 import WebKit
+import OSLog
 
 extension ZhihuishuClient {
     /// Reads the two enrolled course directories and their pending work and exams.
@@ -16,6 +17,27 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
     typealias Page = ZHSCoursePage
     private let store = WKWebsiteDataStore.nonPersistent()
     private var sharedURL: URL?
+    private let logger = Logger(subsystem: "WUSTFoundation", category: "ZhihuishuCourses")
+    private enum Stage: String {
+        case directory, sharedMenu, sharedDestination, pendingTab, examTab, response, decode, row, pagination
+    }
+    private enum ListFailure: String, Error { case http, rejected, structure, invalid }
+    private var stage = Stage.directory
+    private var pageNumber = 1
+
+    // No URLs, response values, course names or raw error descriptions.
+    private func report(_ key: Page.List, _ error: Error) {
+        let reason: String
+        switch error {
+        case let failure as ListFailure: reason = failure.rawValue
+        case ZhihuishuCourseError.timedOut: reason = "timeout"
+        case ZhihuishuCourseError.invalidList: reason = "invalidList"
+        case is DecodingError: reason = "decoding"
+        case let failure as WKError: reason = "webkit-\(failure.code.rawValue)"
+        default: reason = "other"
+        }
+        logger.notice("Zhihuishu list=\(key.rawValue, privacy: .public) stage=\(self.stage.rawValue, privacy: .public) page=\(self.pageNumber, privacy: .public) reason=\(reason, privacy: .public)")
+    }
 
     func read(using session: URLSession) async throws -> ZhihuishuCourseTasks {
         for cookie in session.configuration.httpCookieStorage?.cookies ?? [] where ZhihuishuClient.isZhihuishuCookie(cookie) {
@@ -34,6 +56,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                 }
             } catch {
                 try Task.checkCancellation()
+                report(key, error)
                 result.missing.append(.directory(kind))
             }
         }
@@ -42,9 +65,18 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
             let url: URL
             do {
                 if let batch = course.recruitID {
+                    pageNumber = 1
+                    stage = .sharedMenu
                     sharedURL = nil
                     try await click(Page.openShared, ["batch": batch], in: directory)
-                    url = try await waitFor { self.sharedURL }
+                    stage = .sharedDestination
+                    url = try await waitFor {
+                        if let sharedURL = self.sharedURL { return sharedURL }
+                        let value = try await directory.evaluateJavaScript("window.wfSharedListURL || ''")
+                        guard let raw = value as? String, raw.hasPrefix(Page.shared + "#/webExamList?recruitId="),
+                              let target = URL(string: raw) else { return nil }
+                        return target
+                    }
                 } else {
                     guard let link = URL(string: Page.flipped + "?courseId=" + course.courseID) else {
                         throw ZhihuishuCourseError.invalidList
@@ -53,23 +85,27 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                 }
             } catch {
                 try Task.checkCancellation()
+                report(course.kind == .shared ? .shared : .flipped, error)
                 result.missing += [.tasks(course, .assignment), .tasks(course, .exam)]
                 continue
             }
             var view = makeView(url)
             defer { view.stopLoading() }
             for kind in [ZhihuishuCourseTask.Kind.assignment, .exam] {
+                pageNumber = 1
+                let key: Page.List = course.kind == .shared
+                    ? (kind == .exam ? .sharedExam : .sharedWork)
+                    : (kind == .exam ? .exam : .work)
                 do {
-                    let key: Page.List
                     if course.kind == .shared {
-                        key = kind == .exam ? .sharedExam : .sharedWork
+                        stage = .pendingTab
                         try await waitFor {
                             let selected = try await view.evaluateJavaScript("document.querySelector('#examStateTabWsj')?.classList.contains('cur') === true")
                             return selected as? Bool == true ? () : nil
                         }
                     } else {
-                        key = kind == .exam ? .exam : .work
                         if kind == .exam {
+                            stage = .examTab
                             // The flip page shares its currentPage between the two tabs.
                             // After paging homework, start exams on a fresh first page.
                             if try await view.evaluateJavaScript("!!document.querySelector('.ant-pagination')") as? Bool == true {
@@ -84,6 +120,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                     }
                 } catch {
                     try Task.checkCancellation()
+                    report(key, error)
                     result.missing.append(.tasks(course, kind))
                 }
             }
@@ -96,13 +133,18 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
         var expected: Int?
         var cursors = Set<Int>()
         var malformed = false
+        pageNumber = 0
         while true {
+            pageNumber += 1
+            stage = .response
             let data: Data = try await waitFor {
                 guard view.url != nil else { return nil }
                 let script = "window.wfTakeList?.('\(key.rawValue)') || ''"
                 guard let text = try await view.evaluateJavaScript(script) as? String, !text.isEmpty else { return nil }
+                if let failure = ListFailure(rawValue: text) { throw failure }
                 return Data(text.utf8)
             }
+            stage = .decode
             let page = try JSONDecoder().decode(ZHSListPage.self, from: data)
             let previous = seen.count
             for row in page.rows {
@@ -115,8 +157,15 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                     }
                     guard let id, !id.isEmpty else { throw ZhihuishuCourseError.invalidList }
                     if seen.insert(id).inserted { try consume(row) }
-                } catch { malformed = true }
+                } catch {
+                    if !malformed {
+                        stage = .row
+                        report(key, error)
+                    }
+                    malformed = true
+                }
             }
+            stage = .pagination
             switch key {
             case .sharedExam: break
             case .sharedWork:
@@ -137,7 +186,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                     continue
                 }
             }
-            if malformed { throw ZhihuishuCourseError.invalidList }
+            if malformed { stage = .row; throw ZhihuishuCourseError.invalidList }
             return
         }
     }

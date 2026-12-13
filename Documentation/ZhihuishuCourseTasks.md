@@ -20,3 +20,9 @@ if !result.isComplete {
 WF 为本次读取创建独立的临时 WebKit 存储，使用客户端已验证的智慧树会话。由官网页面构造请求，读取六个指定列表的必要字段。共享课通过课程卡片的「作业考试」入口定位未提交列表。翻转课分别打开作业、考试标签。网页改版、网络中断或加载超时可能产生部分结果。
 
 macOS Demo 使用 `swift run WUSTDemo --zhihuishu-tasks`，登录后仅输出每类课程和待办数量及缺失来源。普通 `--zhihuishu-login` 不查询课程。
+
+## 排查部分结果
+
+在设备控制台筛选子系统 `WUSTFoundation`、类别 `ZhihuishuCourses`。失败记录只包含列表类别、阶段、页序和错误分类。共享课的 `sharedMenu` 表示定位课程菜单，`sharedDestination` 表示等待官网生成列表地址，`pendingTab` 表示确认未提交标签。翻转课的 `examTab` 表示切换考试标签。后续阶段包括 `response`、`decode`、`row` 和 `pagination`。不要附上完整网页、链接参数或会话数据。
+
+翻转课列表在业务成功、`rt.list` 为空数组且 `rt.rowCount` 明确为 null 时按零条处理。缺少列表、缺少计数或非空数组配空计数仍按异常处理。
