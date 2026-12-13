@@ -31,6 +31,21 @@ enum ZHSCoursePage {
         }
       }[location.host];
       if (!paths || location.protocol !== 'https:') return;
+      // Read the official list destination before WebKit applies popup policy.
+      // No other window target is accepted or stored.
+      if (location.host === 'onlineweb.zhihuishu.com') {
+        const open = window.open;
+        window.open = function(target, ...args) {
+          if (typeof target === 'string') {
+            const url = new URL(target, location.href);
+            if (url.href.startsWith('https://onlineexamh5new.zhihuishu.com/stuExamWeb.html#/webExamList?recruitId=')) {
+              window.wfSharedListURL = url.href;
+              return null;
+            }
+          }
+          return open.call(this, target, ...args);
+        };
+      }
       const queues = Object.create(null);
       window.wfTakeList = key => queues[key]?.shift() ?? '';
       const str = v => v == null ? null : String(v);
@@ -46,7 +61,11 @@ enum ZHSCoursePage {
           if (+root.status !== 200) return;
           switch (key) {
             case 'flipped': list = d.pageList; total = num(d.totalCount); break;
-            case 'work': case 'exam': list = d.list; total = num(d.rowCount); break;
+            case 'work': case 'exam':
+              list = d.list;
+              // Empty flip exam lists carry an explicit null count.
+              total = d.rowCount === null && Array.isArray(list) && list.length === 0 ? 0 : num(d.rowCount);
+              break;
             case 'sharedExam':
               list = d && !Array.isArray(d) && Object.keys(d).length === 0 ? [] : d;
               break;
@@ -82,7 +101,11 @@ enum ZHSCoursePage {
         const queue = queues[key] ??= [];
         try {
           const response = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
-          queue.push(this.status === 200 && project(key,response) || 'invalid');
+          if (this.status !== 200) { queue.push('http'); return; }
+          if (+(key === 'shared' ? response.code : response.status) !== 200) {
+            queue.push('rejected'); return;
+          }
+          queue.push(project(key,response) || 'structure');
         } catch { queue.push('invalid'); }
       }
       XMLHttpRequest.prototype.send = function(...args) {
@@ -93,12 +116,18 @@ enum ZHSCoursePage {
     """#
 
     static let openShared = #"""
-    const links = [...document.querySelectorAll('a[href*="qah5.zhihuishu.com"],a[href*="stuLearnReport"]')];
-    const link = links.find(a => new URL(a.href).href.match(/[?&]recruitId=([0-9]+)/)?.[1] === batch);
-    for(let node = link; node && node !== document.body; node = node.parentElement) {
-      const buttons = [...node.querySelectorAll('li')].filter(el => el.textContent.trim() === '作业考试');
-      if (buttons.length === 1) { buttons[0].click(); return true; }
-      if (buttons.length > 1) return false;
+    const links = document.querySelectorAll('a[href*="recruitId="]');
+    for (const link of links) {
+      if (link.href.match(/[?&]recruitId=([0-9]+)/)?.[1] !== batch) continue;
+      const menu = link.closest('ul');
+      if (!menu) continue;
+      const button = [...menu.children].find(el => el.tagName === 'LI' &&
+        (el.textContent.replace(/\s/g,'') === '作业考试' ||
+         el.querySelector('use')?.getAttribute('xlink:href') === '#iconzuoyekaoshi1'));
+      if (!button) continue;
+      window.wfSharedListURL = '';
+      button.click();
+      return true;
     }
     return false;
     """#
