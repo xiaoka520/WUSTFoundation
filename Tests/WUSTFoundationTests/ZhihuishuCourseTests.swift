@@ -26,3 +26,26 @@ struct ZhihuishuCourseTests {
         #expect(result.assignments.map(\.title) == ["练习2", "练习10", "无截止"])
     }
 }
+
+#if canImport(WebKit)
+extension ZhihuishuCourseTests {
+    @Test func sharedServiceReturnsOnlyToCurrentList() throws {
+        let list = try #require(URL(string: ZHSCoursePage.shared + "#/webExamList?recruitId=example%3D%3D"))
+        let other = try #require(URL(string: ZHSCoursePage.shared + "#/webExamList?recruitId=other"))
+        for path in ["studentexam-api.zhihuishu.com/studentExam", "taurusexam-api.zhihuishu.com/taurusExam"] {
+            var service = try #require(URLComponents(string: "https://" + path + "/gateway/f/v1/gologin/login"))
+            service.queryItems = [.init(name: "fromurl", value: list.absoluteString)]
+            let target = try #require(service.url)
+            #expect(ZHSCoursePage.permitsSharedLogin(target, returningTo: list))
+            var passport = try #require(URLComponents(string: "https://passport.zhihuishu.com/login"))
+            passport.queryItems = [.init(name: "service", value: target.absoluteString)]
+            let redirect = try #require(passport.url)
+            #expect(ZHSCoursePage.permitsSharedLogin(redirect, returningTo: list))
+            #expect(!ZHSCoursePage.permitsSharedLogin(redirect, returningTo: other))
+            service.host = "example.org"
+            let foreign = try #require(service.url)
+            #expect(!ZHSCoursePage.permitsSharedLogin(foreign, returningTo: list))
+        }
+    }
+}
+#endif

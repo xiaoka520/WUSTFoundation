@@ -17,11 +17,15 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
     typealias Page = ZHSCoursePage
     private let store = WKWebsiteDataStore.nonPersistent()
     private var sharedURL: URL?
+    private weak var sharedView: WKWebView?
+    private var sharedDestination: URL?
+    private var loginHops = 0
+    private var blocked: ListFailure?
     private let logger = Logger(subsystem: "WUSTFoundation", category: "ZhihuishuCourses")
     private enum Stage: String {
         case directory, sharedMenu, sharedDestination, pendingTab, examTab, response, decode, row, pagination
     }
-    private enum ListFailure: String, Error { case http, rejected, structure, invalid }
+    private enum ListFailure: String, Error { case http, rejected, structure, invalid, blockedNavigation, blockedService, blockedPassport, blockedReturn, unexpectedTab, noListPage, noListResponse }
     private var stage = Stage.directory
     private var pageNumber = 1
 
@@ -36,7 +40,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
         case let failure as WKError: reason = "webkit-\(failure.code.rawValue)"
         default: reason = "other"
         }
-        logger.notice("Zhihuishu list=\(key.rawValue, privacy: .public) stage=\(self.stage.rawValue, privacy: .public) page=\(self.pageNumber, privacy: .public) reason=\(reason, privacy: .public)")
+        logger.notice("Zhihuishu list=\(key.rawValue, privacy: .public) stage=\(self.stage.rawValue, privacy: .public) page=\(self.pageNumber, privacy: .public) reason=\(reason, privacy: .public) loginHops=\(self.loginHops, privacy: .public)")
     }
 
     func read(using session: URLSession) async throws -> ZhihuishuCourseTasks {
@@ -91,6 +95,19 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
             }
             var view = makeView(url)
             defer { view.stopLoading() }
+            var available = 3
+            if course.kind == .shared {
+                stage = .pendingTab
+                pageNumber = 1
+                do {
+                    available = try await pendingLists(in: view)
+                } catch {
+                    try Task.checkCancellation()
+                    report(.shared, error)
+                    result.missing += [.tasks(course, .assignment), .tasks(course, .exam)]
+                    continue
+                }
+            }
             for kind in [ZhihuishuCourseTask.Kind.assignment, .exam] {
                 pageNumber = 1
                 let key: Page.List = course.kind == .shared
@@ -98,22 +115,16 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                     : (kind == .exam ? .exam : .work)
                 do {
                     if course.kind == .shared {
-                        stage = .pendingTab
-                        try await waitFor {
-                            let selected = try await view.evaluateJavaScript("document.querySelector('#examStateTabWsj')?.classList.contains('cur') === true")
-                            return selected as? Bool == true ? () : nil
+                        stage = .response
+                        guard (available & (kind == .exam ? 2 : 1)) != 0 else { throw ListFailure.noListResponse }
+                    } else if kind == .exam {
+                        stage = .examTab
+                        // The flip page shares its currentPage between the two tabs.
+                        if try await view.evaluateJavaScript("!!document.querySelector('.ant-pagination')") as? Bool == true {
+                            view.stopLoading()
+                            view = makeView(url)
                         }
-                    } else {
-                        if kind == .exam {
-                            stage = .examTab
-                            // The flip page shares its currentPage between the two tabs.
-                            // After paging homework, start exams on a fresh first page.
-                            if try await view.evaluateJavaScript("!!document.querySelector('.ant-pagination')") as? Bool == true {
-                                view.stopLoading()
-                                view = makeView(url)
-                            }
-                            try await click(Page.advance, ["action":"examTab"], in: view)
-                        }
+                        try await click(Page.advance, ["action":"examTab"], in: view)
                     }
                     try await pages(key, in: view) { row in
                         if let task = try row.task(in: course, kind: kind) { result.tasks.append(task) }
@@ -126,6 +137,32 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
             }
         }
         return try result.result()
+    }
+
+    // A fresh official list opens on 未提交. Both requests are started by
+    // the same page. Wait once, without consuming either queue or requiring
+    // the tab to be visible before the application's initial render.
+    private func pendingLists(in view: WKWebView) async throws -> Int {
+        var mask = 0
+        var reachedList = false
+        for _ in 0..<80 {
+            try Task.checkCancellation()
+            if let blocked { throw blocked }
+            if view.url?.host == "onlineexamh5new.zhihuishu.com" {
+                let value = try await view.evaluateJavaScript("window.wfPendingLists?.() ?? -2")
+                if let flags = value as? Int {
+                    if flags == -1 { throw ListFailure.unexpectedTab }
+                    if flags >= 0 {
+                        reachedList = true
+                        mask = flags
+                        if flags == 3 { return flags }
+                    }
+                }
+            }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        if mask != 0 { return mask }
+        throw reachedList ? ListFailure.noListResponse : ListFailure.noListPage
     }
 
     private func pages(_ key: Page.List, in view: WKWebView, consume: (ZHSListPage.Row) throws -> Void) async throws {
@@ -218,6 +255,12 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
         view.customUserAgent = ZhihuishuClient.userAgent
         view.uiDelegate = self
         view.navigationDelegate = self
+        if url.absoluteString.hasPrefix(Page.shared + "#/webExamList?recruitId=") {
+            sharedView = view
+            sharedDestination = url
+            blocked = nil
+            loginHops = 0
+        }
         view.load(URLRequest(url: url))
         return view
     }
@@ -235,6 +278,20 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
         guard action.targetFrame?.isMainFrame == true else { return .allow }
         guard let url = action.request.url, url.scheme == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443 else { return .cancel }
+        if webView === sharedView, let list = sharedDestination {
+            if url == list { return .allow }
+            if loginHops < 12, Page.permitsSharedLogin(url, returningTo: list) {
+                loginHops += 1
+                return .allow
+            }
+            switch url.host {
+            case "passport.zhihuishu.com": blocked = .blockedPassport
+            case "studentexam-api.zhihuishu.com", "taurusexam-api.zhihuishu.com": blocked = .blockedService
+            case "onlineexamh5new.zhihuishu.com": blocked = .blockedReturn
+            default: blocked = .blockedNavigation
+            }
+            return .cancel
+        }
         let path = "https://" + (url.host ?? "") + url.path
         guard path == Page.directory.absoluteString || path == Page.shared ||
               path == Page.flipped || path + "/" == Page.flipped else { return .cancel }
