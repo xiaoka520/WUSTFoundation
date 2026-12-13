@@ -129,12 +129,36 @@ struct WUSTDemo {
             return
         }
         #if os(macOS)
+        if CommandLine.arguments.contains("--zhihuishu-auto-captcha") {
+            let runner = await ZhihuishuAutomaticCaptcha()
+            do {
+                _ = try await runner.solve()
+                log("智慧树官方 SDK 已确认本次自动验证通过。")
+            } catch {
+                log("智慧树自动验证未完成，阶段：\(await runner.stage.rawValue)，错误类型：\(type(of: error))。")
+                let diagnosticError = error as NSError
+                log("错误域与代码：\(diagnosticError.domain) / \(diagnosticError.code)")
+                log("组件诊断：\(await runner.loadDiagnostic)")
+                log("移动诊断：\(await runner.movementDiagnostic)")
+                throw error
+            }
+            return
+        }
         if CommandLine.arguments.contains("--zhihuishu-preview") {
             try await ZhihuishuDemo.preview()
             return
         }
         #endif
         let savedLogin = !CommandLine.arguments.contains("--sms-login") && DemoLoginFile.exists ? try DemoLoginFile.load() : nil
+        #if os(macOS)
+        let readZhihuishuTasks = CommandLine.arguments.contains("--zhihuishu-tasks")
+        if readZhihuishuTasks || CommandLine.arguments.contains("--zhihuishu-login") {
+            log("将打开智慧树原生登录界面，请核对学号并确认协议；凭据仅在点击登录后提交给智慧树。")
+            let password = CommandLine.arguments.contains("--prompt-password") ? "" : savedLogin?.password ?? ""
+            try await ZhihuishuDemo(studentID: savedLogin?.username ?? "", password: password).run(readTasks: readZhihuishuTasks)
+            return
+        }
+        #endif
         let username: String
         if let savedLogin {
             username = savedLogin.username
@@ -143,16 +167,6 @@ struct WUSTDemo {
             username = try input("请输入登录账号：")
         }
         let client = try makeClient(username: username)
-        #if os(macOS)
-        if CommandLine.arguments.contains("--zhihuishu-login") {
-            log("将把教务学号和密码填入智慧树官网。请在页面确认登录。")
-            let password: String
-            if let saved = savedLogin?.password, !CommandLine.arguments.contains("--prompt-password") { password = saved }
-            else { password = try await DemoPasswordInput.read(savingLocally: false) }
-            try await ZhihuishuDemo(client: client, password: password).run()
-            return
-        }
-        #endif
         let choice: String?
         if CommandLine.arguments.contains("--manual-slider-login") {
             choice = "6"
