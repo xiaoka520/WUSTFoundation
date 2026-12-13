@@ -15,6 +15,11 @@ struct SessionManager {
         teachingInvalidated = false
     }
 
+    mutating func replaceTransport(with replacement: URLSession) {
+        session.finishTasksAndInvalidate()
+        session = replacement
+    }
+
     mutating func invalidateTeaching() { teachingInvalidated = true }
     mutating func markSchoolOnly() { signInState = .schoolOnly }
 
@@ -31,7 +36,19 @@ struct SessionManager {
 
 extension WUSTLoginClient {
     public func ensureSession() async throws -> WUSTLoginResult {
-        try await run(kind: .check) { try await self.checkSession() }
+        try await run(kind: .check) { try await self.checkWithTransportRecovery() }
+    }
+
+    private func checkWithTransportRecovery() async throws -> WUSTLoginResult {
+        let generation = version
+        let transport = sessions.session
+        do {
+            return try await checkSession()
+        } catch {
+            try checkActive(generation)
+            guard try repairTransport(after: error, using: transport) else { throw error }
+            return try await checkSession()
+        }
     }
 
     func adoptUndergraduateWebSession(_ cookies: [HTTPCookie]) async throws -> WUSTLoginResult {
@@ -206,12 +223,15 @@ extension WUSTLoginClient {
         case .loginRequired: throw WUSTLoginClientError.notAuthenticated
         }
         try checkActive(expectedVersion)
+        let transport = sessions.session
         do {
-            let value = try await request(cookie, sessions.session)
+            let value = try await request(cookie, transport)
             try checkActive(expectedVersion)
             return value
         } catch {
             try checkActive(expectedVersion)
+            // Caller-provided operations may have side effects. Repair for the next call only.
+            _ = try? repairTransport(after: error, using: transport)
             if authenticationFailure(error) {
                 sessions.invalidateTeaching()
                 throw WUSTLoginClientError.notAuthenticated
@@ -242,12 +262,15 @@ extension WUSTLoginClient {
     ) async throws -> Value {
         let expectedVersion = version
         try checkActive(expectedVersion)
+        let transport = sessions.session
         do {
-            let value = try await request(sessions.session)
+            let value = try await request(transport)
             try checkActive(expectedVersion)
             return value
         } catch {
             try checkActive(expectedVersion)
+            // Caller-provided operations may have side effects. Repair for the next call only.
+            _ = try? repairTransport(after: error, using: transport)
             throw error
         }
     }

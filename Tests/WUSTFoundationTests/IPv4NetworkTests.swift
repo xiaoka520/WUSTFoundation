@@ -36,6 +36,22 @@ struct IPv4NetworkTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WUST_IPV4_PROBE"] == "1"))
+    func nextAnonymousReadUsesNewTunnelAfterListenerStops() async throws {
+        let client = try WUSTLoginClient(username: "synthetic")
+        let old = try #require(await client.ipv4Tunnel)
+        old.stop()
+        let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
+        await #expect(throws: URLError.self) {
+            try await client.withSiteSession { try await $0.data(from: url) }
+        }
+        let replacement = try #require(await client.ipv4Tunnel)
+        try #require(replacement !== old)
+        let (_, response) = try await client.withSiteSession { try await $0.data(from: url) }
+        #expect((response as? HTTPURLResponse)?.statusCode == 200)
+        #expect(replacement.connectionCount > 0)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WUST_IPV4_PROBE"] == "1"))
     func stoppedTunnelDoesNotFallBackToUnrestrictedNetworking() async throws {
         let tunnel = try IPv4Tunnel()
         let configuration = URLSessionConfiguration.ephemeral
