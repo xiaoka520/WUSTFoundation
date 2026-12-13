@@ -38,7 +38,16 @@ struct ZhihuishuLoginSheet: View {
 }
 ```
 
-可传入 `studentID:`、`password:` 作为原生输入框的初始值。
+可传入 `studentID:`、`password:` 作为原生输入框的初始值。iOS、iPadOS 和 macOS 的表单提供单独的「手动验证」按钮。传入 `manualOnly: true` 时，唯一的提交按钮会打开官方交互验证。传入 `lockStudentID: true` 时，学号只读，提交使用调用方指定的学号，空学号无法提交。密码仍可更正。两项默认均为 false。
+
+绑定当前学校账号时，切换账号应关闭旧表单，使用新账号重新创建视图，避免沿用密码和协议确认状态。
+
+```swift
+ZhihuishuLoginView(studentID: studentID, password: password,
+                   lockStudentID: true, manualOnly: true,
+                   onSignedIn: onSignedIn, onCancel: onCancel)
+    .id(studentID)
+```
 
 
 底层顺序是：核对官方学校列表中武汉科技大学的 ID → 按官方请求拦截器规则 AES-CBC/PKCS7 加密学号、密码、学校 ID 和验证结果 → `/zhsuser/login/code` → 按响应中的会话标识确认学校（如提供） → 使用响应中的一次性密码完成 passport SSO → `/zhsuser/login/isLogin`。只有最后一个接口明确返回 `rt: true` 才调用 `onSignedIn`。业务成功码是 `1`，HTTP 200 本身不代表成功。
