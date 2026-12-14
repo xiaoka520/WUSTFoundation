@@ -36,7 +36,11 @@ WeLearnAppleLoginView { result in
 
 ## 会话有效期
 
-两种方式均使用内存会话。保留返回的 client，使用 `isLoggedIn()` 检查状态，网络错误应单独处理。释放 client 或进程结束后没有持久化会话可供恢复。登录前观察到的 Apple 授权关联 Cookie 约 15 分钟，不能用于推算登录后的有效期。2026-12-14 的 macOS Apple 登录实测中，`.AspNet.Cookies` 和 `ASP.NET_SessionId` 均未设置客户端到期时间。只有 `area` 显示约 7 天，不能据此推断认证期限。服务端会话超时及续期规则仍未知。
+两种方式都使用独立的内存会话。登录成功后可调用 `let snapshot = try await client.sessionSnapshot()`，由宿主将 `WeLearnSessionSnapshot` 编码后按本机用户隔离存入 Keychain。快照含登录凭据，不应记录或同步。WF 不保存密码，也不负责落盘。
+
+下次打开时调用 `try await WeLearnClient.restoreSession(snapshot)`。WF 在新的临时会话中验证登录，成功时返回 client，Cookie 失效或服务端明确要求登录时返回 nil。网络或响应异常会抛错，应保留快照供重试。恢复或请求成功后可再次导出更新后的 Cookie。退出时宿主应同时删除快照并清理内存会话。
+
+登录前观察到的 Apple 授权关联 Cookie 约 15 分钟，不能用于推算登录后的有效期。2026-12-14 的 macOS Apple 登录实测中，`.AspNet.Cookies` 和 `ASP.NET_SessionId` 均未设置客户端到期时间。只有 `area` 显示约 7 天，不能据此推断认证期限。服务端会话超时及续期规则仍未知。
 
 ## 联调情况
 

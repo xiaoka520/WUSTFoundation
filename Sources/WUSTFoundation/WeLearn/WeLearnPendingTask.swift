@@ -45,9 +45,9 @@ extension WeLearnPendingTask {
         }
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else { throw WeLearnTaskError.invalidResponse }
+        if WeLearnClient.requiresLogin(http) { throw WeLearnLoginError.sessionNotConfirmed }
         switch http.statusCode {
         case 200: return data
-        case 301, 302, 303, 307, 308, 401: throw WeLearnLoginError.sessionNotConfirmed
         default: throw WeLearnLoginError.httpStatus(http.statusCode)
         }
     }
