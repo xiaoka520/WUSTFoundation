@@ -163,7 +163,11 @@ public struct WeLearnAppleLoginView {
                 decisionHandler(.cancel)
                 task = Task {
                     do {
-                        try await client.completeApple(url)
+                        // Only the SFLEP session travels with this login. Never import Apple credentials.
+                        let store = webView.configuration.websiteDataStore.httpCookieStore
+                        let sso = await store.allCookies().filter(WeLearnSessionSnapshot.Cookie.isSSO)
+                        try Task.checkCancellation()
+                        try await client.completeApple(url, ssoCookies: sso)
                         try Task.checkCancellation()
                         finish(.success(client))
                     } catch { finish(.failure(error)) }

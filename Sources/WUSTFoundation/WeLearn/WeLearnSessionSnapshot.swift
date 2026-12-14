@@ -22,8 +22,13 @@ public struct WeLearnSessionSnapshot: Codable, Sendable, Equatable {
             expires = cookie.expiresDate
         }
 
+        static func isSSO(_ cookie: HTTPCookie) -> Bool {
+            ["sso.sflep.com", ".sso.sflep.com", ".sflep.com"].contains(cookie.domain.lowercased())
+        }
+
         private static func allowed(_ domain: String) -> Bool {
-            ["welearn.sflep.com", ".welearn.sflep.com", ".sflep.com"].contains(domain.lowercased())
+            ["welearn.sflep.com", ".welearn.sflep.com", "sso.sflep.com", ".sso.sflep.com", ".sflep.com"]
+                .contains(domain.lowercased())
         }
 
         func makeCookie(now: Date) -> HTTPCookie? {

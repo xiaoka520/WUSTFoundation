@@ -32,19 +32,23 @@ WeLearnAppleLoginView { result in
 }
 ```
 
-该路径使用临时 WKWebView 加载外教社的 Apple 授权入口，不启动外部浏览器。Apple 授权结果由外教社处理。WF 只接收回到 WE Learn 的授权回调，校验 state 后在原生会话中完成登录检查。不会导入 Apple Cookie 或读取网页表单。Apple 登录成功后 `client.account` 为空，不能用它标识用户或将其与已有学校账号自动关联。
+该路径使用临时 WKWebView 加载外教社的 Apple 授权入口，不启动外部浏览器。Apple 授权结果由外教社处理。WF 校验返回 WE Learn 的授权回调和 state，在原生会话中确认登录成功后，仅导入本次临时 WebView 中属于外教社 SSO 或其共享父域的 Cookie。不会导入 Apple Cookie 或读取网页表单。Apple 登录成功后 `client.account` 为空，不能用它标识用户或将其与已有学校账号自动关联。
 
 ## 会话有效期
 
 两种方式都使用独立的内存会话。登录成功后可调用 `let snapshot = try await client.sessionSnapshot()`，由宿主将 `WeLearnSessionSnapshot` 编码后按本机用户隔离存入 Keychain。快照含登录凭据，不应记录或同步。WF 不保存密码，也不负责落盘。
 
-下次打开时调用 `try await WeLearnClient.restoreSession(snapshot)`。WF 在新的临时会话中验证登录，成功时返回 client，Cookie 失效或服务端明确要求登录时返回 nil。网络或响应异常会抛错，应保留快照供重试。恢复或请求成功后可再次导出更新后的 Cookie。退出时宿主应同时删除快照并清理内存会话。
+下次打开时调用 `try await WeLearnClient.restoreSession(snapshot)`。WF 先验证 WE Learn 会话。确认失效后，如果有外教社 SSO Cookie，就通过预登录入口静默重登一次，再验证结果。缺少可用凭据或需要交互登录时返回 nil。网络错误或未知响应会抛错，宿主应保留快照供重试。旧快照可以继续读取，缺少的 SSO 凭据需在下次登录后补齐。
+
+`pendingTasks()` 遇到登录跳转、异常正文或接口拒绝时会先检查会话。确认失效后才尝试一次 SSO 恢复，成功后重试任务查询一次。`isLoggedIn()` 仅检查当前 WE Learn 登录状态。以上流程不会提交密码或发起 Apple 交互授权。
+
+宿主应在恢复后和请求结束时重新导出快照，保存服务端更新的 Cookie。即使任务重试失败，前面的静默登录也可能已成功。退出时同时删除快照并清理内存会话。没有定时保活，也无法保证 SSO 自身会续期。
 
 登录前观察到的 Apple 授权关联 Cookie 约 15 分钟，不能用于推算登录后的有效期。2026-12-14 的 macOS Apple 登录实测中，`.AspNet.Cookies` 和 `ASP.NET_SessionId` 均未设置客户端到期时间。只有 `area` 显示约 7 天，不能据此推断认证期限。服务端会话超时及续期规则仍未知。
 
 ## 联调情况
 
-已确认未登录时的预登录跳转、授权参数及登录状态检查。登录表单、图形码与短信分支按外教社公开登录页实现。macOS 临时宿主已通过真实 Apple 授权、WE Learn 回调及 loginconfirm.aspx 登录状态检查。账号密码登录和 iOS Apple 授权仍待实测。未知回调或无法确认登录时会抛错，不回退到网页。
+已确认未登录时的预登录跳转、授权参数及登录状态检查。登录表单、图形码与短信分支按外教社公开登录页实现。macOS 临时宿主已通过真实 Apple 授权、WE Learn 回调及 loginconfirm.aspx 登录状态检查。macOS 临时宿主另行验证了 Apple 授权后仅保留外教社 SSO Cookie 即可在新会话中立即恢复登录，空会话对照需要登录。长期有效期、账号密码登录和 iOS Apple 授权仍待实测。未知回调或无法确认登录时会抛错，不回退到网页。
 
 ## 只读查询未完成任务
 
