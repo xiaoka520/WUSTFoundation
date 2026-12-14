@@ -5,6 +5,37 @@ import WebKit
 /// Present only after the user chooses Apple login. The host provides dismissal and retry.
 @MainActor
 public struct WeLearnAppleLoginView {
+    // This embedded client has no webcredentials association with Apple's relying party.
+    // Run in an isolated world, including the cross-origin Apple sign-in frame.
+    static let passkeyPresentation = #"""
+    (() => {
+        if (!["https://appleid.apple.com", "https://account.apple.com", "https://idmsa.apple.com"]
+                .includes(location.origin)) return;
+        const passkey = /^(?:通过通行密钥登录|使用通行密钥登录|透過通行密鑰登入|使用通行密鑰登入|sign in with (?:a )?passkey)$/i;
+        const versionNote = /^(?:需要|requires?\s+)\s*iOS\s*\d+.*macOS/i;
+        const hide = element => {
+            if (element.style.display !== "none") element.style.setProperty("display", "none", "important");
+        };
+        const update = () => {
+            for (const button of document.querySelectorAll("button, [role=button], #swp")) {
+                if (!button.matches("#swp, #sign-in-with-passkey") &&
+                    !passkey.test(button.textContent.trim()) &&
+                    !passkey.test((button.getAttribute("aria-label") || "").trim())) continue;
+                hide(button);
+                // The OS requirement may be next to the button or its wrapper.
+                for (const node of [button, button.parentElement]) {
+                    const note = node?.nextElementSibling;
+                    if (note && !note.querySelector("input,button,a,[role=button]") &&
+                        versionNote.test(note.textContent.trim())) hide(note);
+                }
+            }
+        };
+        update();
+        new MutationObserver(update).observe(document.documentElement,
+            {childList: true, subtree: true, characterData: true});
+    })();
+    """#
+
     private let completion: @MainActor (Result<WeLearnClient, Error>) -> Void
 
     public init(completion: @escaping @MainActor (Result<WeLearnClient, Error>) -> Void) {
@@ -28,6 +59,10 @@ public struct WeLearnAppleLoginView {
         fileprivate func makeView() -> WKWebView {
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = .nonPersistent()
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: WeLearnAppleLoginView.passkeyPresentation,
+                injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .defaultClient
+            ))
             let view = WKWebView(frame: .zero, configuration: configuration)
             view.uiDelegate = self
             view.navigationDelegate = self
