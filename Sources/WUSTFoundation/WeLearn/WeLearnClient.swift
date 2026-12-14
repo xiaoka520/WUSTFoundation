@@ -32,6 +32,7 @@ public actor WeLearnClient {
     private static let start = URL(string: "https://welearn.sflep.com/user/prelogin.aspx?loginret=https%3A%2F%2Fwelearn.sflep.com%2FUser%2Floginconfirm.aspx")!
     private let session: URLSession
     private var appleState: String?
+    private var authenticated = false
     private var busy = false
     private var returnURL: String?
     private var imageSign: String?
@@ -78,6 +79,7 @@ public actor WeLearnClient {
     }
 
     private func reset() async {
+        authenticated = false
         appleState = nil
         returnURL = nil
         imageSign = nil
@@ -179,13 +181,59 @@ public actor WeLearnClient {
         return try await confirmed()
     }
 
+    /// Export only after a successful login or restore. No extra network request.
+    public func sessionSnapshot() throws -> WeLearnSessionSnapshot {
+        try begin()
+        defer { busy = false }
+        guard authenticated else { throw WeLearnLoginError.invalidStep }
+        let cookies = (session.configuration.httpCookieStorage?.cookies ?? [])
+            .compactMap(WeLearnSessionSnapshot.Cookie.init)
+        guard !cookies.isEmpty else { throw WeLearnLoginError.invalidResponse }
+        return WeLearnSessionSnapshot(account: account, cookies: cookies)
+    }
+
+    /// Returns nil for expired sessions. Transport or unexpected responses throw.
+    public static func restoreSession(_ snapshot: WeLearnSessionSnapshot) async throws -> WeLearnClient? {
+        try await restoreSession(snapshot, protocols: [])
+    }
+
+    static func restoreSession(_ snapshot: WeLearnSessionSnapshot, protocols: [AnyClass]) async throws -> WeLearnClient? {
+        let candidate = WeLearnClient(loginName: snapshot.account, protocols: protocols)
+        return try await candidate.adopt(snapshot) ? candidate : nil
+    }
+
+    private func adopt(_ snapshot: WeLearnSessionSnapshot) async throws -> Bool {
+        try Task.checkCancellation()
+        let now = Date()
+        let cookies = snapshot.cookies.compactMap { $0.makeCookie(now: now) }
+        guard !cookies.isEmpty else { return false }
+        guard let storage = session.configuration.httpCookieStorage else { throw WeLearnLoginError.invalidResponse }
+        for cookie in cookies { storage.setCookie(cookie) }
+        return try await confirmed()
+    }
+
     private func confirmed() async throws -> Bool {
         let (data, response) = try await session.data(from: Self.confirm)
+        try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw WeLearnLoginError.invalidResponse }
-        if [301, 302, 303, 307, 308, 401].contains(http.statusCode) { return false }
+        if Self.requiresLogin(http) {
+            authenticated = false
+            return false
+        }
         guard http.statusCode == 200 else { throw WeLearnLoginError.httpStatus(http.statusCode) }
         let body = String(decoding: data, as: UTF8.self)
-        return body.contains(".login_success(")
+        guard body.contains(".login_success(") else { throw WeLearnLoginError.invalidResponse }
+        authenticated = true
+        return true
+    }
+
+    static func requiresLogin(_ http: HTTPURLResponse) -> Bool {
+        if http.statusCode == 401 { return true }
+        guard [301, 302, 303, 307, 308].contains(http.statusCode),
+              let location = http.value(forHTTPHeaderField: "Location"),
+              let url = URL(string: location, relativeTo: http.url)?.absoluteURL,
+              allowed(url) else { return false }
+        return url.host == sso.host || ["/user/prelogin.aspx", "/user/login.aspx"].contains(url.path.lowercased())
     }
 
     // WE Learn owns the PKCE verifier. Keep its session and the original nested query intact.

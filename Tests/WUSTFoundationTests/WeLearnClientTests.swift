@@ -3,6 +3,41 @@ import Testing
 @testable import WUSTFoundation
 
 struct WeLearnClientTests {
+    @Test(arguments: ["", "example@example.invalid"])
+    func restoreRoundTrip(account: String) async throws {
+        let cookie = try #require(HTTPCookie(properties: [
+            .name: ".AspNet.Cookies", .value: "sample", .domain: "welearn.sflep.com", .path: "/"
+        ]))
+        let saved = try #require(WeLearnSessionSnapshot.Cookie(cookie))
+        let snapshot = WeLearnSessionSnapshot(account: account, cookies: [saved])
+        let encoded = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(WeLearnSessionSnapshot.self, from: encoded)
+        let restored = try await WeLearnClient.restoreSession(decoded, protocols: [WeLearnFixture.self])
+        let client = try #require(restored)
+        #expect(client.account == account)
+        let exported = try await client.sessionSnapshot()
+        #expect(exported.cookies.first?.value == "sample")
+        try await client.clearSession()
+        await #expect(throws: WeLearnLoginError.invalidStep) { _ = try await client.sessionSnapshot() }
+    }
+
+    @Test func restoreRejectsInvalidCookiesAndDistinguishesFailures() async throws {
+        func snapshot(_ domain: String, expires: Date? = nil) throws -> WeLearnSessionSnapshot {
+            var props: [HTTPCookiePropertyKey: Any] = [.name: "fixture", .value: "1", .domain: domain, .path: "/"]
+            if let expires { props[.expires] = expires }
+            let cookie = try #require(HTTPCookie(properties: props))
+            return .init(account: "", cookies: [cookie].compactMap(WeLearnSessionSnapshot.Cookie.init))
+        }
+        #expect(try snapshot("welearn.sflep.com.example.org").cookies.isEmpty)
+        let expired = try snapshot("welearn.sflep.com", expires: .distantPast)
+        #expect(try await WeLearnClient.restoreSession(expired, protocols: [WeLearnFixture.self]) == nil)
+        let valid = try snapshot("welearn.sflep.com")
+        #expect(try await WeLearnClient.restoreSession(valid, protocols: [ExpiredFixture.self]) == nil)
+        await #expect(throws: URLError.self) {
+            _ = try await WeLearnClient.restoreSession(valid, protocols: [OfflineFixture.self])
+        }
+    }
+
     @Test func appleCallbackIsBoundToOneSession() async throws {
         let client = WeLearnClient(appleProtocols: [WeLearnFixture.self])
         let start = try await client.beginApple()
@@ -116,5 +151,26 @@ private final class WeLearnFixture: URLProtocol {
                                                              headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(response.utf8))
         client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private final class ExpiredFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 302, httpVersion: nil,
+                                       headerFields: ["Location": "/user/prelogin.aspx"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private final class OfflineFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
     }
 }
