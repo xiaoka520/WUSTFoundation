@@ -173,6 +173,19 @@ private final class InboxProtocol: URLProtocol, @unchecked Sendable {
 }
 
 extension ChaoxingInboxTests {
+    @Test func courseTitleBeatsCover() throws {
+        let link = "https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=1&amp;clazzid=2&amp;cpi=3"
+        let courses = try ChaoxingCourse.parse("""
+        <a href="\(link)"><img src="cover.jpg"><span>课程已结束</span></a>
+        <h3><a href="\(link)">跟我学写字</a></h3>
+        """)
+        #expect(courses.map(\.name) == ["跟我学写字"])
+        let data = Data(#"{"status":true,"data":[{"title":"期末考试","taskStatus":1}]}"#.utf8)
+        let exam = try #require(try courses.first?.tasks(data, icon: .exam).first)
+        #expect(exam.courseName == "跟我学写字")
+        #expect(exam.title == "期末考试")
+    }
+
     @Test func courseTaskGroups() async throws {
         let html = """
         <h3><a href="https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=1&amp;clazzid=2&amp;cpi=3">英语</a></h3>

@@ -70,9 +70,14 @@ struct ChaoxingCourse {
         let doc = try SwiftSoup.parse(html)
         var seen = Set<String>()
         var courses: [Self] = []
-        for link in try doc.select("a[href*=stucoursemiddle]") {
-            let name = try link.text()
-            guard !name.isEmpty else { continue }
+        // The cover links to the same class as the heading. Its overlay can
+        // contain a status instead of the course name. Prefer headings before deduplication.
+        let selector = "a[href*=stucoursemiddle]"
+        let titles = try doc.select("h3 " + selector).array()
+        let fallback = try doc.select(selector).filter { $0.parent()?.tagName() != "h3" }
+        for link in titles + fallback {
+            let name = try link.select("h3").first()?.text() ?? link.text()
+            guard !name.isEmpty, name != "课程已结束" else { continue }
             let href = try link.attr("href")
             guard let url = URL(string: href.hasPrefix("//") ? "https:" + href : href),
                   ChaoxingCourses.matches(url, base: ChaoxingCourses.middle) else {
