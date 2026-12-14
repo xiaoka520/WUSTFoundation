@@ -1,0 +1,338 @@
+import Foundation
+
+public enum WeLearnLoginStep: Sendable, Equatable {
+    case imageRequired
+    case smsRequired
+    case authenticated
+}
+
+public enum WeLearnLoginError: LocalizedError, Equatable, Sendable {
+    case invalidInput, busy, invalidStep, invalidResponse, sessionNotConfirmed
+    case rejected(Int), httpStatus(Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidInput: "请检查外教社邮箱或手机号、密码和验证码。"
+        case .busy: "WE Learn 正在处理上一次请求。"
+        case .invalidStep: "验证步骤已失效，请重新登录。"
+        case .invalidResponse: "外教社认证响应异常，请稍后重试。"
+        case .sessionNotConfirmed: "未能确认 WE Learn 登录状态，请重新登录。"
+        case .rejected(let code): "外教社未接受本次请求，请检查登录信息（\(code)）。"
+        case .httpStatus(let status): "WE Learn 请求失败（HTTP \(status)）。"
+        }
+    }
+}
+
+/// One account per ephemeral session. No school credentials, browser cookies or password storage.
+public actor WeLearnClient {
+    /// Empty for Apple authorization, which does not supply an SFLEP login name.
+    public nonisolated let account: String
+    private static let sso = URL(string: "https://sso.sflep.com/idsvr/")!
+    private static let confirm = URL(string: "https://welearn.sflep.com/User/loginconfirm.aspx")!
+    private static let start = URL(string: "https://welearn.sflep.com/user/prelogin.aspx?loginret=https%3A%2F%2Fwelearn.sflep.com%2FUser%2Floginconfirm.aspx")!
+    private let session: URLSession
+    private var appleState: String?
+    private var busy = false
+    private var returnURL: String?
+    private var imageSign: String?
+    private var smsToken: String?
+    private var failures = 0
+    private var needsImage = false
+
+    public init(account: String) throws {
+        try self.init(account: account, protocols: [])
+    }
+
+    init(account: String, protocols: [AnyClass]) throws {
+        let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !account.isEmpty else { throw WeLearnLoginError.invalidInput }
+        self.init(loginName: account, protocols: protocols)
+    }
+
+    init(appleProtocols: [AnyClass] = []) {
+        self.init(loginName: "", protocols: appleProtocols)
+    }
+
+    private init(loginName: String, protocols: [AnyClass]) {
+        self.account = loginName
+        let config = URLSessionConfiguration.ephemeral
+        if !protocols.isEmpty { config.protocolClasses = protocols }
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        session = URLSession(configuration: config, delegate: WeLearnRedirectPolicy(), delegateQueue: nil)
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    private func begin() throws {
+        try Task.checkCancellation()
+        guard !busy else { throw WeLearnLoginError.busy }
+        busy = true
+    }
+
+    public func clearSession() async throws {
+        try begin()
+        defer { busy = false }
+        await reset()
+        failures = 0
+    }
+
+    private func reset() async {
+        appleState = nil
+        returnURL = nil
+        imageSign = nil
+        smsToken = nil
+        needsImage = false
+        await session.reset()
+    }
+
+    /// Submit an SFLEP password. After imageRequired, load a fresh image and resubmit with its code.
+    public func login(password: String, imageCode: String? = nil) async throws -> WeLearnLoginStep {
+        try begin()
+        defer { busy = false }
+        guard !account.isEmpty, password.utf16.count >= 6 else { throw WeLearnLoginError.invalidInput }
+        var fields = ["account": account]
+        if let imageCode {
+            guard let imageSign, returnURL != nil else { throw WeLearnLoginError.invalidStep }
+            guard imageCode.range(of: "^[a-zA-Z0-9]{4}$", options: .regularExpression) != nil else {
+                throw WeLearnLoginError.invalidInput
+            }
+            fields["icode"] = imageCode
+            fields["sign"] = imageSign
+            self.imageSign = nil
+        } else if needsImage {
+            return .imageRequired
+        } else {
+            await reset()
+            returnURL = try await prepare()
+        }
+        let encoded = Self.encode(password, milliseconds: Int64(Date().timeIntervalSince1970 * 1000))
+        fields["pwd"] = encoded.password
+        fields["ts"] = String(encoded.timestamp)
+        fields["rturl"] = returnURL
+        let reply = try await post("login", fields)
+        if reply.code != 0 {
+            failures += 1
+            if reply.code == 100 || failures >= 3 || imageCode != nil {
+                needsImage = true
+                return .imageRequired
+            }
+            returnURL = nil
+            throw WeLearnLoginError.rejected(reply.code)
+        }
+        needsImage = false
+        failures = 0
+        return try await finish(reply)
+    }
+
+    public func loadCaptcha() async throws -> Data {
+        try begin()
+        defer { busy = false }
+        guard needsImage, returnURL != nil, smsToken == nil else { throw WeLearnLoginError.invalidStep }
+        imageSign = nil
+        var url = URLComponents(string: "https://sso.sflep.com/captcha")!
+        url.percentEncodedQuery = Self.form(["info": account, "c": "sso", "s": "l"])
+        guard let endpoint = url.url else { throw WeLearnLoginError.invalidInput }
+        let (data, _) = try await request(URLRequest(url: endpoint))
+        struct Captcha: Decodable { let image, sign: String }
+        guard let value = try? JSONDecoder().decode(Captcha.self, from: data),
+              !value.sign.isEmpty, value.image.hasPrefix("data:image/"),
+              let payload = value.image.components(separatedBy: ";base64,").last,
+              let bytes = Data(base64Encoded: payload), !bytes.isEmpty else {
+            throw WeLearnLoginError.invalidResponse
+        }
+        imageSign = value.sign
+        return bytes
+    }
+
+    /// Only call in response to an explicit user request.
+    public func sendSMS() async throws {
+        try begin()
+        defer { busy = false }
+        guard let smsToken else { throw WeLearnLoginError.invalidStep }
+        let result = try await post("LoginVerifyCode/Produce", ["account": account, "token": smsToken])
+        guard result.code == 0 else { throw WeLearnLoginError.rejected(result.code) }
+    }
+
+    public func verifySMS(code: String) async throws -> WeLearnLoginStep {
+        try begin()
+        defer { busy = false }
+        guard let smsToken else { throw WeLearnLoginError.invalidStep }
+        guard !code.isEmpty else { throw WeLearnLoginError.invalidInput }
+        let result = try await post("LoginVerifyCode/Consume", [
+            "account": account, "token": smsToken, "vcode": code
+        ])
+        guard result.code == 0 else { throw WeLearnLoginError.rejected(result.code) }
+        return try await finish(result)
+    }
+
+    /// Read only. Never starts tasks or changes course progress.
+    public func pendingTasks() async throws -> [WeLearnPendingTask] {
+        try begin()
+        defer { busy = false }
+        return try await WeLearnPendingTask.fetch(using: session)
+    }
+
+    public func isLoggedIn() async throws -> Bool {
+        try begin()
+        defer { busy = false }
+        return try await confirmed()
+    }
+
+    private func confirmed() async throws -> Bool {
+        let (data, response) = try await session.data(from: Self.confirm)
+        guard let http = response as? HTTPURLResponse else { throw WeLearnLoginError.invalidResponse }
+        if [301, 302, 303, 307, 308, 401].contains(http.statusCode) { return false }
+        guard http.statusCode == 200 else { throw WeLearnLoginError.httpStatus(http.statusCode) }
+        let body = String(decoding: data, as: UTF8.self)
+        return body.contains(".login_success(")
+    }
+
+    // WE Learn owns the PKCE verifier. Keep its session and the original nested query intact.
+    private func prepare() async throws -> String {
+        let (_, response) = try await request(URLRequest(url: Self.start))
+        guard let url = response.url, url.host == Self.sso.host,
+              ["/idsvr/transfer.html", "/idsvr/login.html"].contains(url.path),
+              let target = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "returnUrl" })?.value,
+              let callback = URLComponents(string: target), callback.host == nil, callback.scheme == nil,
+              callback.path == "/connect/authorize/callback",
+              let items = callback.queryItems,
+              items.filter({ $0.name == "client_id" }).map(\.value) == ["welearn_web"],
+              items.filter({ $0.name == "redirect_uri" }).map(\.value) == ["https://welearn.sflep.com/signin-sflep"],
+              items.contains(where: { $0.name == "state" && $0.value?.isEmpty == false }) else {
+            throw WeLearnLoginError.invalidResponse
+        }
+        return target
+    }
+
+    // Keep PKCE/session cookies in URLSession. Only the external authorization runs in WebKit.
+    func beginApple() async throws -> URL {
+        try begin()
+        defer { busy = false }
+        guard account.isEmpty else { throw WeLearnLoginError.invalidStep }
+        await reset()
+        let target = try await prepare()
+        let states = URLComponents(string: target)?.queryItems?.filter { $0.name == "state" }
+        guard states?.count == 1, let state = states?.first?.value,
+              let url = URL(string: "https://sso.sflep.com/idsvr/external/challenge?" +
+                            Self.form(["scheme": "Apple", "rturl": target])) else {
+            throw WeLearnLoginError.invalidResponse
+        }
+        appleState = state
+        return url
+    }
+
+    func completeApple(_ url: URL) async throws {
+        try begin()
+        defer { busy = false }
+        guard let state = appleState else { throw WeLearnLoginError.invalidStep }
+        appleState = nil
+        guard Self.allowed(url), url.host == Self.confirm.host, url.path == "/signin-sflep",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              items.filter({ $0.name == "state" }).map(\.value) == [state],
+              items.filter({ $0.name == "code" }).count == 1,
+              items.contains(where: { $0.name == "code" && $0.value?.isEmpty == false }),
+              !items.contains(where: { $0.name == "error" }) else {
+            throw WeLearnLoginError.invalidResponse
+        }
+        _ = try await request(URLRequest(url: url))
+        guard try await confirmed() else { throw WeLearnLoginError.sessionNotConfirmed }
+    }
+
+    private struct Reply: Decodable {
+        struct Check: Decodable { let vcToken: String? }
+        let code: Int
+        let extraCheck: Check?
+        let data: String?
+
+        enum CodingKeys: CodingKey { case code, extraCheck, data }
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            code = try values.decode(Int.self, forKey: .code)
+            extraCheck = try values.decodeIfPresent(Check.self, forKey: .extraCheck)
+            data = try? values.decode(String.self, forKey: .data)
+        }
+    }
+
+    private func post(_ path: String, _ fields: [String: String]) async throws -> Reply {
+        var req = URLRequest(url: Self.sso.appendingPathComponent("account/" + path))
+        req.httpMethod = "POST"
+        req.httpBody = Data(Self.form(fields).utf8)
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("https://sso.sflep.com", forHTTPHeaderField: "Origin")
+        req.setValue("https://sso.sflep.com/idsvr/login.html", forHTTPHeaderField: "Referer")
+        let (data, _) = try await request(req)
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
+            throw WeLearnLoginError.invalidResponse
+        }
+        return reply
+    }
+
+    private func finish(_ reply: Reply) async throws -> WeLearnLoginStep {
+        if let token = reply.extraCheck?.vcToken, !token.isEmpty {
+            smsToken = token
+            return .smsRequired
+        }
+        smsToken = nil
+        let expected = returnURL.flatMap { URLComponents(string: $0)?.queryItems }
+        returnURL = nil
+        guard let path = reply.data, !path.isEmpty,
+              let url = URL(string: path.hasPrefix("/connect/") ? "/idsvr" + path : path,
+                            relativeTo: Self.sso)?.absoluteURL,
+              Self.allowed(url), url.host == Self.sso.host,
+              url.path == "/idsvr/connect/authorize/callback",
+              let expected, URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == expected else {
+            throw WeLearnLoginError.invalidResponse
+        }
+        _ = try await request(URLRequest(url: url))
+        guard try await confirmed() else { throw WeLearnLoginError.sessionNotConfirmed }
+        return .authenticated
+    }
+
+    // Follow only GET redirects. Never forward form bodies or downgrade to HTTP.
+    private func request(_ initial: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var current = initial
+        for _ in 0..<10 {
+            let (data, response) = try await session.data(for: current)
+            guard let http = response as? HTTPURLResponse else { throw WeLearnLoginError.invalidResponse }
+            if http.statusCode == 200 { return (data, http) }
+            guard current.httpMethod == "GET", [301, 302, 303, 307, 308].contains(http.statusCode),
+                  let location = http.value(forHTTPHeaderField: "Location"),
+                  let next = URL(string: location, relativeTo: current.url)?.absoluteURL,
+                  Self.allowed(next) else { throw WeLearnLoginError.httpStatus(http.statusCode) }
+            current = URLRequest(url: next)
+        }
+        throw WeLearnLoginError.invalidResponse
+    }
+
+    static func allowed(_ url: URL) -> Bool {
+        url.scheme == "https" && (url.port ?? 443) == 443 && url.user == nil && url.password == nil
+            && (url.host == sso.host || url.host == confirm.host)
+    }
+
+    static func form(_ fields: [String: String]) -> String {
+        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        return fields.sorted { $0.key < $1.key }.map { key, value in
+            key + "=" + (value.addingPercentEncoding(withAllowedCharacters: safe) ?? "")
+        }.joined(separator: "&")
+    }
+
+    // SFLEP wire encoding, reversible. Only transmit over HTTPS.
+    static func encode(_ password: String, milliseconds: Int64) -> (password: String, timestamp: Int64) {
+        let checksum = password.utf8.reduce(UInt8(truncatingIfNeeded: milliseconds >> 16), ^)
+        let timestamp = milliseconds / 100 * 100 + Int64(checksum % 100)
+        let hex = password.utf8.map { String(format: "%02x", $0) }.joined()
+        return (Data("\(timestamp)*\(hex)".utf8).base64EncodedString(), timestamp)
+    }
+}
+
+private final class WeLearnRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
