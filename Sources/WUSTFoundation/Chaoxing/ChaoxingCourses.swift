@@ -67,35 +67,77 @@ struct ChaoxingCourses {
         let form = "courseType=1&courseFolderId=0&query=&pageHeader=-1&single=0&superstarClass=0&isFirefly=0"
         let data = try await read(directory, form: form).0
         let courses = try ChaoxingCourse.parse(String(decoding: data, as: UTF8.self))
-        var tasks: [ChaoxingCourseTask] = []
-        var missing: [ChaoxingCourseTasks.MissingList] = []
-        for course in courses {
-            for icon in ChaoxingCourseTask.Icon.allCases {
+        return try await Self.collect(courses) { course, icon in
+            let query = "?courseId=\(course.course)&classId=\(course.clazz)"
+            switch icon {
+            case .homework:
+                return try await homework(course)
+            case .exam:
+                let url = URL(string: Self.exam + query)!
+                return (try course.tasks(await read(url).0, icon: icon), false)
+            case .aiPractice:
+                let url = URL(string: Self.two + "/mooc2-ans/fanya3/s/activityList?courseId=\(course.course)&clazzId=\(course.clazz)&cpi=\(course.cpi)")!
+                return (try course.tasks(await read(url).0, icon: icon), false)
+            }
+        }
+    }
+
+    // Keep each class and source in its own slot. A retry replaces a partial
+    // snapshot instead of appending duplicate tasks or mixing same-named classes.
+    static func collect(
+        _ courses: [ChaoxingCourse],
+        load: (ChaoxingCourse, ChaoxingCourseTask.Icon) async throws -> (tasks: [ChaoxingCourseTask], incomplete: Bool)
+    ) async throws -> ChaoxingCourseTasks {
+        let lists = courses.flatMap { course in ChaoxingCourseTask.Icon.allCases.map { (course, $0) } }
+        var rows = Array(repeating: [ChaoxingCourseTask](), count: lists.count)
+        var missing: [Int: ChaoxingCourseTasks.MissingList] = [:]
+        var pending = Array(lists.indices)
+        for pass in 0...1 {
+            var retry: [Int] = []
+            for index in pending {
+                try Task.checkCancellation()
+                let (course, icon) = lists[index]
                 do {
-                    let query = "?courseId=\(course.course)&classId=\(course.clazz)"
-                    switch icon {
-                    case .homework:
-                        let page = try await homework(course)
-                        tasks += page.tasks
-                        if page.incomplete {
-                            missing.append(.init(courseName: course.name, icon: icon))
-                        }
-                    case .exam:
-                        let url = URL(string: Self.exam + query)!
-                        tasks += try course.tasks(await read(url).0, icon: icon)
-                    case .aiPractice:
-                        let url = URL(string: Self.two + "/mooc2-ans/fanya3/s/activityList?courseId=\(course.course)&clazzId=\(course.clazz)&cpi=\(course.cpi)")!
-                        tasks += try course.tasks(await read(url).0, icon: icon)
+                    let page = try await load(course, icon)
+                    if !page.incomplete || page.tasks.count >= rows[index].count {
+                        rows[index] = page.tasks
+                    }
+                    if page.incomplete {
+                        missing[index] = .init(courseName: course.name, icon: icon)
+                        retry.append(index)
+                    } else {
+                        missing[index] = nil
                     }
                 } catch ChaoxingInboxError.authenticationRequired {
                     throw ChaoxingInboxError.authenticationRequired
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch {
                     try Task.checkCancellation()
-                    missing.append(.init(courseName: course.name, icon: icon))
+                    missing[index] = .init(courseName: course.name, icon: icon)
+                    if shouldRetry(error) { retry.append(index) }
                 }
             }
+            guard pass == 0, !retry.isEmpty else { break }
+            try await Task.sleep(nanoseconds: 600_000_000)
+            pending = retry
         }
-        return ChaoxingCourseTasks(tasks, missing: missing)
+        try Task.checkCancellation()
+        return ChaoxingCourseTasks(rows.flatMap { $0 }, missing: lists.indices.compactMap { missing[$0] })
+    }
+
+    private static func shouldRetry(_ error: Error) -> Bool {
+        switch error {
+        case let error as URLError:
+            return [.timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
+                    .dnsLookupFailed, .notConnectedToInternet, .badServerResponse].contains(error.code)
+        case ChaoxingInboxError.unexpectedStatusCode(let status):
+            return [408, 500, 502, 503, 504].contains(status)
+        case ChaoxingInboxError.invalidResponse:
+            return true
+        default:
+            return (error as? CocoaError)?.code == .propertyListReadCorrupt
+        }
     }
 
     private func homework(_ course: ChaoxingCourse) async throws -> (tasks: [ChaoxingCourseTask], incomplete: Bool) {
