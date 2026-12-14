@@ -48,8 +48,27 @@ struct WeLearnClientTests {
             try await client.completeApple(URL(string: callback.absoluteString + "changed")!)
         }
         _ = try await client.beginApple()
-        try await client.completeApple(callback)
+        let cookies = ["sso.sflep.com", ".sflep.com", "appleid.apple.com", "sso.sflep.com.example.org"].compactMap {
+            HTTPCookie(properties: [.name: "fixture", .value: "sample", .domain: $0, .path: "/"])
+        }
+        try await client.completeApple(callback, ssoCookies: cookies)
+        let snapshot = try await client.sessionSnapshot()
+        #expect(Set(snapshot.cookies.map(\.domain)) == ["sso.sflep.com", ".sflep.com"])
         await #expect(throws: WeLearnLoginError.invalidStep) { try await client.completeApple(callback) }
+    }
+
+    @Test func renewOnRestoreAndDuringTaskFetch() async throws {
+        let cookie = try #require(HTTPCookie(properties: [
+            .name: "fixture", .value: "sample", .domain: "sso.sflep.com", .path: "/idsvr"
+        ]))
+        let saved = try #require(WeLearnSessionSnapshot.Cookie(cookie))
+        let snapshot = WeLearnSessionSnapshot(account: "", cookies: [saved])
+        let restored = try await WeLearnClient.restoreSession(snapshot, protocols: [RenewalFixture.self])
+        let client = try #require(restored)
+        #expect(try await client.pendingTasks().isEmpty)
+        #expect(try await client.sessionSnapshot().cookies.contains(saved))
+        // The next prelogin ends on the interactive sign-in page.
+        #expect(try await WeLearnClient.restoreSession(snapshot, protocols: [RenewalFixture.self]) == nil)
     }
 
     @Test func onlyUnfinishedTasks() async throws {
@@ -172,5 +191,42 @@ private final class OfflineFixture: URLProtocol {
     override func stopLoading() {}
     override func startLoading() {
         client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+}
+
+/// One sequential test owns this script. Each request must match the next step.
+private final class RenewalFixture: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var step = 0
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let index = Self.lock.withLock { Self.step += 1; return Self.step }
+        var url = request.url!
+        var status = 200
+        var body = ""
+        switch (index, url.path) {
+        case (1, "/User/loginconfirm.aspx"), (5, "/User/loginconfirm.aspx"), (9, "/User/loginconfirm.aspx"):
+            status = 401
+        case (2, "/user/prelogin.aspx"), (6, "/user/prelogin.aspx"):
+            body = "authorized"
+        case (3, "/User/loginconfirm.aspx"), (7, "/User/loginconfirm.aspx"):
+            body = "parent.login_success(0)"
+        case (4, "/ajax/authCourse.aspx"):
+            body = "<html>login</html>"
+        case (8, "/ajax/authCourse.aspx"):
+            body = #"{"ret":0,"clist":[]}"#
+        case (10, "/user/prelogin.aspx"):
+            url = URL(string: "https://sso.sflep.com/idsvr/login.html")!
+        default:
+            Issue.record("Unexpected renewal step \(index)")
+            status = 500
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

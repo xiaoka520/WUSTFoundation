@@ -172,7 +172,26 @@ public actor WeLearnClient {
     public func pendingTasks() async throws -> [WeLearnPendingTask] {
         try begin()
         defer { busy = false }
-        return try await WeLearnPendingTask.fetch(using: session)
+        do {
+            return try await WeLearnPendingTask.fetch(using: session)
+        } catch {
+            // Some expired AJAX sessions return a normal HTTP 200 with a login page.
+            switch error {
+            case WeLearnLoginError.sessionNotConfirmed, WeLearnTaskError.invalidResponse, WeLearnTaskError.rejected:
+                guard try await !confirmed() else {
+                    if error as? WeLearnLoginError == .sessionNotConfirmed { throw WeLearnTaskError.invalidResponse }
+                    throw error
+                }
+            default: throw error
+            }
+        }
+        guard try await renewViaSSO() else { throw WeLearnLoginError.sessionNotConfirmed }
+        do {
+            return try await WeLearnPendingTask.fetch(using: session)
+        } catch WeLearnLoginError.sessionNotConfirmed {
+            // A second task redirect alone cannot invalidate a just-verified login.
+            throw WeLearnTaskError.invalidResponse
+        }
     }
 
     public func isLoggedIn() async throws -> Bool {
@@ -209,6 +228,27 @@ public actor WeLearnClient {
         guard !cookies.isEmpty else { return false }
         guard let storage = session.configuration.httpCookieStorage else { throw WeLearnLoginError.invalidResponse }
         for cookie in cookies { storage.setCookie(cookie) }
+        if try await confirmed() { return true }
+        return try await renewViaSSO()
+    }
+
+    /// Start one fresh authorization through SFLEP. Never submit credentials or open Apple UI.
+    private func renewViaSSO() async throws -> Bool {
+        try Task.checkCancellation()
+        guard let storage = session.configuration.httpCookieStorage else { throw WeLearnLoginError.invalidResponse }
+        let cookies = storage.cookies ?? []
+        guard cookies.contains(where: WeLearnSessionSnapshot.Cookie.isSSO) else { return false }
+        for cookie in cookies where !WeLearnSessionSnapshot.Cookie.isSSO(cookie) {
+            storage.deleteCookie(cookie)
+        }
+        let (_, response) = try await request(URLRequest(url: Self.start))
+        guard let url = response.url, Self.allowed(url) else { throw WeLearnLoginError.invalidResponse }
+        if url.host == Self.sso.host {
+            guard ["/idsvr/transfer.html", "/idsvr/login.html"].contains(url.path.lowercased()) else {
+                throw WeLearnLoginError.invalidResponse
+            }
+            return false
+        }
         return try await confirmed()
     }
 
@@ -271,7 +311,7 @@ public actor WeLearnClient {
         return url
     }
 
-    func completeApple(_ url: URL) async throws {
+    func completeApple(_ url: URL, ssoCookies: [HTTPCookie] = []) async throws {
         try begin()
         defer { busy = false }
         guard let state = appleState else { throw WeLearnLoginError.invalidStep }
@@ -286,6 +326,10 @@ public actor WeLearnClient {
         }
         _ = try await request(URLRequest(url: url))
         guard try await confirmed() else { throw WeLearnLoginError.sessionNotConfirmed }
+        // Import only after this exact callback passed state and login verification.
+        for cookie in ssoCookies where WeLearnSessionSnapshot.Cookie.isSSO(cookie) {
+            session.configuration.httpCookieStorage?.setCookie(cookie)
+        }
     }
 
     private struct Reply: Decodable {
