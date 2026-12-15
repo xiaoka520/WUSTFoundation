@@ -41,6 +41,13 @@ public struct ChaoxingAssignmentResult: Sendable, Equatable {
 }
 
 extension WUSTLoginClient {
+    /// Follow only the WUST SSO entry. A login form triggers normal site renewal.
+    public func prepareChaoxingSession() async throws {
+        try await withSiteSession { session in
+            _ = try await ChaoxingInbox().send(URLRequest(url: ChaoxingInbox.entry), using: session)
+        }
+    }
+
     public func fetchChaoxingAssignmentNotices(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> [ChaoxingAssignmentNotice] {
