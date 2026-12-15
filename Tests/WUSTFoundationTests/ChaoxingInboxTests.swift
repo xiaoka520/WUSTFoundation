@@ -117,6 +117,13 @@ struct ChaoxingInboxTests {
         }
     }
 
+    @Test func prepareOnlyVisitsSSO() async throws {
+        let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: Self.configuration(), allowsIPv6: true)
+        InboxProtocol.reset(["login", "landing"])
+        await #expect(throws: ChaoxingInboxError.loginForm) { try await client.prepareChaoxingSession() }
+        try await client.prepareChaoxingSession()
+    }
+
     @Test func renewAndContinuePastExpiredPage() async throws {
         InboxProtocol.reset()
         let config = Self.configuration()
@@ -158,7 +165,7 @@ private final class InboxProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let (code, body) = Self.lock.withLock { Self.responses.isEmpty ? (500, "") : Self.responses.removeFirst() }
         let url = request.url!
-        if body == "login" {
+        if body == "login" || body == "landing" {
             #expect(url.absoluteString == "https://fysso.chaoxing.com/cassso/whkjdx")
         } else {
             #expect(url.absoluteString == "https://notice.chaoxing.com/pc/notice/getNoticeList")
