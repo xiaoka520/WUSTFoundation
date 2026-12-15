@@ -1,13 +1,24 @@
 import Foundation
 import ImageIO
 
-public enum StudentAvatarError: Error, Equatable, Sendable {
+public enum StudentAvatarError: Error, Equatable, Sendable, LocalizedError {
     case authenticationRequired
     case invalidResponse
     case unexpectedStatusCode(Int)
     case rejected(String)
     case imageTooLarge
     case invalidImage
+
+    public var errorDescription: String? {
+        switch self {
+        case .authenticationRequired: "读取头像需要有效的登录会话。"
+        case .invalidResponse: "头像服务返回的响应无效。"
+        case .unexpectedStatusCode(let status): "头像请求失败（HTTP \(status)）。"
+        case .rejected: "头像服务拒绝了请求。"
+        case .imageTooLarge: "头像图片超过大小限制。"
+        case .invalidImage: "无法识别头像图片格式。"
+        }
+    }
 }
 
 public struct StudentAvatarService: Sendable {

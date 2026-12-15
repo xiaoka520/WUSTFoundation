@@ -197,7 +197,7 @@ extension WUSTLoginClient {
 
     private func performManualAuthServerLogin(password: String, verification: ManualSliderCaptchaSession) async throws -> WUSTLoginResult {
         guard !password.isEmpty else { throw AuthServerLoginError.invalidInput }
-        guard authentication.pendingManualLogin?.id == verification.id else { throw WUSTLoginClientError.verificationNotPending }
+        guard authentication.pendingManualLogin?.id == verification.id else { throw WUSTLoginClientError.staleVerification }
         authentication.clearPendingReAuth()
         let expectedVersion = version
         // Keep the reference until completion so logout/switching modes can invalidate it immediately.
@@ -410,12 +410,12 @@ extension WUSTLoginClient {
     }
 
     private func performSendReAuth(id: UUID, method: AuthServerReAuthMethod) async throws -> WUSTLoginResult {
-        guard let pending = authentication.pendingReAuth, pending.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        guard let pending = authentication.pendingReAuth, pending.id == id else { throw WUSTLoginClientError.staleVerification }
         let expectedVersion = version
         if method == .otp { throw AuthServerReAuthError.methodNotSupported(.otp) }
         let sending = try await AuthServerReAuthService().send(method, for: pending.challenge, using: pending.session, sessionDiagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
-        guard var held = authentication.pendingReAuth, held.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        guard var held = authentication.pendingReAuth, held.id == id else { throw WUSTLoginClientError.staleVerification }
         held.lastSending = sending
         // The server has switched methods for the send (also on cooldown: a code already exists
         // and must be submitted with that method's `reAuthType`).
@@ -452,7 +452,7 @@ extension WUSTLoginClient {
         } catch AuthServerReAuthError.rejected(.invalidCode) {
             try checkActive(expectedVersion)
             // Wrong code: same challenge stays pending so the App can retry.
-            guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.verificationNotPending }
+            guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.staleVerification }
             throw AuthServerReAuthError.rejected(.invalidCode)
         } catch let failure as AuthServerReAuthError {
             // `.unauthorized` / `.challengeExpired`: the server forgot the challenge.
@@ -462,7 +462,7 @@ extension WUSTLoginClient {
         }
         try checkActive(expectedVersion)
         // Must still be the same pending challenge before and after business validation.
-        guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.staleVerification }
         switch outcome {
         case .rejected:
             throw AuthServerReAuthError.rejected(.invalidCode)

@@ -1,9 +1,16 @@
 import Foundation
 import SwiftSoup
 
-public enum StudentInfoParserError: Error, Equatable {
+public enum StudentInfoParserError: Error, Equatable, LocalizedError {
     case tableNotFound
     case fieldNotFound(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .tableNotFound: "未找到学籍信息表格。"
+        case .fieldNotFound(let field): "学籍信息缺少“\(field)”字段。"
+        }
+    }
 }
 
 public struct StudentInfoParser {

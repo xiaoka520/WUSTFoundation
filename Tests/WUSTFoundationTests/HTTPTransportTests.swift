@@ -67,7 +67,7 @@ struct HTTPTransportTests {
     @Test func passwordLoginRejectsOversizedForm() async {
         let session = session(headers: ["Content-Length": "12000001"])
         defer { session.invalidateAndCancel() }
-        await #expect(throws: AuthServerLoginError.invalidResponse) {
+        await #expect(throws: AuthServerLoginError.responseFailure(.responseTooLarge)) {
             try await AuthServerLoginService().prepare(
                 using: session, prepareAutomaticCaptcha: false, diagnostics: nil
             )
@@ -82,7 +82,7 @@ struct HTTPTransportTests {
         await #expect(throws: StudentAvatarError.imageTooLarge) {
             try await StudentAvatarService().fetchAvatar(using: oversized)
         }
-        await #expect(throws: PersonalCenterError.invalidResponse) {
+        await #expect(throws: PersonalCenterError.responseTooLarge) {
             try await PersonalCenterService().fetchNickname(using: oversized)
         }
         #expect(NetworkProtocol.state.count == 2)

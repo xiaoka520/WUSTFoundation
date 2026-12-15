@@ -179,7 +179,7 @@ struct PasskeyRegistrationTests {
         let server = RegistrationServer.shared
         server.reset { $0.configurationPaddingBytes = 8_000_001 }
         let flow = try registration(allowsRegistration: false)
-        await #expect(throws: PasskeyRegistrationError.invalidResponse) {
+        await #expect(throws: PasskeyRegistrationError.responseTooLarge) {
             try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
         }
         #expect(server.requests("queryAllDevices").isEmpty)
@@ -308,7 +308,7 @@ struct PasskeyRegistrationTests {
         let server = RegistrationServer.shared
         server.reset { $0.fullDevicePagesWithoutTarget = true; $0.listedDevice = "another-device" }
         let flow = try registration(allowsRegistration: false)
-        await #expect(throws: PasskeyRegistrationError.invalidResponse) {
+        await #expect(throws: PasskeyRegistrationError.devicePageLimitExceeded) {
             try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
         }
         #expect(server.requests("queryAllDevices").count == 20)
@@ -455,7 +455,7 @@ struct PasskeyRegistrationTests {
         server.reset { $0.needsVerification = false; $0.foreignRP = true }
         let record = RegistrationRecord()
         let foreign = try registration(record: record)
-        await #expect(throws: PasskeyRegistrationError.invalidResponse) {
+        await #expect(throws: PasskeyRegistrationError.invalidRelyingParty) {
             try await foreign.register(createCredential: { _ in try await record.create() })
         }
         #expect(await record.created == 0)

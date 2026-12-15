@@ -18,9 +18,11 @@ struct ZhihuishuCourseTests {
         collection.tasks = try rows.dropLast().compactMap { try $0.task(in: flipped, kind: .assignment) }
         let exam = try #require(try rows.last?.task(in: shared, kind: .exam))
         collection.tasks += [exam, exam]
-        collection.missing = [.tasks(flipped, .exam)]
+        collection.record(.tasks(flipped, .exam), ZhihuishuListFailure.noProgress)
         let result = try collection.result(now: Date(timeIntervalSince1970: 1797090743))
         #expect(!result.isComplete)
+        #expect(result.issues.first?.reason == .noProgress)
+        #expect(result.missingLists == [.tasks(flipped, .exam)])
         #expect(result.exams == [exam])
         #expect(exam.deadline == ISO8601DateFormatter().date(from: "2026-12-18T15:59:59Z"))
         #expect(result.assignments.map(\.title) == ["练习2", "练习10", "无截止"])

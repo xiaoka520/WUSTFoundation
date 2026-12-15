@@ -47,10 +47,17 @@ public struct AuthServerPasskeyAssertion: Sendable, CustomStringConvertible {
 
 public enum AuthServerPasskeyError: Error, Sendable, Equatable, LocalizedError {
     case invalidBinding, unavailable, invalidResponse, invalidAssertion
+    case responseTooLarge, unexpectedRedirect, invalidChallenge, invalidRelyingParty, invalidCredentialList
+
     public var errorDescription: String? {
         switch self {
         case .invalidBinding: "请提供学校已登记的通行密钥绑定标识。"
         case .unavailable: "学校未提供此通行密钥的登录挑战，请使用学校页面检查绑定。"
+        case .responseTooLarge: "通行密钥响应超过大小限制。"
+        case .unexpectedRedirect: "通行密钥请求跳转到了非预期地址。"
+        case .invalidChallenge: "通行密钥登录挑战缺失或格式无效。"
+        case .invalidRelyingParty: "通行密钥登录请求的域名无效或与学校不匹配。"
+        case .invalidCredentialList: "学校返回的可用通行密钥列表无效。"
         case .invalidResponse: "学校通行密钥响应不符合预期。"
         case .invalidAssertion: "通行密钥签名与本次学校登录挑战不匹配。"
         }
@@ -92,12 +99,10 @@ struct AuthServerPasskeyService {
                 delegate: AuthServerRedirectPolicy(authenticationHost: Self.host)
             ) { response in
                 let http = try AuthServerLoginService.http(response)
-                guard http.statusCode == 200, http.url == endpoint else {
-                    throw AuthServerPasskeyError.invalidResponse
-                }
+                guard http.url == endpoint else { throw AuthServerPasskeyError.unexpectedRedirect }
             }
         } catch HTTPError.responseTooLarge {
-            throw AuthServerPasskeyError.invalidResponse
+            throw AuthServerPasskeyError.responseTooLarge
         }
         let context = try Self.parseRequest(bytes)
         try Task.checkCancellation()
@@ -131,22 +136,22 @@ struct AuthServerPasskeyService {
         guard let id = request["requestId"] as? String, !id.isEmpty, id.utf8.count < 4096,
               let options = request["publicKeyCredentialRequestOptions"] as? [String: Any],
               let encoded = options["challenge"] as? String, let challenge = decode(encoded),
-              (16...1024).contains(challenge.count) else { throw AuthServerPasskeyError.invalidResponse }
+              (16...1024).contains(challenge.count) else { throw AuthServerPasskeyError.invalidChallenge }
         let rp: String
         if let value = options["rpId"] {
-            guard let string = value as? String else { throw AuthServerPasskeyError.invalidResponse }
+            guard let string = value as? String else { throw AuthServerPasskeyError.invalidRelyingParty }
             rp = string
         } else { rp = host }
-        guard [host, "wust.edu.cn"].contains(rp) else { throw AuthServerPasskeyError.invalidResponse }
+        guard [host, "wust.edu.cn"].contains(rp) else { throw AuthServerPasskeyError.invalidRelyingParty }
         var allowed: [Data] = []
         if let value = options["allowCredentials"] {
             guard let entries = value as? [[String: Any]], entries.count <= 100 else {
-                throw AuthServerPasskeyError.invalidResponse
+                throw AuthServerPasskeyError.invalidCredentialList
             }
             for entry in entries {
                 guard entry["type"] as? String == "public-key", let encoded = entry["id"] as? String,
                       let id = decode(encoded), !id.isEmpty, id.count <= 4096 else {
-                    throw AuthServerPasskeyError.invalidResponse
+                    throw AuthServerPasskeyError.invalidCredentialList
                 }
                 allowed.append(id)
             }

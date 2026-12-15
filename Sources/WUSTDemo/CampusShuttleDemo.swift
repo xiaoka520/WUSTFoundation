@@ -22,13 +22,7 @@ enum CampusShuttleDemo {
     }
 
     static func errorMessage(for error: CampusShuttleError) -> String {
-        switch error {
-        case .authenticationRequired: return "门户未接受当前登录会话，无法读取校车时刻表。"
-        case .unexpectedStatusCode(let code): return "门户校车查询失败（HTTP \(code)）。"
-        case .rejected(let code): return "门户拒绝校车查询（业务码 \(code)）。"
-        case .invalidResponse: return "门户校车接口响应无效。"
-        case .invalidSchedule: return "门户校车表格格式无法识别。"
-        }
+        return error.localizedDescription
     }
 
     private static func log(_ message: String) {

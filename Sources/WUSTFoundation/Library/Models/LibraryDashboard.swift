@@ -68,18 +68,18 @@ public struct LibraryPage<Item: Codable & Hashable & Sendable>: Codable, Hashabl
 /// One paging interpretation for every list endpoint. The library serves two shapes:
 /// a full paging object, or a bare array that is already the complete result. Anything
 /// else is refused rather than guessed at, so a page that claims to be another page, or
-/// carries broken paging fields, surfaces as `invalidPayload` instead of wrong numbers.
+/// carries broken paging fields, surfaces as `payloadFailure` instead of wrong numbers.
 struct LibraryPageParser: Sendable {
     func parse(_ payload: LibraryJSONValue, requestedPage: Int, requestedSize: Int) throws -> LibraryPage<LibraryJSONValue> {
         guard requestedPage >= 1, requestedSize >= 1 else { throw LibraryError.invalidPagination }
         switch payload {
         case .array(let items):
             // No paging envelope: the server returned everything there is.
-            guard requestedPage == 1 else { throw LibraryError.invalidPayload }
+            guard requestedPage == 1 else { throw LibraryError.payloadFailure(.pageMismatch) }
             return LibraryPage(currentPage: 1, pageSize: max(requestedSize, items.count),
                                totalPages: items.isEmpty ? 0 : 1, totalItems: items.count, items: items)
         case .object(let fields):
-            guard case .array(let items)? = fields["items"] else { throw LibraryError.invalidPayload }
+            guard case .array(let items)? = fields["items"] else { throw LibraryError.payloadFailure(.invalidList) }
             // An envelope with no paging fields is an unpaged object carrying its list: nothing to verify.
             let keys = ["currentPage", "pageSize", "totalPage", "total"]
             guard keys.contains(where: { fields[$0] != nil }) else {
@@ -89,27 +89,27 @@ struct LibraryPageParser: Sendable {
             guard let currentPage = try field(fields, "currentPage", minimum: 1),
                   let pageSize = try field(fields, "pageSize", minimum: 1),
                   let totalPages = try field(fields, "totalPage", minimum: 0),
-                  let total = try field(fields, "total", minimum: 0) else { throw LibraryError.invalidPayload }
-            guard currentPage == requestedPage, pageSize == requestedSize else { throw LibraryError.invalidPayload }
+                  let total = try field(fields, "total", minimum: 0) else { throw LibraryError.payloadFailure(.invalidPageFields) }
+            guard currentPage == requestedPage, pageSize == requestedSize else { throw LibraryError.payloadFailure(.pageMismatch) }
             let fullPages = total / pageSize
             let remainder = total % pageSize
             let pageCount = fullPages + (remainder == 0 ? 0 : 1)
             guard totalPages == pageCount || (total == 0 && totalPages == 1) else {
-                throw LibraryError.invalidPayload
+                throw LibraryError.payloadFailure(.inconsistentPageCount)
             }
             let expectedCount = currentPage <= fullPages ? pageSize : (currentPage == pageCount ? remainder : 0)
-            guard items.count == expectedCount else { throw LibraryError.invalidPayload }
+            guard items.count == expectedCount else { throw LibraryError.payloadFailure(.inconsistentItemCount) }
             return LibraryPage(currentPage: currentPage, pageSize: pageSize,
                                totalPages: totalPages, totalItems: total, items: items)
         default:
-            throw LibraryError.invalidPayload
+            throw LibraryError.payloadFailure(.invalidList)
         }
     }
 
     /// A present-but-malformed field is a corrupted payload, not a missing one.
     private func field(_ fields: [String: LibraryJSONValue], _ key: String, minimum: Int) throws -> Int? {
         guard let value = fields[key] else { return nil }
-        guard let number = value.integerValue, number >= minimum else { throw LibraryError.invalidPayload }
+        guard let number = value.integerValue, number >= minimum else { throw LibraryError.payloadFailure(.invalidPageFields) }
         return number
     }
 }

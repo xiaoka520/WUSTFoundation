@@ -184,9 +184,7 @@ public struct AuthServerReAuthService: Sendable {
     /// Parses the reAuth page. Fails closed: a page without `reAuthParams`, a usable service or a
     /// user id is `invalidForm`, never a half-usable challenge.
     public static func challenge(from data: Data, url: URL) throws -> AuthServerReAuthChallenge {
-        guard data.count < 12_000_000, let html = String(data: data, encoding: .utf8) else {
-            throw AuthServerLoginError.invalidResponse
-        }
+        let html = try AuthServerLoginService.decodePage(data)
         let page = try AuthServerReAuthPageParser.parse(html: html)
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let queryService = query.first { $0.name == "service" }?.value
@@ -309,7 +307,7 @@ public struct AuthServerReAuthService: Sendable {
               (http.url?.port ?? 443) == 443,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AuthServerLoginError.invalidResponse }
         let text = (object["systemTime"] as? String) ?? ((object["data"] as? [String: Any])?["systemTime"] as? String)
-        guard let serverTime = Self.parseServerTime(text, now: finished) else { throw AuthServerLoginError.invalidResponse }
+        guard let serverTime = Self.parseServerTime(text, now: finished) else { throw AuthServerLoginError.responseFailure(.invalidServerTime) }
         return (serverTime, started.addingTimeInterval(finished.timeIntervalSince(started) / 2))
     }
 
@@ -346,10 +344,10 @@ public struct AuthServerReAuthService: Sendable {
             delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         let http = try AuthServerLoginService.http(response)
         guard http.url?.host == Self.host, http.url?.path == Self.switchPath else {
-            throw AuthServerLoginError.invalidResponse
+            throw AuthServerLoginError.responseFailure(.invalidMethodResponse)
         }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let code = object["code"] else {
-            throw AuthServerLoginError.invalidResponse
+            throw AuthServerLoginError.responseFailure(.invalidMethodResponse)
         }
         let codeText = (code as? NSNumber).map { "\($0)" } ?? (code as? String)
         guard codeText == "1" else {
@@ -437,8 +435,7 @@ public struct AuthServerReAuthService: Sendable {
             guard let httpStatus else { throw AuthServerLoginError.invalidResponse }
             return try Self.parseOTPBindingSendResponse(data, httpStatus: httpStatus)
         } catch HTTPError.responseTooLarge {
-            guard let httpStatus else { throw AuthServerLoginError.invalidResponse }
-            throw OTPBindingError.malformedResponse(httpStatus: httpStatus)
+            throw AuthServerLoginError.responseFailure(.responseTooLarge)
         }
     }
 

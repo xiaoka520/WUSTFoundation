@@ -17,7 +17,7 @@ struct ChaoxingRecoveryTests {
             if !first { retries += 1 }
             let count = index == 1 ? (icon == .aiPractice ? 10 : icon == .homework ? 9 : 0) : 0
             return ((0..<count).map { ChaoxingCourseTask(courseName: course.name, title: String($0),
-                icon: icon, deadline: nil, remainingText: nil) }, false)
+                icon: icon, deadline: nil, remainingText: nil) }, nil)
         }
         #expect(retries == 11)
         #expect(result.missingLists.isEmpty)
@@ -35,7 +35,7 @@ struct ChaoxingRecoveryTests {
             if key == "1exam", calls[key] == 1 { throw URLError(.timedOut) }
             if key == "2exam" { throw ChaoxingInboxError.unexpectedStatusCode(403) }
             if key == "2homework", calls[key] == 2 { throw URLError(.networkConnectionLost) }
-            return ([task], icon == .homework && calls[key] == 1)
+            return ([task], icon == .homework && calls[key] == 1 ? .invalidPagination : nil)
         }
         #expect(calls == ["1exam": 2, "1homework": 2, "1aiPractice": 1, "2exam": 1, "2homework": 2, "2aiPractice": 1])
         #expect(result.exams.map(\.title) == ["1exam"])

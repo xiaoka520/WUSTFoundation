@@ -8,8 +8,16 @@ import UIKit
 #endif
 import ImageIO
 
-public enum ZhihuishuAutomaticCaptchaError: Error, Sendable {
+public enum ZhihuishuAutomaticCaptchaError: Error, Sendable, LocalizedError {
     case unavailable, invalidChallenge, timedOut
+
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable: "智慧树验证组件不可用。"
+        case .invalidChallenge: "智慧树验证码数据无效。"
+        case .timedOut: "等待智慧树验证码超时。"
+        }
+    }
 }
 
 /// Experimental single-challenge runner. No credentials enter the WebView.

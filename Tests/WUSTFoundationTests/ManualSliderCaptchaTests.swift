@@ -86,7 +86,7 @@ struct ManualSliderCaptchaTests {
         let old = try await client.prepareManualAuthServerLogin()
         let next = try await client.prepareManualAuthServerLogin()
         await #expect(throws: CancellationError.self) { _ = try await old.webConfiguration() }
-        await #expect(throws: WUSTLoginClientError.verificationNotPending) { _ = try await client.loginWithManualAuthServer(password: "x", verification: old) }
+        await #expect(throws: WUSTLoginClientError.staleVerification) { _ = try await client.loginWithManualAuthServer(password: "x", verification: old) }
         _ = try await next.webConfiguration()
         try await client.logout()
         await #expect(throws: CancellationError.self) { _ = try await next.webConfiguration() }

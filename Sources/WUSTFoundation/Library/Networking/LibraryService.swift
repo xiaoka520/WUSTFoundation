@@ -26,7 +26,7 @@ public struct LibraryService: Sendable {
         let request = try LibraryRequestFactory().makeStatisticsRequest(cookie: cookie)
         let payload = try await fetchPayload(request, using: session)
         let fields = try record(from: payload)
-        guard let loans = fields["loanCount"]?.integerValue, loans >= 0 else { throw LibraryError.invalidPayload }
+        guard let loans = fields["loanCount"]?.integerValue, loans >= 0 else { throw LibraryError.payloadFailure(.invalidStatistics) }
         return LibraryStatistics(fields: fields)
     }
 
@@ -73,7 +73,7 @@ public struct LibraryService: Sendable {
     public func fetchBooklists(cookie: String, using session: URLSession) async throws -> [LibraryBooklist] {
         let request = try LibraryRequestFactory().makeBooklistsRequest(cookie: cookie)
         let payload = try await fetchPayload(request, using: session)
-        guard case .array(let items) = payload else { throw LibraryError.invalidPayload }
+        guard case .array(let items) = payload else { throw LibraryError.payloadFailure(.invalidBooklists) }
         return try items.map { try LibraryBooklist(fields: record(from: $0)) }
     }
 
@@ -142,21 +142,21 @@ public struct LibraryService: Sendable {
         do {
             json = try JSONDecoder().decode(LibraryJSONValue.self, from: data)
         } catch {
-            throw LibraryError.invalidPayload
+            throw LibraryError.payloadFailure(.invalidJSON)
         }
         guard case .object(let root) = json else { return json }
         if let value = root["code"] {
-            guard let code = value.integerValue else { throw LibraryError.invalidPayload }
+            guard let code = value.integerValue else { throw LibraryError.payloadFailure(.invalidCode) }
             if code == 401 || code == 302 { throw LibraryError.authenticationRequired }
             guard code == 0 || code == 200 else { throw LibraryError.serviceRejected(code) }
-            guard let payload = root["data"] else { throw LibraryError.invalidPayload }
+            guard let payload = root["data"] else { throw LibraryError.payloadFailure(.missingData) }
             return payload
         }
         return root["data"] ?? json
     }
 
     private func record(from value: LibraryJSONValue) throws -> LibraryRecord {
-        guard case .object(let fields) = value else { throw LibraryError.invalidPayload }
+        guard case .object(let fields) = value else { throw LibraryError.payloadFailure(.invalidRecord) }
         return fields
     }
 
@@ -164,7 +164,7 @@ public struct LibraryService: Sendable {
         do {
             return try JSONDecoder().decode(LibraryLoan.self, from: JSONEncoder().encode(fields))
         } catch {
-            throw LibraryError.invalidPayload
+            throw LibraryError.payloadFailure(.invalidLoan)
         }
     }
 

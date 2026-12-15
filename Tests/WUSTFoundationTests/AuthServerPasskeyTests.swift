@@ -49,7 +49,7 @@ struct AuthServerPasskeyTests {
                 try AuthServerPasskeyService.validate(invalid, for: request)
             }
         }
-        #expect(throws: AuthServerPasskeyError.invalidResponse) { try context(rp: "example.com") }
+        #expect(throws: AuthServerPasskeyError.invalidRelyingParty) { try context(rp: "example.com") }
     }
 
     @Test func buildsOfficialFidoFormWithoutPassword() throws {
