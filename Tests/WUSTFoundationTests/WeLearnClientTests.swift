@@ -74,7 +74,7 @@ struct WeLearnClientTests {
     @Test func onlyUnfinishedTasks() async throws {
         let client = WeLearnClient(appleProtocols: [WeLearnFixture.self])
         let tasks = try await client.pendingTasks()
-        #expect(tasks.map(\.id) == ["11:123"])
+        #expect(tasks.map(\.id) == ["11:123", "13:123"])
         #expect(tasks.first?.deadline == ISO8601DateFormatter().date(from: "2026-12-24T02:56:00Z"))
     }
 
@@ -120,10 +120,11 @@ private final class WeLearnFixture: URLProtocol {
         switch url.path {
         case "/ajax/authCourse.aspx":
             #expect(request.value(forHTTPHeaderField: "X-Requested-With") == "XMLHttpRequest")
-            response = #"{"ret":0,"clist":[{"cid":11,"name":"English","taskcount":1},{"cid":12,"taskcount":0}]}"#
+            response = #"{"ret":0,"clist":[{"cid":11,"name":"English","taskcount":1},{"cid":12,"taskcount":0},{"cid":13,"name":"Writing","taskcount":1}]}"#
         case "/student/course_info.aspx":
-            #expect(url.query == "cid=11")
-            response = "action=gettasklist&cid=11&classid=22&uid=33&s="
+            let query = url.query ?? ""
+            #expect(["cid=11", "cid=13"].contains(query))
+            response = "action=gettasklist&\(query)&classid=22&uid=33&s="
         case "/ajax/task.aspx":
             #expect(url.query?.contains("classid=22&uid=33&s=20&pi=0") == true)
             response = #"""

@@ -6,7 +6,7 @@ import OSLog
 extension ZhihuishuClient {
     /// Reads the two enrolled course directories and their pending work and exams.
     public func fetchCourseTasks() async throws -> ZhihuishuCourseTasks {
-        try await withAuthenticatedSession { session in
+        try await withCourseSession { session in
             try await ZHSCourseReader().read(using: session)
         }
     }
@@ -15,7 +15,13 @@ extension ZhihuishuClient {
 @MainActor
 private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegate {
     typealias Page = ZHSCoursePage
-    private let store = WKWebsiteDataStore.nonPersistent()
+    private let store: WKWebsiteDataStore
+
+    init(store: WKWebsiteDataStore = .nonPersistent()) {
+        self.store = store
+        super.init()
+    }
+
     private var sharedURL: URL?
     private weak var sharedView: WKWebView?
     private var sharedDestination: URL?
@@ -49,96 +55,169 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
             await store.httpCookieStore.setCookie(cookie)
         }
         let directory = makeView(Page.directory)
-        defer { directory.stopLoading() }
+        var retryView: WKWebView?
+        defer {
+            directory.stopLoading()
+            retryView?.stopLoading()
+        }
+        var sharedMenu = directory
+        var shared = try await readDirectory(.shared, in: directory)
+        var flipped = try await readDirectory(.flipped, in: directory)
+        let bothFailed = !shared.issues.isEmpty && !flipped.issues.isEmpty
+        // Preserve the original failure path when neither directory yielded any courses.
+        if bothFailed && shared.courses.isEmpty && flipped.courses.isEmpty {
+            return try ZHSTaskCollection(issues: shared.issues + flipped.issues).result()
+        }
+        if !shared.issues.isEmpty || !flipped.issues.isEmpty {
+            // The official page requests both directories. Only consume failed
+            // sections again, before opening any task lists.
+            let fresh = makeView(Page.directory)
+            retryView = fresh
+            if !shared.issues.isEmpty {
+                let retry = try await readDirectory(.shared, in: fresh)
+                if retry.issues.isEmpty || retry.courses.count > shared.courses.count {
+                    shared = retry
+                    sharedMenu = fresh
+                }
+            }
+            if !flipped.issues.isEmpty {
+                let retry = try await readDirectory(.flipped, in: fresh)
+                if retry.issues.isEmpty || retry.courses.count > flipped.courses.count {
+                    flipped = retry
+                }
+            }
+        }
+        var result = ZHSTaskCollection(courses: shared.courses + flipped.courses,
+                                       issues: shared.issues + flipped.issues)
+        if sharedMenu === directory { retryView?.stopLoading(); retryView = nil }
+        else { directory.stopLoading() }
+        try await readCourses(in: sharedMenu, into: &result)
+        return try result.result()
+    }
+
+    private func readDirectory(_ kind: ZhihuishuCourse.Kind, in view: WKWebView) async throws -> ZHSTaskCollection {
+        let key: Page.List = kind == .shared ? .shared : .flipped
+        var section = ZHSTaskCollection()
+        do {
+            try await pages(key, in: view) { row in
+                section.courses.append(try row.directoryEntry(kind))
+            }
+        } catch {
+            try Task.checkCancellation()
+            report(key, error)
+            section.record(.directory(kind), error)
+        }
+        return section
+    }
+
+    private func readCourses(in directory: WKWebView, into result: inout ZHSTaskCollection) async throws {
+        let courses = result.courses
+        var sections = Array(repeating: ZHSTaskCollection(), count: courses.count)
+        try await withThrowingTaskGroup(of: (Int, ZHSTaskCollection).self) { group in
+            var inFlight = 0
+            for (index, course) in courses.enumerated() {
+                if inFlight == 2, let (slot, section) = try await group.next() {
+                    sections[slot] = section
+                    inFlight -= 1
+                }
+                try Task.checkCancellation()
+                let url: URL
+                do {
+                    if let batch = course.recruitID {
+                        pageNumber = 1
+                        stage = .sharedMenu
+                        sharedURL = nil
+                        try await click(Page.openShared, ["batch": batch], in: directory)
+                        stage = .sharedDestination
+                        url = try await waitFor {
+                            if let sharedURL = self.sharedURL { return sharedURL }
+                            let value = try await directory.evaluateJavaScript("window.wfSharedListURL || ''")
+                            guard let raw = value as? String, raw.hasPrefix(Page.shared + "#/webExamList?recruitId="),
+                                  let target = URL(string: raw) else { return nil }
+                            return target
+                        }
+                    } else {
+                        guard let link = URL(string: Page.flipped + "?courseId=" + course.courseID) else {
+                            throw ListFailure.invalidCourse
+                        }
+                        url = link
+                    }
+                } catch {
+                    try Task.checkCancellation()
+                    report(course.kind == .shared ? .shared : .flipped, error)
+                    sections[index].record(.tasks(course, .assignment), error)
+                    sections[index].record(.tasks(course, .exam), error)
+                    continue
+                }
+                // Only the directory owns the popup destination. Each list page
+                // has its own navigation delegate, login state and pagination.
+                let reader = ZHSCourseReader(store: store)
+                group.addTask {
+                    (index, try await reader.readCourse(course, at: url))
+                }
+                inFlight += 1
+            }
+            for try await (index, section) in group { sections[index] = section }
+        }
+        try Task.checkCancellation()
+        for section in sections {
+            result.tasks += section.tasks
+            result.issues += section.issues
+        }
+    }
+
+    private func readCourse(_ course: ZhihuishuCourse, at url: URL) async throws -> ZHSTaskCollection {
+        try Task.checkCancellation()
         var result = ZHSTaskCollection()
-        for kind in [ZhihuishuCourse.Kind.shared, .flipped] {
-            let key: Page.List = kind == .shared ? .shared : .flipped
+        var view = makeView(url)
+        defer { view.stopLoading() }
+        var available = 3
+        if course.kind == .shared {
+            stage = .pendingTab
+            pageNumber = 1
             do {
-                try await pages(key, in: directory) { row in
-                    let entry = try row.directoryEntry(kind)
-                    result.courses.append(entry)
+                available = try await pendingLists(in: view)
+            } catch {
+                try Task.checkCancellation()
+                report(.shared, error)
+                result.record(.tasks(course, .assignment), error)
+                result.record(.tasks(course, .exam), error)
+                return result
+            }
+        }
+        for kind in [ZhihuishuCourseTask.Kind.assignment, .exam] {
+            pageNumber = 1
+            let key: Page.List = course.kind == .shared
+                ? (kind == .exam ? .sharedExam : .sharedWork)
+                : (kind == .exam ? .exam : .work)
+            do {
+                if course.kind == .shared {
+                    stage = .response
+                    guard (available & (kind == .exam ? 2 : 1)) != 0 else { throw ListFailure.noListResponse }
+                } else if kind == .exam {
+                    stage = .examTab
+                    // The flip page shares its currentPage between the two tabs.
+                    if try await view.evaluateJavaScript("!!document.querySelector('.ant-pagination')") as? Bool == true {
+                        view.stopLoading()
+                        view = makeView(url)
+                    }
+                    try await click(Page.advance, ["action":"examTab"], in: view)
+                }
+                try await pages(key, in: view) { row in
+                    if let task = try row.task(in: course, kind: kind) { result.tasks.append(task) }
                 }
             } catch {
                 try Task.checkCancellation()
                 report(key, error)
-                result.record(.directory(kind), error)
+                result.record(.tasks(course, kind), error)
             }
         }
-        for course in result.courses {
-            try Task.checkCancellation()
-            let url: URL
-            do {
-                if let batch = course.recruitID {
-                    pageNumber = 1
-                    stage = .sharedMenu
-                    sharedURL = nil
-                    try await click(Page.openShared, ["batch": batch], in: directory)
-                    stage = .sharedDestination
-                    url = try await waitFor {
-                        if let sharedURL = self.sharedURL { return sharedURL }
-                        let value = try await directory.evaluateJavaScript("window.wfSharedListURL || ''")
-                        guard let raw = value as? String, raw.hasPrefix(Page.shared + "#/webExamList?recruitId="),
-                              let target = URL(string: raw) else { return nil }
-                        return target
-                    }
-                } else {
-                    guard let link = URL(string: Page.flipped + "?courseId=" + course.courseID) else {
-                        throw ListFailure.invalidCourse
-                    }
-                    url = link
-                }
-            } catch {
-                try Task.checkCancellation()
-                report(course.kind == .shared ? .shared : .flipped, error)
-                result.record(.tasks(course, .assignment), error)
-                result.record(.tasks(course, .exam), error)
-                continue
-            }
-            var view = makeView(url)
-            defer { view.stopLoading() }
-            var available = 3
-            if course.kind == .shared {
-                stage = .pendingTab
-                pageNumber = 1
-                do {
-                    available = try await pendingLists(in: view)
-                } catch {
-                    try Task.checkCancellation()
-                    report(.shared, error)
-                    result.record(.tasks(course, .assignment), error)
-                    result.record(.tasks(course, .exam), error)
-                    continue
-                }
-            }
-            for kind in [ZhihuishuCourseTask.Kind.assignment, .exam] {
-                pageNumber = 1
-                let key: Page.List = course.kind == .shared
-                    ? (kind == .exam ? .sharedExam : .sharedWork)
-                    : (kind == .exam ? .exam : .work)
-                do {
-                    if course.kind == .shared {
-                        stage = .response
-                        guard (available & (kind == .exam ? 2 : 1)) != 0 else { throw ListFailure.noListResponse }
-                    } else if kind == .exam {
-                        stage = .examTab
-                        // The flip page shares its currentPage between the two tabs.
-                        if try await view.evaluateJavaScript("!!document.querySelector('.ant-pagination')") as? Bool == true {
-                            view.stopLoading()
-                            view = makeView(url)
-                        }
-                        try await click(Page.advance, ["action":"examTab"], in: view)
-                    }
-                    try await pages(key, in: view) { row in
-                        if let task = try row.task(in: course, kind: kind) { result.tasks.append(task) }
-                    }
-                } catch {
-                    try Task.checkCancellation()
-                    report(key, error)
-                    result.record(.tasks(course, kind), error)
-                }
-            }
-        }
-        return try result.result()
+        return result
+    }
+
+    // Poll quickly during the first 200 ms, then back off. Keep the 16 s budget.
+    private func waitForNextPoll(_ attempt: Int) async throws {
+        try await Task.sleep(nanoseconds: attempt < 4 ? 50_000_000 : 200_000_000)
     }
 
     // A fresh official list opens on 未提交. Both requests are started by
@@ -147,7 +226,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
     private func pendingLists(in view: WKWebView) async throws -> Int {
         var mask = 0
         var reachedList = false
-        for _ in 0..<80 {
+        for attempt in 0..<83 {
             try Task.checkCancellation()
             if let blocked { throw blocked }
             if view.url?.host == "onlineexamh5new.zhihuishu.com" {
@@ -161,7 +240,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                     }
                 }
             }
-            try await Task.sleep(nanoseconds: 200_000_000)
+            try await waitForNextPoll(attempt)
         }
         if mask != 0 { return mask }
         throw reachedList ? ListFailure.noListResponse : ListFailure.noListPage
@@ -228,10 +307,10 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
     }
 
     private func waitFor<T>(_ check: () async throws -> T?) async throws -> T {
-        for _ in 0..<80 {
+        for attempt in 0..<83 {
             try Task.checkCancellation()
             if let value = try await check() { return value }
-            try await Task.sleep(nanoseconds: 200_000_000)
+            try await waitForNextPoll(attempt)
         }
         throw ZhihuishuCourseError.timedOut
     }

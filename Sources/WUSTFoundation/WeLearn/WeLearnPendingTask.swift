@@ -77,7 +77,7 @@ extension WeLearnPendingTask {
         let index = endpoint("/ajax/authCourse.aspx?action=gmc&nocache=\(Double.random(in: 0..<1))")
         let data = try await read(index, from: home, using: session)
         guard let courses = try json(data)["clist"] as? [Row] else { throw WeLearnTaskError.invalidResponse }
-        var pending: [String: Self] = [:]
+        var active: [(Int, String)] = []
         var seen = Set<Int>()
         for course in courses {
             guard let count = int(course["taskcount"]), count >= 0 else { throw WeLearnTaskError.invalidResponse }
@@ -85,36 +85,59 @@ extension WeLearnPendingTask {
             guard let cid = int(course["cid"]), cid > 0,
                   let name = course["name"] as? String, !name.isEmpty else { throw WeLearnTaskError.invalidResponse }
             guard seen.insert(cid).inserted else { continue }
-            let detail = endpoint("/student/course_info.aspx?cid=\(cid)")
-            let html = try await read(detail, from: home, using: session)
-            let params = try taskParameters(String(decoding: html, as: UTF8.self), courseID: cid)
-            var offset = 0
-            var previous = Set<Data>()
-            while true {
-                let url = endpoint(
-                    "/ajax/task.aspx?\(params)&s=20&pi=\(offset / 20)&nocache=\(Double.random(in: 0..<1))"
-                )
-                let response = try await read(url, from: detail, using: session)
-                let page = try json(response)
-                guard let rows = page["list"] as? [Row], let total = int(page["count"]), total >= 0 else {
-                    throw WeLearnTaskError.invalidResponse
+            active.append((cid, name))
+        }
+
+        var pending: [String: Self] = [:]
+        try await withThrowingTaskGroup(of: [Self].self) { group in
+            var inFlight = 0
+            for (cid, name) in active {
+                if inFlight == 3, let tasks = try await group.next() {
+                    for task in tasks { pending[task.id] = task }
+                    inFlight -= 1
                 }
-                guard previous.insert(response).inserted else { throw WeLearnTaskError.incompleteList }
-                for row in rows {
-                    guard let status = row["Status"] as? String else { throw WeLearnTaskError.invalidResponse }
-                    guard status.trimmingCharacters(in: .whitespacesAndNewlines) == "未完成" else { continue }
-                    let task = try parse(row, cid: cid, name: name)
-                    pending[task.id] = task
-                }
-                offset += rows.count
-                if offset >= total { break }
-                guard rows.count == 20, offset < 10_000 else { throw WeLearnTaskError.incompleteList }
+                try Task.checkCancellation()
+                group.addTask { try await fetchCourse(cid, name: name, using: session) }
+                inFlight += 1
+            }
+            for try await tasks in group {
+                for task in tasks { pending[task.id] = task }
             }
         }
+        try Task.checkCancellation()
         return pending.values.sorted {
             let left = $0.deadline ?? .distantFuture, right = $1.deadline ?? .distantFuture
             return left == right ? $0.id < $1.id : left < right
         }
+    }
+
+    private static func fetchCourse(_ cid: Int, name: String, using session: URLSession) async throws -> [Self] {
+        var tasks: [Self] = []
+        let detail = endpoint("/student/course_info.aspx?cid=\(cid)")
+        let html = try await read(detail, from: home, using: session)
+        let params = try taskParameters(String(decoding: html, as: UTF8.self), courseID: cid)
+        var offset = 0
+        var previous = Set<Data>()
+        while true {
+            let url = endpoint(
+                "/ajax/task.aspx?\(params)&s=20&pi=\(offset / 20)&nocache=\(Double.random(in: 0..<1))"
+            )
+            let response = try await read(url, from: detail, using: session)
+            let page = try json(response)
+            guard let rows = page["list"] as? [Row], let total = int(page["count"]), total >= 0 else {
+                throw WeLearnTaskError.invalidResponse
+            }
+            guard previous.insert(response).inserted else { throw WeLearnTaskError.incompleteList }
+            for row in rows {
+                guard let status = row["Status"] as? String else { throw WeLearnTaskError.invalidResponse }
+                guard status.trimmingCharacters(in: .whitespacesAndNewlines) == "未完成" else { continue }
+                tasks.append(try parse(row, cid: cid, name: name))
+            }
+            offset += rows.count
+            if offset >= total { break }
+            guard rows.count == 20, offset < 10_000 else { throw WeLearnTaskError.incompleteList }
+        }
+        return tasks
     }
 
     private static func parse(_ row: Row, cid: Int, name: String) throws -> Self {
