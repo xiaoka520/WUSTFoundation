@@ -1,7 +1,7 @@
 import Foundation
 import Vision
 
-public enum LaundryDeviceStartError: Error, Sendable, Equatable {
+public enum LaundryDeviceStartError: Error, Sendable, Equatable, LocalizedError {
     case invalidQRCode
     case qrCodeNotFound
     case ambiguousQRCodes
@@ -10,6 +10,19 @@ public enum LaundryDeviceStartError: Error, Sendable, Equatable {
     case unsupportedPaymentMethod
     case paymentMethodRequired
     case invalidPaymentResponse
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidQRCode: "二维码内容无效，未找到唯一的 NQT、SN 或 IMEI 设备参数。"
+        case .qrCodeNotFound: "图片中未识别到胖乖设备二维码。"
+        case .ambiguousQRCodes: "图片包含多个不同设备二维码，请只保留目标设备的二维码。"
+        case .invalidImage: "图片无法读取或文件过大。"
+        case .invalidSelection: "所选设备或模式不匹配，请重新扫码。"
+        case .unsupportedPaymentMethod: "该设备不支持当前支付方式。"
+        case .paymentMethodRequired: "服务器提供了多种支付方式，请先选择。"
+        case .invalidPaymentResponse: "预支付参数无效。订单可能已创建，请先检查订单状态。"
+        }
+    }
 }
 
 /// Contains an opaque device code. The scanned URL is never opened or used as an API host.

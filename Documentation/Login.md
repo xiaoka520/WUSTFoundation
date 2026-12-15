@@ -287,6 +287,7 @@ try await client.logout()
 | `AuthServerCredentialError.accountFrozen` | 账号已冻结或锁定，停止自动登录和凭据回退 |
 | `AuthServerCredentialError.invalidCredentials` | 独立提示账号或密码错误，由用户修改，不自动重复提交 |
 | `AuthServerLoginError.invalidInput` | 检查账号、短信码或传入参数 |
+| `.responseFailure(let reason)` | 区分异常站点、非 HTTP 响应、缺少地址、响应过大、编码错误、服务器时间异常及验证方式切换异常 |
 | `.invalidForm`、`.invalidResponse` | 官网结构或响应变化，保留错误类别供排查 |
 | `.loginNotCompleted` | 认证页面仍要求交互，不展示登录成功 |
 | `.smsCodeRejected(code)` | 学校未确认发送短信；按安全业务码提示，不自动重发 |

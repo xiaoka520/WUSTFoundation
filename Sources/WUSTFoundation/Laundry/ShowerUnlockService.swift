@@ -12,7 +12,7 @@ public struct ShowerUnlockReceipt: Decodable, Sendable {
         } else {
             messageID = String(try container.decode(Int64.self, forKey: .messageID))
         }
-        guard !messageID.isEmpty else { throw LaundryQueryError.invalidResponse }
+        guard !messageID.isEmpty else { throw LaundryQueryError.responseFailure(.missingMessageID) }
     }
 }
 
@@ -83,7 +83,7 @@ public struct ShowerUnlockService: Sendable {
         form["token"] = credential.token
         do {
             guard let result: T = try await api.post(path, fields: form) else {
-                throw LaundryQueryError.invalidResponse
+                throw LaundryQueryError.responseFailure(.missingData)
             }
             return result
         } catch LaundryQueryError.rejected(2) {

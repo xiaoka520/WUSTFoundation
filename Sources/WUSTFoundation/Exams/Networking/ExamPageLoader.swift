@@ -12,7 +12,8 @@ struct ExamPageLoader: Sendable {
             case .unacceptableStatus(let status): throw ExamError.unexpectedStatusCode(status)
             case .unexpectedRedirect: throw ExamError.unexpectedRedirect
             case .invalidEncoding: throw ExamError.invalidEncoding
-            case .invalidResponse, .responseTooLarge: throw ExamError.invalidResponse
+            case .responseTooLarge: throw ExamError.responseTooLarge
+            case .invalidResponse: throw ExamError.invalidResponse
             }
         }
     }

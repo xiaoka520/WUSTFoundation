@@ -260,7 +260,7 @@ public actor AuthServerPasskeyRegistration {
             if rows.count < 10 { throw PasskeyRegistrationError.deviceNotFound }
         }
         // Reaching a pagination cap is not proof of absence.
-        throw PasskeyRegistrationError.invalidResponse
+        throw PasskeyRegistrationError.devicePageLimitExceeded
     }
 
     private func preparePage() async throws {
@@ -481,7 +481,8 @@ public actor AuthServerPasskeyRegistration {
                 if http.statusCode == 401 || http.statusCode == 403 || (300..<400).contains(http.statusCode) || final.path.hasPrefix("/authserver/") {
                     throw PasskeyRegistrationError.authenticationRequired
                 }
-                throw PasskeyRegistrationError.invalidResponse
+                guard http.statusCode == 200 else { throw PasskeyRegistrationError.unexpectedStatusCode(http.statusCode) }
+                throw PasskeyRegistrationError.unexpectedRedirect
             }
             if image, http.mimeType?.hasPrefix("image/") != true { throw PasskeyRegistrationError.invalidResponse }
         }
@@ -502,15 +503,16 @@ public actor AuthServerPasskeyRegistration {
             guard let http = response as? HTTPURLResponse else { throw PasskeyRegistrationError.invalidResponse }
             return (data, http)
         } catch HTTPError.responseTooLarge {
-            throw PasskeyRegistrationError.invalidResponse
+            throw PasskeyRegistrationError.responseTooLarge
         }
     }
 
     private static func validateCreationOptions(_ options: [String: Any]) throws {
         guard let challenge = options["challenge"] as? String, let bytes = AuthServerPasskeyService.decode(challenge),
-              (16...1024).contains(bytes.count), let rp = options["rp"] as? [String: Any],
+              (16...1024).contains(bytes.count) else { throw PasskeyRegistrationError.invalidChallenge }
+        guard let rp = options["rp"] as? [String: Any],
               ["auth.wust.edu.cn", "wust.edu.cn"].contains(rp["id"] as? String ?? "auth.wust.edu.cn") else {
-            throw PasskeyRegistrationError.invalidResponse
+            throw PasskeyRegistrationError.invalidRelyingParty
         }
     }
 

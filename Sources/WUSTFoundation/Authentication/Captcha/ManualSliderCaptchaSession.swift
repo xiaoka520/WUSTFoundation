@@ -1,12 +1,23 @@
 import Foundation
 
-public enum ManualSliderCaptchaError: Error, Sendable, Equatable {
+public enum ManualSliderCaptchaError: Error, Sendable, Equatable, LocalizedError {
     case operationInProgress
     case verificationRequired
     case expired
     case invalidGesture
     case invalidImage
     case webComponentUnavailable
+
+    public var errorDescription: String? {
+        switch self {
+        case .operationInProgress: "滑块验证正在进行中。"
+        case .verificationRequired: "请先完成滑块验证。"
+        case .expired: "滑块验证已过期，请刷新后重试。"
+        case .invalidGesture: "滑动操作无效，请重新拖动滑块。"
+        case .invalidImage: "滑块验证图片无效。"
+        case .webComponentUnavailable: "无法加载滑块验证组件。"
+        }
+    }
 }
 
 /// Password-login session bound to a user-operated official web CAPTCHA.

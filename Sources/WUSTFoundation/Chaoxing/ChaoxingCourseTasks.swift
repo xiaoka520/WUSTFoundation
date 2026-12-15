@@ -26,6 +26,42 @@ extension Sequence where Element: ChaoxingDatedItem {
     }
 }
 
+public enum ChaoxingCourseError: String, Error, Equatable, Sendable, LocalizedError {
+    case invalidLink
+    case invalidCourseID
+    case invalidClassID
+    case invalidCPI
+    case missingDirectory
+    case missingHomework
+    case missingParameters
+    case invalidJSON
+    case invalidStatus
+    case invalidTasks
+    case missingTitle
+    case incompleteHomework
+    case invalidPagination
+    case requestFailed
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidLink: "超星课程入口地址无效。"
+        case .invalidCourseID: "超星课程编号缺失或无效。"
+        case .invalidClassID: "超星班级编号缺失或无效。"
+        case .invalidCPI: "超星课程成员标识缺失或无效。"
+        case .missingDirectory: "未找到超星课程列表或空列表提示。"
+        case .missingHomework: "未找到超星作业列表或空列表提示。"
+        case .missingParameters: "超星作业页面缺少查询参数。"
+        case .invalidJSON: "超星任务响应无法解析为 JSON 对象。"
+        case .invalidStatus: "超星任务接口未返回成功状态。"
+        case .invalidTasks: "超星任务列表格式无效。"
+        case .missingTitle: "超星任务缺少标题。"
+        case .incompleteHomework: "超星作业缺少标题或提交状态。"
+        case .invalidPagination: "超星作业页码或条目数量与分页信息不一致。"
+        case .requestFailed: "未能读取超星课程任务。"
+        }
+    }
+}
+
 public struct ChaoxingCourseTask: Sendable, Codable, Equatable {
     public enum Icon: String, Sendable, Codable, CaseIterable {
         case exam, homework, aiPractice
@@ -46,6 +82,7 @@ public struct ChaoxingCourseTasks: Sendable, Equatable {
     public struct MissingList: Sendable, Equatable {
         public let courseName: String
         public let icon: ChaoxingCourseTask.Icon
+        public let reason: ChaoxingCourseError
     }
     public let exams: [ChaoxingCourseTask]
     public let assignments: [ChaoxingCourseTask]
@@ -81,26 +118,26 @@ struct ChaoxingCourse {
             let href = try link.attr("href")
             guard let url = URL(string: href.hasPrefix("//") ? "https:" + href : href),
                   ChaoxingCourses.matches(url, base: ChaoxingCourses.middle) else {
-                throw ChaoxingInboxError.invalidResponse
+                throw ChaoxingCourseError.invalidLink
             }
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            func field(_ key: String) throws -> String {
+            func field(_ key: String, _ failure: ChaoxingCourseError) throws -> String {
                 guard let value = query.first(where: { $0.name.lowercased() == key })?.value,
-                      !value.isEmpty, value.allSatisfy(\.isNumber) else { throw ChaoxingInboxError.invalidResponse }
+                      !value.isEmpty, value.allSatisfy(\.isNumber) else { throw failure }
                 return value
             }
-            let course = try field("courseid"), clazz = try field("clazzid")
+            let course = try field("courseid", .invalidCourseID), clazz = try field("clazzid", .invalidClassID)
             if seen.insert(course + "-" + clazz).inserted {
-                courses.append(try Self(name: name, course: course, clazz: clazz, cpi: field("cpi"), entry: url))
+                courses.append(try Self(name: name, course: course, clazz: clazz, cpi: field("cpi", .invalidCPI), entry: url))
             }
         }
-        guard !courses.isEmpty || html.contains("暂无课程") else { throw ChaoxingInboxError.invalidResponse }
+        guard !courses.isEmpty || html.contains("暂无课程") else { throw ChaoxingCourseError.missingDirectory }
         return courses
     }
 
     struct HomeworkPage {
         let tasks: [ChaoxingCourseTask]
-        let incomplete: Bool
+        let issue: ChaoxingCourseError?
         let rows: Int
         let total: Int?
         let number: Int?
@@ -136,9 +173,9 @@ struct ChaoxingCourse {
         let progress = try doc.select(".work-progress-box span").last()?.text() ?? ""
         let counts = progress.split(separator: "/").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         guard !rows.isEmpty() || html.contains("暂无作业") || counts == [0, 0] else {
-            throw ChaoxingInboxError.invalidResponse
+            throw ChaoxingCourseError.missingHomework
         }
-        var incomplete = false
+        var issue: ChaoxingCourseError?
         var tasks: [ChaoxingCourseTask] = []
         for row in rows {
             guard try row.select(".icon-zy").first() != nil else { continue }
@@ -148,7 +185,7 @@ struct ChaoxingCourse {
                   !time.contains("已截止"), !time.contains("已结束"), !time.contains("已过期") else { continue }
             let title = try row.select(".right-content p.overHidden2").text()
             guard !title.isEmpty, !state.isEmpty else {
-                incomplete = true
+                issue = .incompleteHomework
                 continue
             }
             let remaining = time.contains("剩余") ? time : nil
@@ -165,8 +202,8 @@ struct ChaoxingCourse {
         let current = number("nowPage")
         let total = counts.count == 2 ? counts[1] : nil
         let pages = number("pageNum")
-        if pages == nil, let total, total > rows.size() { incomplete = true }
-        return try HomeworkPage(tasks: tasks, incomplete: incomplete, rows: rows.size(), total: total,
+        if pages == nil, let total, total > rows.size() { issue = .invalidPagination }
+        return try HomeworkPage(tasks: tasks, issue: issue, rows: rows.size(), total: total,
                                 number: current, pages: pages,
                                 next: nextPage(doc, number: current, pages: pages))
     }
@@ -185,13 +222,13 @@ struct ChaoxingCourse {
 
     func tasks(_ data: Data, icon: ChaoxingCourseTask.Icon) throws -> [ChaoxingCourseTask] {
         typealias Row = [String: Any]
-        guard let root = try JSONSerialization.jsonObject(with: data) as? Row,
-              ["1", "true"].contains(ChaoxingInbox.string(root["status"]) ?? "") else {
-            throw ChaoxingInboxError.invalidResponse
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? Row else { throw ChaoxingCourseError.invalidJSON }
+        guard ["1", "true"].contains(ChaoxingInbox.string(root["status"]) ?? "") else {
+            throw ChaoxingCourseError.invalidStatus
         }
         let ai = icon == .aiPractice
         let payload = ai ? (root["data"] as? Row)?["activeList"] : root["data"]
-        guard let rows = payload as? [Row] else { throw ChaoxingInboxError.invalidResponse }
+        guard let rows = payload as? [Row] else { throw ChaoxingCourseError.invalidTasks }
         return try rows.compactMap { row in
             func int(_ key: String) -> Int? { ChaoxingInbox.string(row[key]).flatMap(Int.init) }
             if ai {
@@ -202,7 +239,7 @@ struct ChaoxingCourse {
             }
             let first = row["nameOne"] as? String ?? ""
             let title = ai ? (first.isEmpty ? row["nameFour"] as? String : first) : row["title"] as? String
-            guard let title, !title.isEmpty else { throw ChaoxingInboxError.invalidResponse }
+            guard let title, !title.isEmpty else { throw ChaoxingCourseError.missingTitle }
             let end = int("endTime") ?? 0
             let deadline = end > 0 ? Date(timeIntervalSince1970: Double(end) / 1000) : nil
             return ChaoxingCourseTask(courseName: name, title: title, icon: icon,

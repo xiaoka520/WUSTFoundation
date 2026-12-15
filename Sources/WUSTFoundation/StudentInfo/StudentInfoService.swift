@@ -1,12 +1,22 @@
 import Foundation
 
-public enum StudentInfoServiceError: Error {
+public enum StudentInfoServiceError: Error, LocalizedError {
     case invalidResponse
     case unexpectedStatusCode(Int)
     case invalidEncoding
     case invalidURL
     /// The teaching system answered with its sign-in page: the session is no longer valid.
     case authenticationRequired
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidResponse: "学籍信息响应无效。"
+        case .unexpectedStatusCode(let status): "学籍信息查询失败（HTTP \(status)）。"
+        case .invalidEncoding: "无法解码学籍信息页面。"
+        case .invalidURL: "学籍信息查询地址无效。"
+        case .authenticationRequired: "学籍信息查询需要有效的教务会话。"
+        }
+    }
 }
 
 public struct StudentInfoService {

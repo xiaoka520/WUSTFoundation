@@ -12,7 +12,7 @@ public struct LaundryOrderService: Sendable {
             "order/list", method: "GET",
             fields: ["page": String(page), "pageSize": "10"], credential: credential
         )
-        guard let payload = response.data, payload.total >= 0 else { throw LaundryQueryError.invalidResponse }
+        guard let payload = response.data, payload.total >= 0 else { throw LaundryQueryError.responseFailure(.invalidOrders) }
         let nextPage = !payload.items.isEmpty && page * 10 < payload.total ? page + 1 : nil
         return LaundryOrderPage(total: payload.total, items: payload.items, nextPage: nextPage)
     }
@@ -27,13 +27,13 @@ public struct LaundryOrderService: Sendable {
             "order/detail", method: "POST", fields: ["orderId": orderID], credential: credential
         )
         guard let payload = response.data, payload.order.id == orderID else {
-            throw LaundryQueryError.invalidResponse
+            throw LaundryQueryError.responseFailure(.orderMismatch)
         }
         let completionTime = try LaundryOrder.parseTime(payload.completeTime)
         let seconds: Int?
         if payload.order.isRunningWasher, let completionTime {
             let duration = max(0, completionTime.timeIntervalSince(response.serverDate).rounded(.up))
-            guard duration < Double(Int.max) else { throw LaundryQueryError.invalidResponse }
+            guard duration < Double(Int.max) else { throw LaundryQueryError.responseFailure(.invalidTime) }
             seconds = Int(duration)
         } else {
             seconds = nil

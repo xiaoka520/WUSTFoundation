@@ -127,7 +127,8 @@ struct LaundryDeviceStartTests {
                 Issue.record("Expected rejection for \(scenario)")
             } catch {
                 if scenario == .expired { #expect(error as? LaundryAuthError == .loginRequired) }
-                else { #expect(error as? LaundryQueryError == .invalidResponse) }
+                else if scenario == .mismatchedDevice { #expect(error as? LaundryQueryError == .responseFailure(.invalidDevice)) }
+                else { #expect(error as? LaundryQueryError == .responseFailure(.invalidModes)) }
             }
             #expect(!fixture.records.contains { $0.path == "/trade/create" })
         }

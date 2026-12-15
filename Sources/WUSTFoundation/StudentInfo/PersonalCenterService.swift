@@ -2,14 +2,28 @@ import Foundation
 import ImageIO
 import SwiftSoup
 
-public enum PersonalCenterError: Error, Equatable, Sendable {
+public enum PersonalCenterError: Error, Equatable, Sendable, LocalizedError {
     case authenticationRequired
     case unavailable
     case invalidScene
     case invalidResponse
+    case responseTooLarge
     case invalidImage
     case unexpectedStatusCode(Int)
     case rejected(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .authenticationRequired: "请先登录学校个人中心。"
+        case .unavailable: "个人中心没有可用的身份码场景或入口。"
+        case .invalidScene: "身份码使用场景无效。"
+        case .responseTooLarge: "个人中心响应超过大小限制。"
+        case .invalidResponse: "无法识别个人中心返回的数据。"
+        case .invalidImage: "身份码图片无效。"
+        case .unexpectedStatusCode(let status): "个人中心请求失败（HTTP \(status)）。"
+        case .rejected: "个人中心拒绝了请求。"
+        }
+    }
 }
 
 public struct IdentityQRCode: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
@@ -117,7 +131,7 @@ public struct PersonalCenterService: Sendable {
             }
             return data
         } catch HTTPError.responseTooLarge {
-            throw PersonalCenterError.invalidResponse
+            throw PersonalCenterError.responseTooLarge
         }
     }
 

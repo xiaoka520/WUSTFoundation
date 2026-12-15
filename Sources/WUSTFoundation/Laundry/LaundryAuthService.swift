@@ -1,6 +1,6 @@
 import Foundation
 
-public enum LaundryAuthError: Error, Equatable {
+public enum LaundryAuthError: Error, Equatable, LocalizedError {
     case invalidPhoneNumber
     case invalidSMSCode
     case captchaRequired
@@ -8,8 +8,24 @@ public enum LaundryAuthError: Error, Equatable {
     case unexpectedStatusCode(Int)
     case rejected(Int)
     case invalidResponse
+    case responseFailure(LaundryResponseFailure)
     case accountMismatch
     case unexpectedWebOrigin
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPhoneNumber: "手机号格式有误。"
+        case .invalidSMSCode: "短信验证码须为数字。"
+        case .captchaRequired: "胖乖要求在官方登录页完成人机验证，当前短信申请已停止。"
+        case .loginRequired: "胖乖服务端判定凭据已失效，请重新登录。"
+        case .unexpectedStatusCode(let status): "胖乖请求失败（HTTP \(status)）。"
+        case .rejected(let code): "胖乖服务端拒绝了请求（业务码 \(code)）。"
+        case .responseFailure(let reason): reason.localizedDescription
+        case .invalidResponse: "胖乖响应格式无法识别。"
+        case .accountMismatch: "胖乖返回的账号与已保存的凭据不一致。"
+        case .unexpectedWebOrigin: "请在胖乖官方网页完成登录。"
+        }
+    }
 }
 
 public struct LaundryAuthService: Sendable {
@@ -82,6 +98,8 @@ public struct LaundryAuthService: Sendable {
             throw LaundryAuthError.rejected(code)
         } catch LaundryQueryError.unexpectedStatusCode(let status) {
             throw LaundryAuthError.unexpectedStatusCode(status)
+        } catch LaundryQueryError.responseFailure(let reason) {
+            throw LaundryAuthError.responseFailure(reason)
         } catch LaundryQueryError.invalidResponse {
             throw LaundryAuthError.invalidResponse
         }

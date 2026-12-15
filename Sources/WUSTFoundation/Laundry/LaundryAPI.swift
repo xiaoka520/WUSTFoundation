@@ -40,11 +40,11 @@ struct LaundryAPI: Sendable {
     ) async throws -> Response<Payload> {
         var form = URLComponents()
         form.queryItems = fields.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-        guard let body = form.percentEncodedQuery else { throw LaundryQueryError.invalidResponse }
+        guard let body = form.percentEncodedQuery else { throw LaundryQueryError.responseFailure(.invalidRequest) }
         let encoded = body.replacingOccurrences(of: "+", with: "%2B")
         var components = URLComponents(url: Self.baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if method == "GET" { components.percentEncodedQuery = encoded }
-        guard let url = components.url else { throw LaundryQueryError.invalidResponse }
+        guard let url = components.url else { throw LaundryQueryError.responseFailure(.invalidRequest) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpMethod = method
         request.httpShouldHandleCookies = false
@@ -82,10 +82,16 @@ struct LaundryAPI: Sendable {
         let (data, response) = try await session.data(for: request, delegate: RejectLaundryRedirects())
         let observedAt = Date()
         try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse, http.url == url else { throw LaundryQueryError.invalidResponse }
+        guard let http = response as? HTTPURLResponse else { throw LaundryQueryError.responseFailure(.nonHTTPResponse) }
+        guard http.url == url else { throw LaundryQueryError.responseFailure(.unexpectedRedirect) }
         guard http.statusCode == 200 else { throw LaundryQueryError.unexpectedStatusCode(http.statusCode) }
-        guard let envelope = try? JSONDecoder().decode(Envelope<Payload>.self, from: data) else {
-            throw LaundryQueryError.invalidResponse
+        let envelope: Envelope<Payload>
+        do {
+            envelope = try JSONDecoder().decode(Envelope<Payload>.self, from: data)
+        } catch DecodingError.dataCorrupted(let context) where context.codingPath.isEmpty {
+            throw LaundryQueryError.responseFailure(.invalidJSON)
+        } catch is DecodingError {
+            throw LaundryQueryError.responseFailure(.invalidFields)
         }
         guard envelope.code == 0 else { throw LaundryQueryError.rejected(envelope.code) }
         let formatter = DateFormatter()

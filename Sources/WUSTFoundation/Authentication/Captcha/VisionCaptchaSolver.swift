@@ -1,9 +1,16 @@
 import Foundation
 import Vision
 
-public enum CaptchaRecognitionError: Error {
+public enum CaptchaRecognitionError: Error, LocalizedError {
     case noText //没识别到文字
     case invalidExpression //识别结果是不支持的算式
+
+    public var errorDescription: String? {
+        switch self {
+        case .noText: "未识别到验证码文字。"
+        case .invalidExpression: "无法识别验证码中的算式。"
+        }
+    }
 }
 
 public struct VisionCaptchaSolver {

@@ -47,6 +47,9 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
     /// again automatically; no binding is reported until the school actually returns one.
     case completionUncertain
 
+    case responseTooLarge, unexpectedRedirect, unexpectedStatusCode(Int)
+    case invalidChallenge, invalidRelyingParty, devicePageLimitExceeded
+
     public var errorDescription: String? {
         switch self {
         case .browserIdentityUnavailable: "学校浏览器身份初始化未完成，已停止密钥操作。"
@@ -54,6 +57,12 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
         case .deviceNotFound: "学校设备列表中未找到当前密钥，请检查学校登记记录。"
         case .invalidApplicationName: "App 名称须为 1–128 字节的可打印 ASCII 文本。"
         case .invalidDeviceName: "设备名称不能为空或超过 64 个字符。"
+        case .responseTooLarge: "设备密钥响应超过大小限制。"
+        case .unexpectedRedirect: "设备密钥请求跳转到了非预期地址。"
+        case .unexpectedStatusCode(let status): "设备密钥请求失败（HTTP \(status)）。"
+        case .invalidChallenge: "设备密钥登记挑战缺失或格式无效。"
+        case .invalidRelyingParty: "设备密钥登记请求的域名无效或与学校不匹配。"
+        case .devicePageLimitExceeded: "已达到设备列表查询页数上限，无法确认目标密钥是否存在。"
         case .invalidResponse: "学校设备密钥接口响应不符合预期。"
         case .authenticationRequired: "学校个人中心会话已失效，请重新登录。"
         case .operationInProgress: "设备密钥请求正在进行中。"

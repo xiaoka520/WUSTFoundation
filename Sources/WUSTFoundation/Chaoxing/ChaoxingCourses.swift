@@ -74,10 +74,10 @@ struct ChaoxingCourses {
                 return try await homework(course)
             case .exam:
                 let url = URL(string: Self.exam + query)!
-                return (try course.tasks(await read(url).0, icon: icon), false)
+                return (try course.tasks(await read(url).0, icon: icon), nil)
             case .aiPractice:
                 let url = URL(string: Self.two + "/mooc2-ans/fanya3/s/activityList?courseId=\(course.course)&clazzId=\(course.clazz)&cpi=\(course.cpi)")!
-                return (try course.tasks(await read(url).0, icon: icon), false)
+                return (try course.tasks(await read(url).0, icon: icon), nil)
             }
         }
     }
@@ -86,7 +86,7 @@ struct ChaoxingCourses {
     // snapshot instead of appending duplicate tasks or mixing same-named classes.
     static func collect(
         _ courses: [ChaoxingCourse],
-        load: (ChaoxingCourse, ChaoxingCourseTask.Icon) async throws -> (tasks: [ChaoxingCourseTask], incomplete: Bool)
+        load: (ChaoxingCourse, ChaoxingCourseTask.Icon) async throws -> (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?)
     ) async throws -> ChaoxingCourseTasks {
         let lists = courses.flatMap { course in ChaoxingCourseTask.Icon.allCases.map { (course, $0) } }
         var rows = Array(repeating: [ChaoxingCourseTask](), count: lists.count)
@@ -99,11 +99,11 @@ struct ChaoxingCourses {
                 let (course, icon) = lists[index]
                 do {
                     let page = try await load(course, icon)
-                    if !page.incomplete || page.tasks.count >= rows[index].count {
+                    if page.issue == nil || page.tasks.count >= rows[index].count {
                         rows[index] = page.tasks
                     }
-                    if page.incomplete {
-                        missing[index] = .init(courseName: course.name, icon: icon)
+                    if let reason = page.issue {
+                        missing[index] = .init(courseName: course.name, icon: icon, reason: reason)
                         retry.append(index)
                     } else {
                         missing[index] = nil
@@ -114,7 +114,7 @@ struct ChaoxingCourses {
                     throw CancellationError()
                 } catch {
                     try Task.checkCancellation()
-                    missing[index] = .init(courseName: course.name, icon: icon)
+                    missing[index] = .init(courseName: course.name, icon: icon, reason: error as? ChaoxingCourseError ?? .requestFailed)
                     if shouldRetry(error) { retry.append(index) }
                 }
             }
@@ -133,23 +133,23 @@ struct ChaoxingCourses {
                     .dnsLookupFailed, .notConnectedToInternet, .badServerResponse].contains(error.code)
         case ChaoxingInboxError.unexpectedStatusCode(let status):
             return [408, 500, 502, 503, 504].contains(status)
-        case ChaoxingInboxError.invalidResponse:
+        case ChaoxingInboxError.invalidResponse, is ChaoxingCourseError:
             return true
         default:
             return (error as? CocoaError)?.code == .propertyListReadCorrupt
         }
     }
 
-    private func homework(_ course: ChaoxingCourse) async throws -> (tasks: [ChaoxingCourseTask], incomplete: Bool) {
+    private func homework(_ course: ChaoxingCourse) async throws -> (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?) {
         let (entry, response) = try await read(course.entry)
-        guard let url = response.url else { throw ChaoxingInboxError.invalidResponse }
+        guard let url = response.url else { throw ChaoxingCourseError.invalidLink }
         let page: Data
         if Self.matches(url, base: Self.home) {
             page = entry
         } else {
             guard Self.matches(url, base: Self.student),
                   let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
-                throw ChaoxingInboxError.invalidResponse
+                throw ChaoxingCourseError.invalidLink
             }
             var legacy = URLComponents(string: Self.home)!
             legacy.queryItems = query.filter { !["v", "pageHeader"].contains($0.name) } + [
@@ -157,7 +157,7 @@ struct ChaoxingCourses {
                 .init(name: "v", value: "2"), .init(name: "pageHeader", value: "8"),
                 .init(name: "hideHead", value: "0"), .init(name: "forceMooc2", value: "true")
             ]
-            guard let target = legacy.url else { throw ChaoxingInboxError.invalidResponse }
+            guard let target = legacy.url else { throw ChaoxingCourseError.invalidLink }
             page = try await read(target).0
         }
         let list = try Self.workURL(String(decoding: page, as: UTF8.self), course: course)
@@ -175,43 +175,44 @@ struct ChaoxingCourses {
 
     static func homeworkPages(
         _ list: URL, loadPage: (URL) async throws -> ChaoxingCourse.HomeworkPage
-    ) async throws -> (tasks: [ChaoxingCourseTask], incomplete: Bool) {
+    ) async throws -> (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?) {
         let first = try await loadPage(list)
         var tasks = first.tasks
         var rows = first.rows
-        var incomplete = first.incomplete
+        var issue = first.issue
         let pages = first.pages ?? 1
-        if pages == 0 && rows == 0 && first.total == 0 { return (tasks, incomplete) }
-        guard (first.number ?? 1) == 1, pages > 0 else { return (tasks, true) }
+        if pages == 0 && rows == 0 && first.total == 0 { return (tasks, issue) }
+        guard (first.number ?? 1) == 1, pages > 0 else { return (tasks, .invalidPagination) }
         if pages > 1 {
-            guard let total = first.total, pages <= total, first.rows > 0 else { return (tasks, true) }
+            guard let total = first.total, pages <= total, first.rows > 0 else { return (tasks, .invalidPagination) }
             var next = first.next
             for index in 2...pages {
                 do {
-                    guard let url = next else { return (tasks, true) }
+                    guard let url = next else { return (tasks, .missingParameters) }
                     let page = try await loadPage(url)
                     next = page.next
                     guard page.number == index, page.pages == pages, page.rows > 0,
-                          page.total == total, page.rows <= total - rows else { return (tasks, true) }
+                          page.total == total, page.rows <= total - rows else { return (tasks, .invalidPagination) }
                     tasks += page.tasks
                     rows += page.rows
-                    incomplete = incomplete || page.incomplete
+                    issue = issue ?? page.issue
                 } catch ChaoxingInboxError.authenticationRequired {
                     throw ChaoxingInboxError.authenticationRequired
                 } catch {
                     try Task.checkCancellation()
-                    return (tasks, true)
+                    return (tasks, error as? ChaoxingCourseError ?? .requestFailed)
                 }
             }
         }
-        return (tasks, incomplete || (first.total.map { $0 != rows } ?? false))
+        if let total = first.total, rows != total { return (tasks, .invalidPagination) }
+        return (tasks, issue)
     }
 
     static func workURL(_ html: String, course: ChaoxingCourse) throws -> URL {
         let doc = try SwiftSoup.parse(html)
         func value(_ id: String) throws -> String {
             guard let text = try doc.getElementById(id)?.val(), !text.isEmpty else {
-                throw ChaoxingInboxError.invalidResponse
+                throw ChaoxingCourseError.missingParameters
             }
             return text
         }
@@ -222,7 +223,7 @@ struct ChaoxingCourses {
             .init(name: "t", value: try value("t")), .init(name: "stuenc", value: try value("enc")),
             .init(name: "enc", value: try value("workEnc"))
         ]
-        guard let url = link.url else { throw ChaoxingInboxError.invalidResponse }
+        guard let url = link.url else { throw ChaoxingCourseError.invalidLink }
         return url
     }
 }

@@ -39,7 +39,7 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         formatter.isLenient = false
         guard let date = formatter.date(from: value), formatter.string(from: date) == value else {
-            throw LaundryQueryError.invalidResponse
+            throw LaundryQueryError.responseFailure(.invalidTime)
         }
         return date
     }

@@ -610,7 +610,9 @@ print("剩余时间：\(secondsLeft ?? 0) 秒")
 ## 8. 错误处理与接入最佳实践
 
 ### 8.1 错误处理模式
-SDK 中的错误类型细分明确，下游 App 推荐针对性捕获处理：
+WF 的公开业务错误通过 `LocalizedError` 提供中文提示。用具体枚举分支决定是否登录、重试或保留缓存，用 `localizedDescription` 展示原因。不要依赖提示文案或桥接后的 `NSError.code` 判断错误类别。避免记录完整的错误关联值，其中可能包含学校返回的消息或账号信息。
+
+升级时请检查穷举的 `switch` 和只捕获 `invalidResponse`、`invalidPayload` 的代码。原有成员仍可使用，部分场景会抛出更具体的新成员。
 
 ```swift
 do {
@@ -618,6 +620,10 @@ do {
 } catch WUSTLoginClientError.notAuthenticated {
     // 明确的教务认证失效 -> 引导用户弹出登录界面
     showLoginSheet = true
+} catch is CancellationError {
+    return
+} catch URLError.cancelled {
+    return
 } catch let error as URLError {
     // 网络连通性问题（如校园网离线、超时） -> 提示用户检查网络，不要误当作密码错误
     showToast("网络连接不可用：\(error.localizedDescription)")
@@ -625,7 +631,7 @@ do {
     // 滑块重试多次仍未通过 -> 可引导用户切换至 WKWebView 网页登录
     fallbackToWebLogin()
 } catch {
-    showToast("发生错误：\(error)")
+    showToast(error.localizedDescription)
 }
 ```
 
@@ -635,6 +641,11 @@ do {
 |---|---|---|
 | `WUSTLoginClientError.notAuthenticated` | 当前请求缺少有效 Session 或服务端 Session 已失效 | 弹窗展示登录视图引导用户重新登录 |
 | `WUSTLoginClientError.operationInProgress` | 同一 Client 正在执行登录/短信流程 | 禁用登录按钮多次重复点击 |
+| `WUSTLoginClientError.staleVerification` / `verificationMethodMismatch` | 验证已结束、被替换或当前方式不匹配 | 检查最新验证状态，避免提交旧验证码 |
+| `AuthServerLoginError.responseFailure(reason)` | 认证页面来源、大小、编码或二次验证响应异常 | 展示具体原因，保留现有凭据 |
+| `TimetableError.responseTooLarge` / `GradeError.responseTooLarge` / `ExamError.responseTooLarge` | 教务页面超过响应上限 | 保留先前数据，提示查看原网页 |
+| `LibraryError.payloadFailure(reason)` | 借阅字段、列表或分页数据异常 | 保留缓存，按原因提示 |
+| `LaundryQueryError.responseFailure(reason)` | 请求、设备、订单或响应解析失败 | 下单结果异常时先核对已有订单，避免重复下单 |
 | `WUSTLoginClientError.studentIDMismatch` | 兼容旧调用保留，当前客户端不再抛出 | 无需为新版登录处理学号比对 |
 | `AuthServerCredentialError.accountFrozen` | 学校明确提示账号已冻结或锁定 | 停止自动登录和凭据回退，提示用户按学校指引处理 |
 | `AuthServerCredentialError.invalidCredentials` | 学校明确拒绝账号或密码 | 提示核对输入 |

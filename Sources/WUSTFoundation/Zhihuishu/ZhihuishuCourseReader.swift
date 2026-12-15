@@ -25,7 +25,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
     private enum Stage: String {
         case directory, sharedMenu, sharedDestination, pendingTab, examTab, response, decode, row, pagination
     }
-    private enum ListFailure: String, Error { case http, rejected, structure, invalid, blockedNavigation, blockedService, blockedPassport, blockedReturn, unexpectedTab, noListPage, noListResponse }
+    private typealias ListFailure = ZhihuishuListFailure
     private var stage = Stage.directory
     private var pageNumber = 1
 
@@ -61,7 +61,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
             } catch {
                 try Task.checkCancellation()
                 report(key, error)
-                result.missing.append(.directory(kind))
+                result.record(.directory(kind), error)
             }
         }
         for course in result.courses {
@@ -83,14 +83,15 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                     }
                 } else {
                     guard let link = URL(string: Page.flipped + "?courseId=" + course.courseID) else {
-                        throw ZhihuishuCourseError.invalidList
+                        throw ListFailure.invalidCourse
                     }
                     url = link
                 }
             } catch {
                 try Task.checkCancellation()
                 report(course.kind == .shared ? .shared : .flipped, error)
-                result.missing += [.tasks(course, .assignment), .tasks(course, .exam)]
+                result.record(.tasks(course, .assignment), error)
+                result.record(.tasks(course, .exam), error)
                 continue
             }
             var view = makeView(url)
@@ -104,7 +105,8 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                 } catch {
                     try Task.checkCancellation()
                     report(.shared, error)
-                    result.missing += [.tasks(course, .assignment), .tasks(course, .exam)]
+                    result.record(.tasks(course, .assignment), error)
+                    result.record(.tasks(course, .exam), error)
                     continue
                 }
             }
@@ -132,7 +134,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                 } catch {
                     try Task.checkCancellation()
                     report(key, error)
-                    result.missing.append(.tasks(course, kind))
+                    result.record(.tasks(course, kind), error)
                 }
             }
         }
@@ -169,7 +171,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
         var seen = Set<String>()
         var expected: Int?
         var cursors = Set<Int>()
-        var malformed = false
+        var firstRowError: Error?
         pageNumber = 0
         while true {
             pageNumber += 1
@@ -192,38 +194,35 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                     case .flipped: id = row.course
                     default: id = row.id
                     }
-                    guard let id, !id.isEmpty else { throw ZhihuishuCourseError.invalidList }
+                    guard let id, !id.isEmpty else { throw ListFailure.missingID }
                     if seen.insert(id).inserted { try consume(row) }
                 } catch {
-                    if !malformed {
-                        stage = .row
-                        report(key, error)
-                    }
-                    malformed = true
+                    if firstRowError == nil { firstRowError = error }
                 }
             }
             stage = .pagination
             switch key {
             case .sharedExam: break
             case .sharedWork:
-                guard let next = page.next else { throw ZhihuishuCourseError.invalidList }
+                guard let next = page.next else { throw ListFailure.missingCursor }
                 if next != -1 {
-                    guard seen.count > previous, cursors.insert(next).inserted else { throw ZhihuishuCourseError.invalidList }
+                    guard cursors.insert(next).inserted else { throw ListFailure.repeatedCursor }
+                    guard seen.count > previous else { throw ListFailure.noProgress }
                     try await click(Page.advance, ["action": key.rawValue], in: view)
                     continue
                 }
             default:
                 guard let total = page.total, total >= seen.count, expected == nil || total == expected else {
-                    throw ZhihuishuCourseError.invalidList
+                    throw ListFailure.invalidTotal
                 }
                 expected = total
                 if seen.count < total {
-                    guard seen.count > previous else { throw ZhihuishuCourseError.invalidList }
+                    guard seen.count > previous else { throw ListFailure.noProgress }
                     try await click(Page.advance, ["action": key.rawValue], in: view)
                     continue
                 }
             }
-            if malformed { stage = .row; throw ZhihuishuCourseError.invalidList }
+            if let firstRowError { stage = .row; throw firstRowError }
             return
         }
     }

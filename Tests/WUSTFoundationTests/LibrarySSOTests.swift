@@ -92,7 +92,7 @@ struct LibrarySSOTests {
         #expect(try parser.parse(page(0, total: 0, pages: 1), requestedPage: 1, requestedSize: 2).totalItems == 0)
         #expect(try parser.parse(page(2, total: Int.max, pages: Int.max / 2 + 1), requestedPage: 1, requestedSize: 2).totalItems == Int.max)
         for malformed in [page(3, total: 3, pages: 2), page(1, total: 3, pages: 2), page(1, total: 0, pages: 1)] {
-            #expect(throws: LibraryError.invalidPayload) {
+            #expect(throws: LibraryError.payloadFailure(.inconsistentItemCount)) {
                 try parser.parse(malformed, requestedPage: 1, requestedSize: 2)
             }
         }

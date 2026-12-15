@@ -25,7 +25,7 @@ public struct SliderCaptcha: Decodable, Sendable {
     }
 }
 
-public enum SliderCaptchaError: Error, Sendable, Equatable {
+public enum SliderCaptchaError: Error, Sendable, Equatable, LocalizedError {
     case invalidImage
     case invalidGeometry
     case noReliableMatch
@@ -36,6 +36,20 @@ public enum SliderCaptchaError: Error, Sendable, Equatable {
     case unexpectedStatusCode(Int)
     case rejected(Int)
     case invalidAttempts
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidImage: "无法读取滑块验证图片。"
+        case .invalidGeometry: "滑块图片尺寸或位置无效。"
+        case .noReliableMatch: "无法确定滑块位置，请尝试手动验证。"
+        case .challengeRefreshLimitExceeded(let count): "滑块验证码刷新已达上限（\(count) 次）。"
+        case .encryptionFailed: "滑块验证数据加密失败。"
+        case .invalidResponse: "无法识别滑块验证响应。"
+        case .unexpectedStatusCode(let status): "滑块验证请求失败（HTTP \(status)）。"
+        case .rejected(let code): "滑块验证未通过（业务码 \(code)）。"
+        case .invalidAttempts: "滑块验证尝试次数无效。"
+        }
+    }
 }
 
 /// Pixel displacement is in original-image coordinates; moveLength is in widget coordinates.

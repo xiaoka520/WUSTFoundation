@@ -5,6 +5,11 @@ public enum AuthServerLoginError: Error, Sendable, Equatable, LocalizedError {
     case invalidInput
     case invalidForm
     case invalidResponse
+    public enum ResponseFailure: Sendable, Equatable {
+        case unexpectedHost, responseTooLarge, invalidEncoding, nonHTTPResponse, missingURL
+        case invalidServerTime, invalidMethodResponse
+    }
+    case responseFailure(ResponseFailure)
     case unexpectedStatusCode(Int)
     /// The server returned to its authentication UI (rejected credentials or another verification step).
     case loginNotCompleted
@@ -22,6 +27,16 @@ public enum AuthServerLoginError: Error, Sendable, Equatable, LocalizedError {
         switch self {
         case .invalidInput: "登录参数无效。"
         case .invalidForm: "学校登录表单不符合预期，请使用官方网页登录。"
+        case .responseFailure(let reason):
+            switch reason {
+            case .unexpectedHost: "学校认证请求返回了非预期的站点。"
+            case .responseTooLarge: "学校认证响应超过大小限制。"
+            case .invalidEncoding: "学校认证页面无法按 UTF-8 解码。"
+            case .nonHTTPResponse: "学校认证服务未返回 HTTP 响应。"
+            case .missingURL: "学校认证响应缺少页面地址。"
+            case .invalidServerTime: "无法读取学校认证服务器的时间。"
+            case .invalidMethodResponse: "无法确认二次验证方式是否切换成功。"
+            }
         case .invalidResponse: "学校认证返回无法识别的响应。"
         case .unexpectedStatusCode(let status): "学校认证返回 HTTP \(status)。"
         case .loginNotCompleted: "学校认证尚未完成，可能需要额外验证。"
@@ -95,10 +110,8 @@ public struct AuthServerLoginService: Sendable {
             return AuthServerLoginPreparation(loginURL: loginURL, service: service,
                                                html: nil, captcha: nil, createdAt: createdAt)
         }
-        guard initial.url?.host == loginURL.host,
-              data.count < 12_000_000, let html = String(data: data, encoding: .utf8) else {
-            throw AuthServerLoginError.invalidResponse
-        }
+        guard initial.url?.host == loginURL.host else { throw AuthServerLoginError.responseFailure(.unexpectedHost) }
+        let html = try Self.decodePage(data)
         _ = try Self.passwordForm(html: html, loginURL: loginURL)
         let captcha = prepareAutomaticCaptcha
             ? try await AuthServerCaptchaService(referer: loginURL).prepare(using: session, diagnostics: diagnostics) : nil
@@ -153,10 +166,8 @@ public struct AuthServerLoginService: Sendable {
             return ManualAuthServerLoginPreparation(loginURL: loginURL, service: service,
                                                html: nil)
         }
-        guard initial.url?.host == loginURL.host,
-              data.count < 12_000_000, let html = String(data: data, encoding: .utf8) else {
-            throw AuthServerLoginError.invalidResponse
-        }
+        guard initial.url?.host == loginURL.host else { throw AuthServerLoginError.responseFailure(.unexpectedHost) }
+        let html = try Self.decodePage(data)
         _ = try Self.passwordForm(html: html, loginURL: loginURL)
         return ManualAuthServerLoginPreparation(loginURL: loginURL, service: service, html: html)
     }
@@ -187,7 +198,7 @@ public struct AuthServerLoginService: Sendable {
         do {
             return try await HTTPTransport().bounded(request, limit: limit, using: session, delegate: delegate)
         } catch HTTPError.responseTooLarge {
-            throw AuthServerLoginError.invalidResponse
+            throw AuthServerLoginError.responseFailure(.responseTooLarge)
         }
     }
 
@@ -237,10 +248,15 @@ public struct AuthServerLoginService: Sendable {
         return (salt, fields)
     }
 
+    static func decodePage(_ data: Data) throws -> String {
+        guard data.count < 12_000_000 else { throw AuthServerLoginError.responseFailure(.responseTooLarge) }
+        guard let html = String(data: data, encoding: .utf8) else { throw AuthServerLoginError.responseFailure(.invalidEncoding) }
+        return html
+    }
+
     static func http(_ response: URLResponse) throws -> HTTPURLResponse {
-        guard let response = response as? HTTPURLResponse, response.url != nil else {
-            throw AuthServerLoginError.invalidResponse
-        }
+        guard let response = response as? HTTPURLResponse else { throw AuthServerLoginError.responseFailure(.nonHTTPResponse) }
+        guard response.url != nil else { throw AuthServerLoginError.responseFailure(.missingURL) }
         guard response.statusCode == 200 else { throw AuthServerLoginError.unexpectedStatusCode(response.statusCode) }
         return response
     }

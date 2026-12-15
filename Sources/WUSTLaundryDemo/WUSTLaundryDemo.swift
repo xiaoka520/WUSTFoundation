@@ -221,38 +221,14 @@ struct WUSTLaundryDemo {
     }
 
     private static func message(for error: LaundryQueryError) -> String {
-        switch error {
-        case .invalidQuery: "洗衣机查询参数无效。"
-        case .invalidResponse: "无法识别胖乖返回的设备数据。"
-        case .unexpectedStatusCode(let status): "洗衣机查询失败（HTTP \(status)）。"
-        case .rejected(let code): "胖乖拒绝了设备查询（业务码 \(code)）。"
-        }
+        return error.localizedDescription
     }
 
     private static func message(for error: LaundryDeviceStartError) -> String {
-        switch error {
-        case .invalidQRCode: "二维码内容无效，未找到唯一的 NQT、SN 或 IMEI 设备参数。"
-        case .qrCodeNotFound: "图片中未识别到胖乖设备二维码。"
-        case .ambiguousQRCodes: "图片包含多个不同设备二维码，请只保留目标设备的二维码。"
-        case .invalidImage: "图片无法读取或文件过大。"
-        case .invalidSelection: "所选设备或模式不匹配，请重新扫码。"
-        case .unsupportedPaymentMethod: "该设备不支持当前支付方式。"
-        case .paymentMethodRequired: "服务器提供了多种支付方式，请先选择。"
-        case .invalidPaymentResponse: "预支付参数无效；订单可能已创建，请先检查订单状态。"
-        }
+        return error.localizedDescription
     }
 
     private static func message(for error: LaundryAuthError) -> String {
-        switch error {
-        case .invalidPhoneNumber: "手机号格式有误。"
-        case .invalidSMSCode: "短信验证码须为数字。"
-        case .captchaRequired: "胖乖要求在官方登录页完成人机验证，当前短信申请已停止。"
-        case .loginRequired: "胖乖服务端判定凭据已失效，请重新登录。"
-        case .unexpectedStatusCode(let status): "胖乖请求失败（HTTP \(status)）。"
-        case .rejected(let code): "胖乖服务端拒绝了请求（业务码 \(code)）。"
-        case .invalidResponse: "胖乖响应格式无法识别。"
-        case .accountMismatch: "胖乖返回的账号与已保存的凭据不一致。"
-        case .unexpectedWebOrigin: "请在胖乖官方网页完成登录。"
-        }
+        return error.localizedDescription
     }
 }

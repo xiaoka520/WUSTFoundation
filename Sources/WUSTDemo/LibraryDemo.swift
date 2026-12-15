@@ -65,30 +65,7 @@ enum LibraryDemo {
     }
 
     static func errorMessage(for error: LibraryError) -> String {
-        switch error {
-        case .invalidURL: return "图书馆请求地址无效。"
-        case .invalidResponse: return "图书馆返回了无效响应。"
-        case .unexpectedStatusCode(let code): return "图书馆请求失败（HTTP \(code)）。"
-        case .unexpectedRedirect: return "图书馆请求跳转到非预期地址。"
-        case .casServiceNotRegistered: return "图书馆 CAS 服务地址未注册，请更新登录配置。"
-        case .ssoFailed(let reason):
-            switch reason {
-            case .loginForm: return "学校统一认证返回了登录表单，请在学校页面登录图书馆。"
-            case .secondaryVerification: return "学校要求二次验证，请在学校页面完成。"
-            case .gatewayVerification: return "学校要求网关验证，请在学校页面完成。"
-            case .unrecognizedPage: return "统一认证返回了无法识别的页面。"
-            case .httpStatus(let status): return "图书馆认证请求返回 HTTP \(status)。"
-            case .missingLibrarySession: return "已跳回图书馆，但未建立读者会话。"
-            case .statisticsRejected: return "图书馆未接受当前会话，无法读取借阅统计。"
-            case .queryRejected: return "借阅统计验证成功，但图书馆拒绝了后续查询。"
-            }
-        case .authenticationRequired: return "图书馆会话未建立或已失效。"
-        case .invalidEncoding: return "图书馆响应编码无效。"
-        case .invalidPayload: return "图书馆响应结构无法识别。"
-        case .invalidPagination: return "图书馆分页参数无效。"
-        case .invalidBooklistID: return "图书馆书单 ID 无效。"
-        case .serviceRejected(let code): return "图书馆业务接口拒绝请求（业务码 \(code)）。"
-        }
+        return error.localizedDescription
     }
 
     private static func log(_ message: String) {

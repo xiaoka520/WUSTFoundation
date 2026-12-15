@@ -1,12 +1,37 @@
 import Foundation
 
-public enum ChaoxingInboxError: Error, Equatable {
+public enum ChaoxingInboxError: Error, Equatable, LocalizedError {
     case loginForm
     case authenticationRequired
     case unexpectedStatusCode(Int)
     case invalidResponse
     case response(ChaoxingInboxResponseIssue)
     case rejected
+
+    public var errorDescription: String? {
+        switch self {
+        case .loginForm: return "超星返回了登录页面，请重新登录。"
+        case .authenticationRequired: return "超星登录会话未建立或已失效。"
+        case .unexpectedStatusCode(let status): return "超星请求失败（HTTP \(status)）。"
+        case .invalidResponse: return "无法识别超星返回的数据。"
+        case .rejected: return "超星拒绝了通知查询。"
+        case .response(let issue):
+            let reason = switch issue.reason {
+            case .html: "返回了网页"
+            case .invalidJSON: "无法解析 JSON"
+            case .invalidRoot: "响应结构无效"
+            case .missingStatus: "缺少请求状态"
+            case .invalidStatus: "请求状态无效"
+            case .invalidNotices: "通知数据无效"
+            case .invalidList: "通知列表格式无效"
+            case .invalidRow: "通知条目格式无效"
+            case .missingCursor: "缺少下一页标识"
+            case .invalidCursor: "下一页标识无效"
+            case .repeatedCursor: "下一页标识重复"
+            }
+            return "超星通知第 \(issue.page) 页\(reason)（HTTP \(issue.httpStatus)）。"
+        }
+    }
 }
 
 /// Only results with a nil incompleteReason may replace a complete cached inbox.

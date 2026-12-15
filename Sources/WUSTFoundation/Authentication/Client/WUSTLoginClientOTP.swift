@@ -82,7 +82,7 @@ extension WUSTLoginClient {
 
     /// Internal, non-gated body used by the automatic OTP path (already inside `run`).
     func performSelectOTP(id: UUID) async throws -> AuthServerReAuthService.OTPBindingState? {
-        guard var held = authentication.pendingReAuth, held.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        guard let held = authentication.pendingReAuth, held.id == id else { throw WUSTLoginClientError.staleVerification }
         let expectedVersion = version
         guard held.challenge.availableMethods.contains(.otp) else { throw AuthServerReAuthError.methodUnavailable(.otp) }
         let switched = try await AuthServerReAuthService().switchMethodDetailed(.otp, for: held.challenge, using: held.session, sessionDiagnostics: sessionDiagnostics)
@@ -100,7 +100,7 @@ extension WUSTLoginClient {
             binding = switched.otpBinding
         }
         try checkActive(expectedVersion)
-        guard var current = authentication.pendingReAuth, current.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        guard var current = authentication.pendingReAuth, current.id == id else { throw WUSTLoginClientError.staleVerification }
         current.otpBinding = binding
         current.challenge = Self.asMethod(current.challenge, method: .otp, hint: nil)
         authentication.pendingReAuth = current
@@ -129,11 +129,12 @@ extension WUSTLoginClient {
     }
 
     private func performSendOTPBinding(id: UUID, channel: AuthServerReAuthService.OTPVerificationChannel) async throws -> AuthServerReAuthService.OTPBindingCodeReceipt {
-        guard let pending = authentication.pendingReAuth, pending.id == id, pending.challenge.currentMethod == .otp else { throw WUSTLoginClientError.verificationNotPending }
+        guard let pending = authentication.pendingReAuth, pending.id == id else { throw WUSTLoginClientError.staleVerification }
+        guard pending.challenge.currentMethod == .otp else { throw WUSTLoginClientError.verificationMethodMismatch }
         let expectedVersion = version
         let receipt = try await AuthServerReAuthService().sendOTPBindingCode(channel: channel, for: pending.challenge, using: pending.session, sessionDiagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
-        guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.staleVerification }
         return receipt
     }
 
@@ -153,14 +154,15 @@ extension WUSTLoginClient {
     }
 
     private func performFetchOTPBindingQR(id: UUID, code: String, channel: AuthServerReAuthService.OTPVerificationChannel) async throws -> Data {
-        guard let pending = authentication.pendingReAuth, pending.id == id, pending.challenge.currentMethod == .otp else { throw WUSTLoginClientError.verificationNotPending }
+        guard let pending = authentication.pendingReAuth, pending.id == id else { throw WUSTLoginClientError.staleVerification }
+        guard pending.challenge.currentMethod == .otp else { throw WUSTLoginClientError.verificationMethodMismatch }
         let expectedVersion = version
         // Between the school's code check and QR issuance this closure runs: logout/cancel
         // cancel the gated task, so cancellation here means "do not issue the QR".
         let image = try await AuthServerReAuthService().fetchOTPBindingQRCode(code: code, channel: channel, for: pending.challenge,
             using: pending.session, sessionDiagnostics: sessionDiagnostics) { try Task.checkCancellation() }
         try checkActive(expectedVersion)
-        guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        guard authentication.pendingReAuth?.id == id else { throw WUSTLoginClientError.staleVerification }
         return image
     }
 
@@ -260,7 +262,7 @@ extension WUSTLoginClient {
     }
 
     func performOTPSubmit(id: UUID, secret: OTPSecret, persistOnSuccess: Bool, stepOffset: Int = 0, trustDevice: Bool = false) async throws -> WUSTLoginResult {
-        guard var held = authentication.pendingReAuth, held.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        guard var held = authentication.pendingReAuth, held.id == id else { throw WUSTLoginClientError.staleVerification }
         guard held.challenge.currentMethod == .otp else { throw AuthServerReAuthError.methodNotSupported(held.challenge.currentMethod) }
         guard held.otpAttempts < Self.maxOTPAttempts else { throw OTPVerificationError.attemptsExhausted }
         held.otpAttempts += 1
@@ -275,7 +277,7 @@ extension WUSTLoginClient {
             throw error
         }
         try checkActive(expectedVersion)
-        guard var current = authentication.pendingReAuth, current.id == id else { throw WUSTLoginClientError.verificationNotPending }
+        guard var current = authentication.pendingReAuth, current.id == id else { throw WUSTLoginClientError.staleVerification }
         switch outcome {
         case .rejected:
             if current.otpAttempts >= Self.maxOTPAttempts { throw OTPVerificationError.attemptsExhausted }

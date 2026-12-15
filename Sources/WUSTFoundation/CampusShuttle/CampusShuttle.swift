@@ -62,10 +62,20 @@ public struct CampusShuttleDeparture: Codable, Hashable, Sendable {
     public let route: String
 }
 
-public enum CampusShuttleError: Error, Equatable, Sendable {
+public enum CampusShuttleError: Error, Equatable, Sendable, LocalizedError {
     case authenticationRequired
     case unexpectedStatusCode(Int)
     case rejected(Int)
     case invalidResponse
     case invalidSchedule
+
+    public var errorDescription: String? {
+        switch self {
+        case .authenticationRequired: return "门户未接受当前登录会话，无法读取校车时刻表。"
+        case .unexpectedStatusCode(let code): return "门户校车查询失败（HTTP \(code)）。"
+        case .rejected(let code): return "门户拒绝校车查询（业务码 \(code)）。"
+        case .invalidResponse: return "门户校车接口响应无效。"
+        case .invalidSchedule: return "门户校车表格格式无法识别。"
+        }
+    }
 }

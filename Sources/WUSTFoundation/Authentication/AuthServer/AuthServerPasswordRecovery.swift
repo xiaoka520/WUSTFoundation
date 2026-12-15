@@ -7,7 +7,7 @@ public enum AuthServerPasswordRecoveryMethod: String, Sendable, CaseIterable {
     case enterpriseWeChat = "weixinQy"
 }
 
-public enum AuthServerPasswordRecoveryError: Error, Sendable, Equatable {
+public enum AuthServerPasswordRecoveryError: Error, Sendable, Equatable, LocalizedError {
     case invalidInput
     case invalidStep
     case operationInProgress
@@ -15,6 +15,18 @@ public enum AuthServerPasswordRecoveryError: Error, Sendable, Equatable {
     case additionalIdentityVerificationRequired
     case rejected(code: String, message: String?, retryAfterSeconds: Int?)
     case passwordRejected(message: String?)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidInput: "找回密码的输入信息无效。"
+        case .invalidStep: "当前步骤已失效，请重新发起密码找回。"
+        case .operationInProgress: "上一次密码找回操作尚未结束。"
+        case .invalidResponse: "无法识别学校密码找回接口的响应。"
+        case .additionalIdentityVerificationRequired: "学校要求进一步核验身份，请在学校页面完成验证。"
+        case .rejected: "学校未接受本次密码找回请求。"
+        case .passwordRejected: "学校未接受新密码，请检查密码要求。"
+        }
+    }
 }
 
 /// A transaction for one account. The caller collects all CAPTCHA and verification code input.

@@ -190,6 +190,9 @@ extension ChaoxingInboxTests {
         let html = """
         <h3><a href="https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=1&amp;clazzid=2&amp;cpi=3">英语</a></h3>
         """
+        #expect(throws: ChaoxingCourseError.invalidClassID) {
+            try ChaoxingCourse.parse(html.replacingOccurrences(of: "clazzid=2", with: "clazzid=x"))
+        }
         let course = try #require(try ChaoxingCourse.parse(html).first)
         let now = Date(timeIntervalSince1970: 1_000)
         let list = try #require(URL(string: "https://mooc1.chaoxing.com/mooc2/work/list?enc=test"))
@@ -219,10 +222,10 @@ extension ChaoxingInboxTests {
             return try page(index)
         }
         let short = try await ChaoxingCourses.homeworkPages(list) { _ in try page(1) }
-        #expect(short.incomplete && short.tasks == work.tasks)
+        #expect(short.issue == .invalidPagination && short.tasks == work.tasks)
         let ai = #"{"status":true,"data":{"activeList":[{"type":77,"nameOne":"对话10"},{"type":77,"nameOne":"对话2"},{"type":1,"nameOne":"签到"}]}}"#
         let exam = #"{"status":true,"data":[{"title":"考试10","endTime":2000000},{"title":"考试2","endTime":2000000},{"title":"考试3","endTime":1500000},{"title":"过期","endTime":1000000}]}"#
-        #expect(!work.incomplete)
+        #expect(work.issue == nil)
         let tasks = try work.tasks + course.tasks(Data(ai.utf8), icon: .aiPractice) + course.tasks(Data(exam.utf8), icon: .exam)
         let result = ChaoxingCourseTasks(tasks, missing: [], now: now)
         #expect(result.exams.map(\.title) == ["考试3", "考试2", "考试10"])

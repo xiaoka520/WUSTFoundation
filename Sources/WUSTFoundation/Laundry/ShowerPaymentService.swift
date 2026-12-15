@@ -1,9 +1,17 @@
 import Foundation
 
-public enum ShowerPaymentError: Error, Sendable {
+public enum ShowerPaymentError: Error, Sendable, LocalizedError {
     case invalidOrder
     case invalidResponse
     case invalidCashierParameters
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidOrder: "淋浴订单信息无效。"
+        case .invalidResponse: "无法识别淋浴支付响应，请先核对订单状态。"
+        case .invalidCashierParameters: "淋浴收银台参数无效，请先核对订单状态。"
+        }
+    }
 }
 
 public struct ShowerSettlement: Decodable, Sendable {

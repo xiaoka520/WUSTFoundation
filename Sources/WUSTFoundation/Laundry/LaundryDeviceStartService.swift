@@ -17,7 +17,7 @@ public struct LaundryDeviceStartService: Sendable {
 
     public func resolveQRCode(_ code: LaundryQRCode, credential: LaundryCredential) async throws -> LaundryScannedDevice {
         let result: LaundryScannedDevice = try await post("goods/scan/v2", fields: [code.kind.rawValue: code.value], credential: credential)
-        guard Self.isGoodsID(result.id) else { throw LaundryQueryError.invalidResponse }
+        guard Self.isGoodsID(result.id) else { throw LaundryQueryError.responseFailure(.invalidDeviceID) }
         return result
     }
 
@@ -26,7 +26,7 @@ public struct LaundryDeviceStartService: Sendable {
         let result: LaundryDeviceDetails = try await post("goods/normal/details", fields: ["goodsId": goodsID], credential: credential)
         guard result.goodsID == goodsID, !result.name.isEmpty, Self.isGoodsID(result.organizationID),
               result.payTypes.allSatisfy({ $0 >= 0 }) else {
-            throw LaundryQueryError.invalidResponse
+            throw LaundryQueryError.responseFailure(.invalidDevice)
         }
         return result
     }
@@ -36,7 +36,7 @@ public struct LaundryDeviceStartService: Sendable {
         let result: [LaundryDeviceMode] = try await post("goods/normal/skus", fields: ["goodsId": goodsID], credential: credential)
         guard Set(result.map(\.skuID)).count == result.count,
               result.allSatisfy({ Self.isGoodsID($0.skuID) && !$0.name.isEmpty && !$0.price.isEmpty }) else {
-            throw LaundryQueryError.invalidResponse
+            throw LaundryQueryError.responseFailure(.invalidModes)
         }
         return result
     }
@@ -63,7 +63,7 @@ public struct LaundryDeviceStartService: Sendable {
             "items": String(decoding: try encoder.encode(items), as: UTF8.self),
             "promotions": String(decoding: try encoder.encode(promotions), as: UTF8.self),
         ], credential: credential)
-        guard Self.isOrderID(result.orderID), !result.tradeNo.isEmpty else { throw LaundryQueryError.invalidResponse }
+        guard Self.isOrderID(result.orderID), !result.tradeNo.isEmpty else { throw LaundryQueryError.responseFailure(.invalidTrade) }
         return result
     }
 
@@ -131,7 +131,7 @@ public struct LaundryDeviceStartService: Sendable {
         fields["token"] = credential.token
         do {
             let result: Payload? = try await api.post(path, fields: fields)
-            guard let result else { throw LaundryQueryError.invalidResponse }
+            guard let result else { throw LaundryQueryError.responseFailure(.missingData) }
             return result
         } catch LaundryQueryError.rejected(2) {
             throw LaundryAuthError.loginRequired

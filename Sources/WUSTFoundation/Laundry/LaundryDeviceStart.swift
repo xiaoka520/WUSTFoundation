@@ -155,12 +155,16 @@ public struct LaundryPreparedDeviceStart: Sendable {
 }
 
 /// An order already exists. Retry prepayment for this order, not trade creation.
-public struct LaundryPaymentPreparationError: Error, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+public struct LaundryPaymentPreparationError: Error, Sendable, CustomStringConvertible, CustomDebugStringConvertible, LocalizedError {
     public let trade: LaundryTrade
     public let binding: LaundryPaymentBinding
     public let underlyingError: any Error
     public var description: String { "LaundryPaymentPreparationError" }
     public var debugDescription: String { description }
+
+    public var errorDescription: String? {
+        "订单已创建，但未能完成预支付准备。请先检查订单状态，避免重复下单。"
+    }
 }
 
 private extension KeyedDecodingContainer {
