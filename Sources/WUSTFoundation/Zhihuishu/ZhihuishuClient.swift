@@ -40,6 +40,8 @@ public actor ZhihuishuClient {
     private var session: URLSession
     private var busy = false
     private var version = 0
+    // A restore or snapshot immediately preceding a course read already checked isLogin.
+    private var courseVerification: TimeInterval?
     private var consumed = Set<UUID>()
     static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
     static let loginURL = URL(string: "https://login.zhihuishu.com/?origin=zhs")!
@@ -96,6 +98,7 @@ public actor ZhihuishuClient {
         try Task.checkCancellation()
         guard hasAcceptedTerms else { throw ZhihuishuLoginError.termsNotAccepted }
         guard !password.isEmpty, !verification.validation.isEmpty else { throw ZhihuishuLoginError.invalidInput }
+        courseVerification = nil
         let age = Date().timeIntervalSince(verification.createdAt)
         guard age >= 0, age < 120, !consumed.contains(verification.id) else { throw ZhihuishuLoginError.verificationExpired }
         let generation = version
@@ -170,6 +173,7 @@ public actor ZhihuishuClient {
         try check(generation)
         let cookies = (session.configuration.httpCookieStorage?.cookies ?? [])
             .filter(Self.isZhihuishuCookie).map(ZhihuishuSessionSnapshot.Cookie.init)
+        courseVerification = ProcessInfo.processInfo.systemUptime
         return ZhihuishuSessionSnapshot(studentID: studentID, cookies: cookies)
     }
 
@@ -200,12 +204,30 @@ public actor ZhihuishuClient {
         guard result.rt else { return false }
         session.invalidateAndCancel()
         session = candidate
+        courseVerification = ProcessInfo.processInfo.systemUptime
         adopted = true
         consumed.removeAll()
         return true
     }
 
+    func withCourseSession<Value: Sendable>(
+        perform: @Sendable (URLSession) async throws -> Value
+    ) async throws -> Value {
+        guard !busy else { throw ZhihuishuLoginError.operationInProgress }
+        let verified = courseVerification
+        courseVerification = nil
+        guard let verified, ProcessInfo.processInfo.systemUptime - verified < 5 else {
+            return try await withAuthenticatedSession(perform: perform)
+        }
+        let generation = version
+        try check(generation)
+        let value = try await perform(session)
+        try check(generation)
+        return value
+    }
+
     public func isLoggedIn() async throws -> Bool {
+        courseVerification = nil
         let generation = version
         let result: StatusResponse = try await decode(Self.request(Self.statusURL))
         try check(generation)
@@ -226,6 +248,7 @@ public actor ZhihuishuClient {
     }
 
     public func logout() {
+        courseVerification = nil
         version += 1
         session.invalidateAndCancel()
         session = Self.makeSession(configuration)
