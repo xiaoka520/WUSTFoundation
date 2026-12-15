@@ -86,7 +86,7 @@ struct ChaoxingCourses {
     // snapshot instead of appending duplicate tasks or mixing same-named classes.
     static func collect(
         _ courses: [ChaoxingCourse],
-        load: (ChaoxingCourse, ChaoxingCourseTask.Icon) async throws -> (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?)
+        load: @escaping @Sendable (ChaoxingCourse, ChaoxingCourseTask.Icon) async throws -> (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?)
     ) async throws -> ChaoxingCourseTasks {
         let lists = courses.flatMap { course in ChaoxingCourseTask.Icon.allCases.map { (course, $0) } }
         var rows = Array(repeating: [ChaoxingCourseTask](), count: lists.count)
@@ -94,28 +94,46 @@ struct ChaoxingCourses {
         var pending = Array(lists.indices)
         for pass in 0...1 {
             var retry: [Int] = []
-            for index in pending {
-                try Task.checkCancellation()
-                let (course, icon) = lists[index]
-                do {
-                    let page = try await load(course, icon)
-                    if page.issue == nil || page.tasks.count >= rows[index].count {
-                        rows[index] = page.tasks
+            typealias Page = (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?)
+            try await withThrowingTaskGroup(of: (Int, Result<Page, Error>).self) { group in
+                var queue = pending.makeIterator()
+                func enqueue(_ index: Int) {
+                    let (course, icon) = lists[index]
+                    group.addTask {
+                        try Task.checkCancellation()
+                        do {
+                            return (index, .success(try await load(course, icon)))
+                        } catch ChaoxingInboxError.authenticationRequired {
+                            throw ChaoxingInboxError.authenticationRequired
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            return (index, .failure(error))
+                        }
                     }
-                    if let reason = page.issue {
-                        missing[index] = .init(courseName: course.name, icon: icon, reason: reason)
-                        retry.append(index)
-                    } else {
-                        missing[index] = nil
-                    }
-                } catch ChaoxingInboxError.authenticationRequired {
-                    throw ChaoxingInboxError.authenticationRequired
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
+                }
+                // Limit independent lists. Each homework pager remains sequential.
+                for _ in 0..<3 {
+                    guard let index = queue.next() else { break }
+                    enqueue(index)
+                }
+                while let (index, result) = try await group.next() {
                     try Task.checkCancellation()
-                    missing[index] = .init(courseName: course.name, icon: icon, reason: error as? ChaoxingCourseError ?? .requestFailed)
-                    if shouldRetry(error) { retry.append(index) }
+                    let (course, icon) = lists[index]
+                    switch result {
+                    case .success(let page):
+                        if page.issue == nil || page.tasks.count >= rows[index].count {
+                            rows[index] = page.tasks
+                        }
+                        missing[index] = page.issue.map {
+                            .init(courseName: course.name, icon: icon, reason: $0)
+                        }
+                        if page.issue != nil { retry.append(index) }
+                    case .failure(let error):
+                        missing[index] = .init(courseName: course.name, icon: icon, reason: error as? ChaoxingCourseError ?? .requestFailed)
+                        if shouldRetry(error) { retry.append(index) }
+                    }
+                    if let next = queue.next() { enqueue(next) }
                 }
             }
             guard pass == 0, !retry.isEmpty else { break }
