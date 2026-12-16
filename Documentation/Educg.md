@@ -1,5 +1,29 @@
 # 希冀首页任务
 
+## 原生独立账号登录
+
+希冀使用独立凭据。即使账号看起来像学号，也不要从教务账号预填、锁定或复用密码。宿主自行控制展示和取消。
+
+```swift
+EducgNativeLoginView { client in
+    self.client = client
+    showingLogin = false
+}
+```
+
+自定义表单可以使用以下两步。保持同一个 challenge 到用户手动输入验证码。切换账号、换图或提交失败时重新 prepare。WF 不保存密码，不自动重试登录。
+
+```swift
+let challenge = try await EducgLogin.prepare(account: account)
+let imageData = challenge.captchaImage
+// 展示 imageData，在用户输入后提交
+let client = try await challenge.login(password: password, captchaCode: code)
+```
+
+原生登录的 client.account 和快照 account 是用户填写的希冀账号。按该账号隔离 Keychain 和任务缓存。旧版快照和网页登录的 account 为 nil，应单独存放，不能自动归属当前教务账号。
+
+## 官方网页登录备选
+
 在 SwiftUI 中展示 `EducgLoginView`。用户在官方学生页自行填写学号、密码和验证码。登录成功后 WF 会在独立临时会话里验证学生首页，宿主负责关闭登录界面并保留 client。
 
 ```swift
@@ -13,6 +37,8 @@ EducgLoginView { result in
     }
 }
 ```
+
+## 首页任务与恢复
 
 ```swift
 let tasks = try await client.fetchCourseTasks()

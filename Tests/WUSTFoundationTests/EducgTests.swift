@@ -17,4 +17,16 @@ struct EducgTests {
         #expect(tasks.map(\.title) == ["实验五-课后练习（实验报告）"])
         #expect(tasks.first?.deadline == ISO8601DateFormatter().date(from: "2026-12-22T04:00:00Z"))
     }
+    @Test func independentLoginForm() throws {
+        let form = try EducgLoginForm(html: """
+        <script>window.CG_LOGIN_KEY = "000102030405060708090a0b0c0d0e0f";
+        window.CG_LOGIN_TICKET = "a+b=";</script>
+        <form name="loginForm" action="/login/loginproc.jsp">
+        <input name="IndexStyle" value="1"><input name="stid"><input name="pwd">
+        <input name="captchaCode"><img src="/cgjiaoyan"></form>
+        """)
+        let request = try form.request(account: "demo&1", password: "demo+pass", code: "AbC")
+        let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+        #expect(body == "IndexStyle=1&stid=demo%261&pwd=JDmIhdwYnsNGLyvFWZwxUw%3D%3D&captchaCode=AbC&loginTicket=a%2Bb%3D")
+    }
 }

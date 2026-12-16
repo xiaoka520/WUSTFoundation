@@ -1,0 +1,103 @@
+#if canImport(SwiftUI)
+import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// Independent Educg credentials. The caller owns presentation and secure session storage.
+@MainActor
+public struct EducgNativeLoginView: View {
+    @State private var account = ""
+    @State private var password = ""
+    @State private var code = ""
+    @State private var challenge: EducgLogin?
+    @State private var image: Image?
+    @State private var message = ""
+    @State private var operation: Task<Void, Never>?
+    private let onSignedIn: @MainActor (EducgClient) -> Void
+
+    public init(onSignedIn: @escaping @MainActor (EducgClient) -> Void) {
+        self.onSignedIn = onSignedIn
+    }
+
+    public var body: some View {
+        Form {
+            Section("希冀独立账号") {
+                TextField("希冀账号（学号）", text: $account)
+                    .disableAutocorrection(true)
+                    .onChange(of: account) { _ in resetChallenge() }
+                SecureField("希冀密码", text: $password)
+            }
+            Section("图形验证码") {
+                HStack {
+                    if let image {
+                        image.resizable().scaledToFit().frame(width: 130, height: 48)
+                            .accessibilityLabel("希冀验证码图片")
+                    }
+                    Button(image == nil ? "获取验证码" : "换一张") { run(submit: false) }
+                        .disabled(account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if challenge != nil {
+                    TextField("输入图片中的字符", text: $code)
+                        .disableAutocorrection(true)
+                        #if !os(macOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                }
+            }
+            if !message.isEmpty { Text(message).foregroundStyle(.red) }
+            if operation != nil { ProgressView() }
+            Button("登录希冀") { run(submit: true) }
+                .disabled(challenge == nil || password.isEmpty || code.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        .disabled(operation != nil)
+        .onDisappear {
+            operation?.cancel()
+            operation = nil
+            password = ""
+            resetChallenge()
+        }
+    }
+
+    private func resetChallenge() {
+        challenge = nil
+        image = nil
+        code = ""
+        message = ""
+    }
+
+    private func run(submit: Bool) {
+        guard operation == nil else { return }
+        operation = Task { @MainActor in
+            defer { if !Task.isCancelled { operation = nil } }
+            do {
+                if submit, let challenge {
+                    let client = try await challenge.login(password: password, captchaCode: code)
+                    try Task.checkCancellation()
+                    password = ""
+                    resetChallenge()
+                    onSignedIn(client)
+                } else {
+                    resetChallenge()
+                    let next = try await EducgLogin.prepare(account: account)
+                    try Task.checkCancellation()
+                    #if os(macOS)
+                    guard let bitmap = NSImage(data: next.captchaImage) else { throw EducgError.invalidPage }
+                    image = Image(nsImage: bitmap)
+                    #else
+                    guard let bitmap = UIImage(data: next.captchaImage) else { throw EducgError.invalidPage }
+                    image = Image(uiImage: bitmap)
+                    #endif
+                    challenge = next
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                resetChallenge()
+                message = error.localizedDescription
+            }
+        }
+    }
+}
+#endif
