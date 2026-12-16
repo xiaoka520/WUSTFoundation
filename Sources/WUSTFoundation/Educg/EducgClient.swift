@@ -40,6 +40,7 @@ public struct EducgSessionSnapshot: Codable, Sendable {
         }
     }
 
+    public let account: String?
     let cookies: [Cookie]
 }
 
@@ -47,21 +48,23 @@ private final class EducgRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(request.url.map(EducgClient.allowed) == true ? request : nil)
+        completionHandler(request.httpMethod == "GET" && request.url.map(EducgClient.allowed) == true ? request : nil)
     }
 }
 
 public final class EducgClient: Sendable {
     static let loginURL = URL(string: "https://course.educg.net/indexcs/simple.jsp")!
     static let homeURL = URL(string: "https://course.educg.net/main.jsp")!
-    private let session: URLSession
+    let session: URLSession
+    public let account: String?
 
     static func allowed(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == "course.educg.net" && (url.port ?? 443) == 443
             && url.user == nil && url.password == nil
     }
 
-    init(cookies: [HTTPCookie]) {
+    init(cookies: [HTTPCookie], account: String? = nil) {
+        self.account = account
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
@@ -77,13 +80,13 @@ public final class EducgClient: Sendable {
 
     public func sessionSnapshot() -> EducgSessionSnapshot {
         let cookies = session.configuration.httpCookieStorage?.cookies ?? []
-        return EducgSessionSnapshot(cookies: cookies.compactMap(EducgSessionSnapshot.Cookie.init))
+        return EducgSessionSnapshot(account: account, cookies: cookies.compactMap(EducgSessionSnapshot.Cookie.init))
     }
 
     public static func restoreSession(_ snapshot: EducgSessionSnapshot) async throws -> EducgClient? {
         let cookies = snapshot.cookies.compactMap(\.restored)
         guard !cookies.isEmpty else { return nil }
-        let client = EducgClient(cookies: cookies)
+        let client = EducgClient(cookies: cookies, account: snapshot.account)
         do {
             _ = try await client.home()
             return client
