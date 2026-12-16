@@ -101,6 +101,14 @@ public final class EducgClient: Sendable {
         if http.statusCode == 401 || final.path == Self.loginURL.path { throw EducgError.loginRequired }
         guard http.statusCode == 200, let html = String(data: data, encoding: .utf8)
         else { throw EducgError.requestFailed }
+        // Anonymous main.jsp returns 200, an empty body and a fresh session cookie.
+        // Keep other empty responses distinguishable from an authentication failure.
+        if final.path == Self.homeURL.path, data.isEmpty,
+           let header = http.value(forHTTPHeaderField: "Set-Cookie"),
+           HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: final)
+            .contains(where: { $0.name == "educg_session" }) {
+            throw EducgError.loginRequired
+        }
         let doc = try SwiftSoup.parse(html, final.absoluteString)
         if try doc.select("form[name=loginForm], input[name=captchaCode]").first() != nil {
             throw EducgError.loginRequired
