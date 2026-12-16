@@ -78,7 +78,7 @@ let tasks = try await client.fetchCourseTasks()
 let snapshot = client.sessionSnapshot()
 ```
 
-每次刷新只请求当前会话的 `https://course.educg.net/main.jsp`。不切换课程，不跟随卡片进入作业或考试。保留首页尚未截止的任务，包含尚未开始的任务。首页没有提交状态，不能将这些任务统一标成未提交。空列表只表示首页没有识别到有效任务。
+每次刷新先读取当前会话的 `https://course.educg.net/main.jsp`，再并发读取首页启用的已知任务区域（包括 `assignment/mainActiveAssigns.jsp`）。将首页和各区域的卡片按任务 ID 去重。任一区域请求或解析失败时抛出错误，宿主应保留上一次成功的结果。不切换课程，不跟随卡片进入作业或考试。保留首页尚未截止的任务，包含尚未开始的任务。首页没有提交状态，不能将这些任务统一标成未提交。空列表只表示首页没有识别到有效任务。
 
 `EducgTask` 提供 id、kind、category（网页类别原文）、title、startTime、deadline。日期按北京时间解析，建议展示时指定 Asia/Shanghai。结果按截止时间、标题自然顺序、id 排列。当前已观察到作业卡片，其他类别仅支持相同布局及起止时间格式。
 
