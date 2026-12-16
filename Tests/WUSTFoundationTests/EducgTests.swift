@@ -17,6 +17,62 @@ struct EducgTests {
         #expect(tasks.map(\.title) == ["实验五-课后练习（实验报告）"])
         #expect(tasks.first?.deadline == ISO8601DateFormatter().date(from: "2026-12-22T04:00:00Z"))
     }
+    @Test func dynamicPanelsAreScopedDeduplicatedAndSorted() async throws {
+        let doc = try SwiftSoup.parse("""
+        <div id="activeAssignsDIV"></div><div id="activeEXPsDIV"></div>
+        <div id="bulltinList"></div>
+        <script>
+        $("#activeAssignsDIV").load("assignment/mainActiveAssigns.jsp", function() {});
+        $('#activeAssignsDIV').load('/assignment/mainActiveAssigns.jsp');
+        $("#activeEXPsDIV").load("exp/mainActiveEXPs.jsp");
+        $("#activePersonalDIV").load("assignment/mainActivePersonal.jsp");
+        $("#bulltinList").load("bulletin/index.jsp");
+        </script>
+        """)
+        #expect(try EducgHome.paths(in: doc) == ["assignment/mainActiveAssigns.jsp", "exp/mainActiveEXPs.jsp"])
+        let date = try #require(ISO8601DateFormatter().date(from: "2026-12-16T13:00:00Z"))
+        let tasks = try await EducgHome.tasks(in: doc, now: date) { path, now in
+            var html = """
+            <div><div><span>作业</span><p>实验报告</p></div>
+            <div>作业时间：2026-12-11 08:00:00 - 2026-12-22 12:00:00</div>
+            <a href="assignment/index.jsp?assignID=123">进入作业</a></div>
+            """
+            if path == "exp/mainActiveEXPs.jsp" {
+                html += """
+                <div>云实验 练习 云实验时间：2026-12-17 08:00:00 - 2026-12-20 12:00:00
+                <a href="exp/index.jsp">进入实验</a></div>
+                """
+            }
+            return try EducgHome.parse(SwiftSoup.parse(html), now: now)
+        }
+        #expect(tasks.map(\.title) == ["练习", "实验报告"])
+        #expect(tasks.last?.id == "assignment-123")
+    }
+
+    @Test func failedPanelCannotPublishAPartialList() async throws {
+        let doc = try SwiftSoup.parse("""
+        <div id="activeAssignsDIV"></div><div id="activeEXPsDIV"></div>
+        <script>
+        $("#activeAssignsDIV").load("assignment/mainActiveAssigns.jsp");
+        $("#activeEXPsDIV").load("exp/mainActiveEXPs.jsp");
+        </script>
+        """)
+        await #expect(throws: EducgError.self) {
+            try await EducgHome.tasks(in: doc, now: .now) { path, _ in
+                if path.hasPrefix("assignment/") { throw EducgError.requestFailed }
+                return []
+            }
+        }
+    }
+
+    @Test func unexpectedPanelURLIsRejected() throws {
+        let doc = try SwiftSoup.parse("""
+        <div id="activeAssignsDIV"></div>
+        <script>$("#activeAssignsDIV").load("https://example.org/assignments");</script>
+        """)
+        #expect(throws: EducgError.self) { try EducgHome.paths(in: doc) }
+    }
+
     @Test func independentLoginForm() throws {
         let form = try EducgLoginForm(html: """
         <script>window.CG_LOGIN_KEY = "000102030405060708090a0b0c0d0e0f";

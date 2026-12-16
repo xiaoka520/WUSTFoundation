@@ -95,10 +95,19 @@ public final class EducgClient: Sendable {
 
     private func page(_ url: URL) async throws -> Document {
         guard Self.allowed(url) else { throw EducgError.invalidPage }
-        let (data, response) = try await session.data(from: url)
+        var request = URLRequest(url: url)
+        if url != Self.homeURL {
+            request.setValue(Self.homeURL.absoluteString, forHTTPHeaderField: "Referer")
+            request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        }
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, let final = http.url, Self.allowed(final)
         else { throw EducgError.requestFailed }
         if http.statusCode == 401 || final.path == Self.loginURL.path { throw EducgError.loginRequired }
+        if url != Self.homeURL, final.path != url.path {
+            if final.path == Self.homeURL.path { throw EducgError.loginRequired }
+            throw EducgError.invalidPage
+        }
         guard http.statusCode == 200, let html = String(data: data, encoding: .utf8)
         else { throw EducgError.requestFailed }
         // Anonymous main.jsp returns 200, an empty body and a fresh session cookie.
@@ -116,10 +125,13 @@ public final class EducgClient: Sendable {
         return doc
     }
 
-    /// Read only main.jsp for the currently selected course.
+    /// Read the current homepage and its active task panels without opening any task.
     public func fetchCourseTasks() async throws -> [EducgTask] {
         let doc = try await home()
-        return try EducgHome.parse(doc, now: Date())
+        return try await EducgHome.tasks(in: doc, now: Date()) { [self] path, now in
+            let fragment = try await page(Self.homeURL.deletingLastPathComponent().appendingPathComponent(path))
+            return try EducgHome.parse(fragment, now: now)
+        }
     }
 
     func validateSession() async throws { _ = try await home() }
