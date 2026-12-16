@@ -30,6 +30,7 @@ let package = Package(
             dependencies: [
                 .product(name: "SwiftSoup", package: "SwiftSoup")
             ],
+            resources: [.copy("Educg/Resources/EducgCaptcha.mlpackage")],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency")
             ],
@@ -37,6 +38,7 @@ let package = Package(
         .testTarget(
             name: "WUSTFoundationTests",
             dependencies: ["WUSTFoundation"],
+            resources: [.copy("Fixtures/EducgCaptcha")],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency")
             ],
