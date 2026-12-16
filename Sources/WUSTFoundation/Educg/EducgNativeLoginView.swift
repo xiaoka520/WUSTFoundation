@@ -9,7 +9,11 @@ import UIKit
 /// Independent Educg credentials. The caller owns presentation and secure session storage.
 @MainActor
 public struct EducgNativeLoginView: View {
-    @State private var account = ""
+    @State private var account: String
+    @State private var restoring: Bool
+    @State private var retry = 0
+    @State private var restoreError: String?
+    private let snapshot: EducgSessionSnapshot?
     @State private var password = ""
     @State private var code = ""
     @State private var challenge: EducgLogin?
@@ -19,10 +23,47 @@ public struct EducgNativeLoginView: View {
     private let onSignedIn: @MainActor (EducgClient) -> Void
 
     public init(onSignedIn: @escaping @MainActor (EducgClient) -> Void) {
+        self.init(snapshot: nil, onSignedIn: onSignedIn)
+    }
+
+    public init(snapshot: EducgSessionSnapshot?, onSignedIn: @escaping @MainActor (EducgClient) -> Void) {
+        self.snapshot = snapshot
+        _account = State(initialValue: snapshot?.account ?? "")
+        _restoring = State(initialValue: snapshot != nil)
         self.onSignedIn = onSignedIn
     }
 
     public var body: some View {
+        if restoring, let snapshot {
+            VStack(spacing: 16) {
+                if let restoreError {
+                    Text(restoreError)
+                    Button("重试") {
+                        self.restoreError = nil
+                        retry += 1
+                    }
+                    Button("使用账号登录") { restoring = false }
+                } else {
+                    ProgressView("正在恢复希冀会话")
+                }
+            }
+            .task(id: retry) {
+                do {
+                    let client = try await EducgClient.restoreSession(snapshot)
+                    try Task.checkCancellation()
+                    if let client { onSignedIn(client) }
+                    else { restoring = false }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    restoreError = error.localizedDescription
+                }
+            }
+        } else {
+            loginForm
+        }
+    }
+
+    private var loginForm: some View {
         Form {
             Section("希冀独立账号") {
                 TextField("希冀账号（学号）", text: $account)
