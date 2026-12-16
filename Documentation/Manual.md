@@ -707,3 +707,7 @@ let qr = try await client.fetchIdentityQRCode()
 ### 热水器后付费与一卡通
 
 `ShowerPaymentService.createSettlement(preOrderNo:credential:)` 将设备预生成号转成正式订单；`prepareCampusCardPayment(orderID:credential:)` 固定使用一卡通 1501，返回 `CampusCardPayment.cashierURL` 由 App 承载官方收银台。支付回调后用 `fetchPaymentStatus(orderID:credential:)` 核对服务端状态。未自动解锁、扣费或重试支付，详见 [接入流程与验收边界](ShowerPayment.md)。
+
+### 希冀首页任务
+
+参见[希冀登录、会话恢复与首页任务](Educg.md)。

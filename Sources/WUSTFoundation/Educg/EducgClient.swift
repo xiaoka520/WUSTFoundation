@@ -1,0 +1,122 @@
+import Foundation
+import SwiftSoup
+
+public enum EducgError: Error, LocalizedError, Sendable {
+    case loginRequired, invalidPage, requestFailed
+
+    public var errorDescription: String? {
+        switch self {
+        case .loginRequired: "请重新登录希冀。"
+        case .invalidPage: "无法识别希冀任务页面。"
+        case .requestFailed: "希冀页面请求未成功。"
+        }
+    }
+}
+
+/// Contains credentials. Store in the host's per-account Keychain only.
+public struct EducgSessionSnapshot: Codable, Sendable {
+    struct Cookie: Codable, Sendable {
+        let name: String
+        let value: String
+        let path: String
+        let expires: Date?
+
+        init?(_ cookie: HTTPCookie) {
+            guard ["course.educg.net", ".course.educg.net", ".educg.net"].contains(cookie.domain.lowercased())
+            else { return nil }
+            name = cookie.name
+            value = cookie.value
+            path = cookie.path
+            expires = cookie.expiresDate
+        }
+
+        var restored: HTTPCookie? {
+            guard expires.map({ $0 > Date() }) ?? true else { return nil }
+            var properties: [HTTPCookiePropertyKey: Any] = [
+                .name: name, .value: value, .path: path, .secure: "TRUE", .domain: "course.educg.net"
+            ]
+            if let expires { properties[.expires] = expires }
+            return HTTPCookie(properties: properties)
+        }
+    }
+
+    let cookies: [Cookie]
+}
+
+private final class EducgRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(request.url.map(EducgClient.allowed) == true ? request : nil)
+    }
+}
+
+public final class EducgClient: Sendable {
+    static let loginURL = URL(string: "https://course.educg.net/indexcs/simple.jsp")!
+    static let homeURL = URL(string: "https://course.educg.net/main.jsp")!
+    private let session: URLSession
+
+    static func allowed(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == "course.educg.net" && (url.port ?? 443) == 443
+            && url.user == nil && url.password == nil
+    }
+
+    init(cookies: [HTTPCookie]) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        for cookie in cookies {
+            if let scoped = EducgSessionSnapshot.Cookie(cookie)?.restored {
+                configuration.httpCookieStorage?.setCookie(scoped)
+            }
+        }
+        session = URLSession(configuration: configuration, delegate: EducgRedirects(), delegateQueue: nil)
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    public func sessionSnapshot() -> EducgSessionSnapshot {
+        let cookies = session.configuration.httpCookieStorage?.cookies ?? []
+        return EducgSessionSnapshot(cookies: cookies.compactMap(EducgSessionSnapshot.Cookie.init))
+    }
+
+    public static func restoreSession(_ snapshot: EducgSessionSnapshot) async throws -> EducgClient? {
+        let cookies = snapshot.cookies.compactMap(\.restored)
+        guard !cookies.isEmpty else { return nil }
+        let client = EducgClient(cookies: cookies)
+        do {
+            _ = try await client.home()
+            return client
+        } catch EducgError.loginRequired { return nil }
+    }
+
+    private func page(_ url: URL) async throws -> Document {
+        guard Self.allowed(url) else { throw EducgError.invalidPage }
+        let (data, response) = try await session.data(from: url)
+        guard let http = response as? HTTPURLResponse, let final = http.url, Self.allowed(final)
+        else { throw EducgError.requestFailed }
+        if http.statusCode == 401 || final.path == Self.loginURL.path { throw EducgError.loginRequired }
+        guard http.statusCode == 200, let html = String(data: data, encoding: .utf8)
+        else { throw EducgError.requestFailed }
+        let doc = try SwiftSoup.parse(html, final.absoluteString)
+        if try doc.select("form[name=loginForm], input[name=captchaCode]").first() != nil {
+            throw EducgError.loginRequired
+        }
+        return doc
+    }
+
+    /// Read only main.jsp for the currently selected course.
+    public func fetchCourseTasks() async throws -> [EducgTask] {
+        let doc = try await home()
+        return try EducgHome.parse(doc, now: Date())
+    }
+
+    func validateSession() async throws { _ = try await home() }
+
+    private func home() async throws -> Document {
+        let doc = try await page(Self.homeURL)
+        guard try doc.select("a[href*=redirect.jsp]").contains(where: { try $0.text() == "首页" })
+        else { throw EducgError.invalidPage }
+        return doc
+    }
+}
