@@ -132,6 +132,19 @@ public struct EducgNativeLoginView: View {
                     image = Image(uiImage: bitmap)
                     #endif
                     challenge = next
+                    do {
+                        let bytes = next.captchaImage
+                        let recognition = try await Task.detached(priority: .userInitiated) {
+                            try EducgCaptchaRecognizer().recognize(imageData: bytes)
+                        }.value
+                        try Task.checkCancellation()
+                        code = recognition.code
+                        message = "已自动填入识别结果，请核对后登录。"
+                    } catch {
+                        try Task.checkCancellation()
+                        // Keep this challenge and its original image for manual entry.
+                        message = "未能可靠识别，请输入图片中的字符，或换一张。"
+                    }
                 }
             } catch {
                 guard !Task.isCancelled else { return }

@@ -15,6 +15,46 @@ EducgNativeLoginView(snapshot: savedSnapshot) { client in
 
 原生登录的 client.account 和快照 account 是用户填写的希冀账号。按该账号隔离 Keychain 和任务缓存。旧版快照和网页登录的 account 为 nil，应单独存放，不能自动归属当前教务账号。
 
+## 希冀专用 CNN 验证码识别
+
+获取图片后，`EducgNativeLoginView` 会在独立任务中调用 `EducgCaptchaRecognizer`，将 CNN 预测填入可编辑输入框，并保留原图供用户核对；不自动提交密码。模型或图片异常时保留当前挑战，让用户输入或换图。刷新创建新的 `EducgLogin`，验证码答案不能跨挑战复用。
+
+```swift
+let challenge = try await EducgLogin.prepare(account: account)
+let result = try await Task.detached(priority: .userInitiated) {
+    try EducgCaptchaRecognizer().recognize(imageData: challenge.captchaImage)
+}.value
+// 结果仅为预测。用户确认后，使用同一个 challenge 提交 result.code。
+```
+
+### 模型与预处理
+
+模型随 Swift Package 以完整资源包 `Educg/Resources/EducgCaptcha.mlpackage` 打包，不依赖开发机器的 CNN 目录。保留提供的模型原始内容，第一次需要时编译并加载，在进程中缓存并串行复用。SwiftPM 当前对 `.process` 会递归处理 mlpackage 内部模型、漏传权重依赖，因此这里使用 `.copy`，由 Core ML 运行时完整编译资源包；无需 App 修改构建安全设置或添加编译脚本。
+
+输入必须是原始 RGB 130×48 图片。模型已经内置 `1 - pixel/255`，调用端不再反色、二值化、分色、放大或重复归一化；尺寸不符直接报错，不偷偷缩放。输出为 `logits [1,5,31]`，按内嵌 alphabet `23456789abcdefghjkmnpqrstuvwxyz` 从左到右逐位 argmax，返回五位小写字符。字符表与输入输出形状在加载时校验，非有限输出拒绝返回。
+
+CNN 默认允许 Core ML 选择计算单元；运行时预测错误会用缓存的 CPU 模型重试一次。不据此推断使用 Neural Engine，也不把 logits 或 softmax 当成正确概率。模型不带经过校准的放弃阈值，因此当前接口不以“三票”或置信度声称预测可靠。旧 Vision 投票、颜色后备及 `agreeingVariants` 已移除，学校与智慧树算法不受影响。
+
+### 模型来源与验证
+
+模型来自用户提供的 `CNN/coreml/EducgCaptcha.mlpackage`，配置与 Swift 输入方式参照同项目 `COREML.md`、`coreml/config.json` 和 `apple/CaptchaPredict.swift`。锁定 checkpoint SHA-256：`43555d884b7d71c85bfb9126808c964f2c0e96b63fcecd3f369a76f6ea5198ff`。这里只接入已训练模型，没有重训或调参。
+
+自包含测试使用模型项目测试集的 `0000.png`（标签 `hbnsy`）作为公开验证码夹具，核对模型资源打包、RGB 输入和内嵌归一化，另测解码顺序、形状、非有限数及错误图片尺寸。模型项目原报告为 297/300，不能代替本项目的集成验证，也不能视作实时登录通过率。
+
+### 本次接入验证（2026-12-16）
+
+使用 WF 的 `EducgCaptchaRecognizer` 源码及实际打包资源，对模型项目测试集 300 张重新推理：297 张与标签一致（99%），300 张均与原 Core ML 参考预测一致，运行异常为 0。这个集合已有训练项目测试报告，结果表示模型移植一致性，不是新的独立准确率估计。
+
+本机这次端到端调用首张约 138 毫秒，后续中位约 9 毫秒，包含图片读取、解码及特征输入；没有使用优化编译，不能与模型项目只测预测调用的计时直接对比，也不代表 iPhone/iPad 性能。
+
+另从希冀匿名获取 20 张全新图片，最终目视核对 20/20 一致，未提交账号、密码或验证码给登录接口。初次小图标注有四个字符被读错，放大复核后修正，因此标签仍存在人工辨读局限。这只是小样本结果，不能视为稳定 100% 或完整登录成功率。
+
+macOS 自包含测试覆盖真实模型打包与参考图、模型缓存并发调用、逐位解码、无效输出、错误尺寸与损坏图片；iOS 15 模拟器完整库构建通过。尚未进行 iPhone/iPad 真机推理或真实账号登录验收。
+
+### 旧 Vision 试验记录
+
+替换前的五版本 Vision 加颜色后备，在一批 8 张目视核对中正确 7 张；追加 20 张时重跑后正确 11、错误 2、放弃 7（有效识别率 55%），且曾出现全部请求执行错误。此前小样本上的 87.5% 并不稳定。这些记录属于已移除的旧方案，不能用于评价当前 CNN。两类方案均未通过提交密码来验证验证码答案，识别准确率与完整账号登录成功率需分别统计。
+
 ## 官方网页登录备选
 
 在 SwiftUI 中展示 `EducgLoginView`。登录成功后 WF 会在独立临时会话里验证学生首页，宿主负责关闭登录界面并保留 client。
