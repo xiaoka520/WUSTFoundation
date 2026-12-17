@@ -31,17 +31,21 @@ let result = try await Task.detached(priority: .userInitiated) {
 
 模型随 Swift Package 以完整资源包 `Educg/Resources/EducgCaptcha.mlpackage` 打包，不依赖开发机器的 CNN 目录。保留提供的模型原始内容，第一次需要时编译并加载，在进程中缓存并串行复用。SwiftPM 当前对 `.process` 会递归处理 mlpackage 内部模型、漏传权重依赖，因此这里使用 `.copy`，由 Core ML 运行时完整编译资源包；无需 App 修改构建安全设置或添加编译脚本。
 
-输入必须是原始 RGB 130×48 图片。模型已经内置 `1 - pixel/255`，调用端不再反色、二值化、分色、放大或重复归一化；尺寸不符直接报错，不偷偷缩放。输出为 `logits [1,5,31]`，按内嵌 alphabet `23456789abcdefghjkmnpqrstuvwxyz` 从左到右逐位 argmax，返回五位小写字符。字符表与输入输出形状在加载时校验，非有限输出拒绝返回。
+当前使用 R2 模型。原始图片必须为 130×48；调用端解码为 sRGB，将 RGB 通道转换为 Float32 `[1,3,48,130]`（NCHW），并执行一次 `(255 - pixel) / 255`。R2 不内置这一步归一化，不做二值化、分色或放大；尺寸不符直接报错。输出为 `logits [1,5,31]`，按内嵌 alphabet `23456789abcdefghjkmnpqrstuvwxyz` 从左到右逐位 argmax，返回五位小写字符。字符表与输入输出形状在加载时校验，非有限输出拒绝返回。
 
 CNN 默认允许 Core ML 选择计算单元；运行时预测错误会用缓存的 CPU 模型重试一次。不据此推断使用 Neural Engine，也不把 logits 或 softmax 当成正确概率。模型不带经过校准的放弃阈值，因此当前接口不以“三票”或置信度声称预测可靠。旧 Vision 投票、颜色后备及 `agreeingVariants` 已移除，学校与智慧树算法不受影响。
 
 ### 模型来源与验证
 
-模型来自用户提供的 `CNN/coreml/EducgCaptcha.mlpackage`，配置与 Swift 输入方式参照同项目 `COREML.md`、`coreml/config.json` 和 `apple/CaptchaPredict.swift`。锁定 checkpoint SHA-256：`43555d884b7d71c85bfb9126808c964f2c0e96b63fcecd3f369a76f6ea5198ff`。这里只接入已训练模型，没有重训或调参。
+当前模型来自用户提供的 `CNN/outputs/coreml-r2/EducgCaptchaR2.mlpackage`，在库内保留资源名 `EducgCaptcha.mlpackage`。预处理参照 `tools/export_verify_r2.py`。Checkpoint SHA-256：`4968a51cd42b5840f91eefe999002aeffcc0a9a1da9d33124027e24499a21de2`。这里只接入已训练模型，没有重训或调参。来源 verification.json 报告 CPU/ALL 在 500 张留出集上均为 500/500；这不等于实时登录成功率。
 
-自包含测试使用模型项目测试集的 `0000.png`（标签 `hbnsy`）作为公开验证码夹具，核对模型资源打包、RGB 输入和内嵌归一化，另测解码顺序、形状、非有限数及错误图片尺寸。模型项目原报告为 297/300，不能代替本项目的集成验证，也不能视作实时登录通过率。
+自包含测试使用模型项目测试集的 `0000.png`（标签 `hbnsy`）作为公开验证码夹具，核对模型资源打包、RGB 输入和内嵌归一化，另测解码顺序、形状、非有限数及错误图片尺寸。旧模型项目原报告为 297/300，不代表当前 R2 的实时登录通过率。
 
-### 本次接入验证（2026-12-16）
+### R2 接入验证（2026-12-17）
+
+使用当前 Swift 识别器源码和实际打包资源，对 `dataset/3500/test` 的 500 张图片推理，结果与标签一致 500/500；10 项 Educg 相关测试通过。模型资源与提供的 R2 文件逐文件哈希一致。本次没有提交账号密码，没有验证完整登录或真机表现。
+
+### 初版模型历史验证（2026-12-16，非当前 R2）
 
 使用 WF 的 `EducgCaptchaRecognizer` 源码及实际打包资源，对模型项目测试集 300 张重新推理：297 张与标签一致（99%），300 张均与原 Core ML 参考预测一致，运行异常为 0。这个集合已有训练项目测试报告，结果表示模型移植一致性，不是新的独立准确率估计。
 
