@@ -1,7 +1,6 @@
 import Foundation
 import CoreML
 import CoreGraphics
-import CoreVideo
 import ImageIO
 
 public enum EducgCaptchaRecognitionError: Error, Sendable, Equatable {
@@ -14,7 +13,7 @@ public struct EducgCaptchaRecognition: Sendable {
 }
 
 /// Predicts five characters from the original Educg RGB 130x48 image.
-/// Model preprocessing is embedded. Run this synchronous API off the main thread.
+/// R2 uses planar RGB floats normalized as (255 - pixel) / 255. Run off the main thread.
 public struct EducgCaptchaRecognizer: Sendable {
     private static let store = EducgCaptchaModelStore()
     public init() {}
@@ -29,9 +28,28 @@ public struct EducgCaptchaRecognizer: Sendable {
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw EducgCaptchaRecognitionError.invalidImage
         }
-        let value = try MLFeatureValue(cgImage: image, pixelsWide: 130, pixelsHigh: 48,
-                                      pixelFormatType: kCVPixelFormatType_32BGRA, options: nil)
-        let provider = try MLDictionaryFeatureProvider(dictionary: ["image": value])
+        // Decode into explicit RGBA bytes, then convert to R2's NCHW RGB tensor.
+        var pixels = [UInt8](repeating: 0, count: 130 * 48 * 4)
+        let rendered = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: 130, height: 48,
+                bitsPerComponent: 8, bytesPerRow: 130 * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.setFillColor(CGColor(gray: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 130, height: 48))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 130, height: 48))
+            return true
+        }
+        guard rendered else { throw EducgCaptchaRecognitionError.invalidImage }
+        let tensor = try MLMultiArray(shape: [1, 3, 48, 130], dataType: .float32)
+        let values = tensor.dataPointer.assumingMemoryBound(to: Float.self)
+        for channel in 0..<3 {
+            for pixel in 0..<(130 * 48) {
+                values[channel * 130 * 48 + pixel] = (255 - Float(pixels[pixel * 4 + channel])) / 255
+            }
+        }
+        let provider = try MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(multiArray: tensor)])
         return EducgCaptchaRecognition(code: try Self.store.predict(provider))
     }
 
@@ -100,8 +118,9 @@ private final class EducgCaptchaModelStore: @unchecked Sendable {
         let description = model.modelDescription
         guard let metadata = description.metadata[.creatorDefinedKey] as? [String: String],
               metadata["alphabet"] == expectedAlphabet,
-              let image = description.inputDescriptionsByName["image"], image.type == .image,
-              image.imageConstraint?.pixelsWide == 130, image.imageConstraint?.pixelsHigh == 48,
+              let image = description.inputDescriptionsByName["image"], image.type == .multiArray,
+              image.multiArrayConstraint?.shape.map(\.intValue) == [1, 3, 48, 130],
+              image.multiArrayConstraint?.dataType == .float32,
               let output = description.outputDescriptionsByName["logits"], output.type == .multiArray,
               output.multiArrayConstraint?.shape.map(\.intValue) == [1, 5, 31] else {
             throw EducgCaptchaRecognitionError.invalidModel
