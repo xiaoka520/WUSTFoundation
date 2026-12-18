@@ -426,6 +426,62 @@ struct WUSTLoginClientTests {
         #expect(!original.contains { $0.domain.hasSuffix(".chaoxing.com") })
     }
 
+    @Test func restoredChaoxingValidatesDirectoryOnceAndRejectsExpiry() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        #expect(try await !client.restoreChaoxingCourses())
+        let uid = try #require(HTTPCookie(properties: [.domain: ".chaoxing.com", .path: "/",
+                                                      .name: "_uid", .value: "test", .secure: "TRUE"]))
+        try await client.withSchoolSession { session in
+            session.configuration.httpCookieStorage?.setCookie(uid)
+        }
+        let server = LoginTestServer.shared
+        #expect(try await client.restoreChaoxingCourses())
+        _ = try await client.fetchChaoxingCourseTasks()
+        #expect(server.count("/mooc2-ans/visit/courselistdata") == 1)
+        #expect(server.count("/cassso/whkjdx") == 0)
+        server.update { $0.courseDirectoryStatus = 401 }
+        #expect(try await !client.restoreChaoxingCourses())
+        #expect(server.count("/mooc2-ans/visit/courselistdata") == 2)
+    }
+
+    @Test func verifiedLoginAvatarIsConsumedOnceWithoutAnotherDownload() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config,
+                                         verifySiteLoginWithProfile: true)
+        let source = URLSession(configuration: config)
+        defer { source.invalidateAndCancel() }
+        let server = LoginTestServer.shared
+        let image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        server.update { $0.profileImage = image }
+        _ = try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+        #expect(try await client.fetchStudentAvatar() == Data(base64Encoded: image))
+        #expect(server.count("/personalInfo/UserData/user/queryUserData") == 0)
+        #expect(try await client.fetchStudentAvatar() == nil)
+        #expect(server.count("/personalInfo/UserData/user/queryUserData") == 1)
+    }
+
+    @Test func missingOrInvalidProfileImageFallsBackAndLogoutDropsPendingAvatar() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config,
+                                         verifySiteLoginWithProfile: true)
+        let source = URLSession(configuration: config)
+        defer { source.invalidateAndCancel() }
+        let server = LoginTestServer.shared
+        for image in ["", "invalid!"] {
+            server.update { $0.profileImage = image }
+            _ = try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+            #expect(try await client.fetchStudentAvatar() == nil)
+        }
+        #expect(server.count("/personalInfo/UserData/user/queryUserData") == 2)
+        server.update { $0.profileImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" }
+        _ = try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+        try await client.logout()
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) { try await client.fetchStudentAvatar() }
+    }
+
     @Test func siteLoginVerifiesAccountWithoutTeachingOrDuplicateProfile() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LoginTestURLProtocol.self]

@@ -86,7 +86,7 @@ public struct PersonalCenterService: Sendable {
 
     private struct EntryResponse: Decodable { let code: String }
 
-    func profile(using session: URLSession) async throws -> Profile {
+    func profile(using session: URLSession, includeAvatar: Bool = false) async throws -> Profile {
         let landing = try await load(Self.page, referer: Self.page, using: session)
         if let result = try? JSONDecoder().decode(EntryResponse.self, from: landing) {
             try Self.check(result.code)
@@ -94,7 +94,8 @@ public struct PersonalCenterService: Sendable {
         let data = try await load(Self.profile, referer: Self.page, using: session)
         guard let result = try? JSONDecoder().decode(ProfileResponse.self, from: data) else { throw PersonalCenterError.invalidResponse }
         try Self.check(result.code)
-        guard let fields = result.data else { throw PersonalCenterError.invalidResponse }
+        guard var fields = result.data else { throw PersonalCenterError.invalidResponse }
+        if !includeAvatar { fields.headImageIcon = nil }
         return fields
     }
 
@@ -184,6 +185,17 @@ public struct PersonalCenterService: Sendable {
         struct AccountSetting: Decodable, Sendable {
             let userid: String?
         }
+        // An optional image must not make account verification fail.
+        private enum CodingKeys: String, CodingKey { case headImageIcon, accountSetting, nickName, identityQrCodeH5Url }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            headImageIcon = try? fields.decode(String.self, forKey: .headImageIcon)
+            accountSetting = try fields.decodeIfPresent(AccountSetting.self, forKey: .accountSetting)
+            nickName = try fields.decodeIfPresent(String.self, forKey: .nickName)
+            identityQrCodeH5Url = try fields.decodeIfPresent(String.self, forKey: .identityQrCodeH5Url)
+        }
+
+        var headImageIcon: String?
         let accountSetting: AccountSetting?
         let nickName: String?
         let identityQrCodeH5Url: String?

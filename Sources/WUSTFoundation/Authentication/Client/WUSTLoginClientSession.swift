@@ -18,9 +18,13 @@ struct SessionManager {
     }
     var reads: VerifiedReads?
     var verifiedSiteStudentID: String?
+    var loginAvatar: (date: Date, data: Data)?
+    var courseDirectory: (date: Date, uid: String, courses: [ChaoxingCourse])?
 
     mutating func replace(with replacement: URLSession, state: SignInState) {
         reads = nil
+        loginAvatar = nil
+        courseDirectory = nil
         verifiedSiteStudentID = nil
         session.invalidateAndCancel()
         session = replacement
@@ -30,6 +34,8 @@ struct SessionManager {
 
     mutating func replaceTransport(with replacement: URLSession) {
         reads = nil
+        loginAvatar = nil
+        courseDirectory = nil
         session.finishTasksAndInvalidate()
         session = replacement
     }
@@ -44,6 +50,8 @@ struct SessionManager {
 
     mutating func markSchoolSessionExpired() {
         reads = nil
+        loginAvatar = nil
+        courseDirectory = nil
         verifiedSiteStudentID = nil
         signInState = .signedOut
         teachingInvalidated = true
@@ -128,9 +136,9 @@ extension WUSTLoginClient {
         defer { if !accepted { candidate.invalidateAndCancel() } }
         let cookies = source.configuration.httpCookieStorage?.cookies ?? []
         try UndergraduateAuthService().importSessionCookies(cookies, into: candidate, diagnostics: sessionDiagnostics)
-        let fields: PersonalCenterService.Profile
+        var fields: PersonalCenterService.Profile
         do {
-            fields = try await PersonalCenterService().profile(using: candidate)
+            fields = try await PersonalCenterService().profile(using: candidate, includeAvatar: true)
         } catch is PersonalCenterError {
             return false
         } catch is DecodingError {
@@ -147,7 +155,18 @@ extension WUSTLoginClient {
         authentication.cancelAll()
         sessions.replace(with: candidate, state: .schoolOnly)
         sessions.verifiedSiteStudentID = id
-        profileRead = ProfileRead(consumers: [], transport: candidate, task: Task { fields })
+        // The mobile profile already carries the same image as queryUserData.
+        // Never keep its large base64 string in the shared profile task.
+        if let avatar = try? StudentAvatarService.decodeImage(fields.headImageIcon) {
+            let stamp = Date()
+            sessions.loginAvatar = (stamp, avatar)
+            Task { [weak self] in
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+                await self?.expireLoginAvatar(stamp)
+            }
+        }
+        fields.headImageIcon = nil
+        profileRead = ProfileRead(consumers: [], transport: candidate, task: Task { [fields] in fields })
         accepted = true
         return true
     }
@@ -325,8 +344,19 @@ extension WUSTLoginClient {
         return info
     }
 
+    private func expireLoginAvatar(_ stamp: Date) {
+        if sessions.loginAvatar?.date == stamp { sessions.loginAvatar = nil }
+    }
+
     public func fetchStudentAvatar() async throws -> Data? {
-        try await withPersonalSession { session in
+        try checkActive(version)
+        if let avatar = sessions.loginAvatar {
+            sessions.loginAvatar = nil
+            if (0..<30).contains(Date().timeIntervalSince(avatar.date)), sessions.verifiedSiteStudentID == username {
+                return avatar.data
+            }
+        }
+        return try await withPersonalSession { session in
             try await StudentAvatarService().fetchAvatar(using: session)
         }
     }

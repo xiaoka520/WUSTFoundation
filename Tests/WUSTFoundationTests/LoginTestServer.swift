@@ -21,6 +21,8 @@ final class LoginTestServer: @unchecked Sendable {
         var avatarJSON = #"{"code":"0","datas":{"headImageIcon":null}}"#
         var avatarLoginRequired = false
         var personalEntryExpired = false
+        var profileImage = ""
+        var courseDirectoryStatus = 200
         var codeIssueExpired = false
         var requests: [URLRequest] = []
     }
@@ -44,6 +46,9 @@ final class LoginTestServer: @unchecked Sendable {
         var status = 200
         let text: String
         switch (url.host, url.path) {
+        case ("mooc2-ans.chaoxing.com", "/mooc2-ans/visit/courselistdata"):
+            status = scenario.courseDirectoryStatus
+            text = "暂无课程"
         case ("auth.wust.edu.cn", "/authserver/login"):
             if let casStatus = scenario.teachingCASStatus,
                url.query?.contains("bkjx.wust.edu.cn") == true {
@@ -67,7 +72,7 @@ final class LoginTestServer: @unchecked Sendable {
             if scenario.avatarLoginRequired { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
             text = scenario.personalEntryExpired ? #"{"code":"2106040302"}"# : "<html>personal center</html>"
         case ("auth.wust.edu.cn", "/personalInfo/personalInfo/mobile/queryPersonalInfo"):
-            text = #"{"code":"0","data":{"accountSetting":{"userid":"\#(scenario.studentID)"},"nickName":"测试昵称","identityQrCodeH5Url":"/authserver/identityQrCode/getExIdentityQrCode.do?isCenter=true"}}"#
+            text = #"{"code":"0","data":{"headImageIcon":"\#(scenario.profileImage)","accountSetting":{"userid":"\#(scenario.studentID)"},"nickName":"测试昵称","identityQrCodeH5Url":"/authserver/identityQrCode/getExIdentityQrCode.do?isCenter=true"}}"#
         case ("auth.wust.edu.cn", "/authserver/identityQrCode/getExIdentityQrCode.do"):
             text = "<script>var app={tabList:'[{&quot;wid&quot;:&quot;test-scene&quot;,&quot;sceneName&quot;:&quot;通行&quot;}]'}</script>"
         case ("auth.wust.edu.cn", "/authserver/identityQrCode/getExIdentityQrCodePhoto.htl"):
