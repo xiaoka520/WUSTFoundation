@@ -3,7 +3,8 @@ import Foundation
 extension WUSTLoginClient {
     public func fetchExamQueryOptions() async throws -> ExamQueryOptions {
         try await withUndergraduateSession(authenticationFailure: Self.isExamAuthenticationFailure) { cookie, session in
-            try await ExamService().fetchQueryOptions(cookie: cookie, using: session)
+            let info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session)
+            return try await ExamService().fetchQueryOptions(cookie: cookie, studentID: info.studentID, using: session)
         }
     }
 

@@ -3,8 +3,11 @@ import Foundation
 public struct GradeService: Sendable {
     public init() {}
 
-    public func fetchQueryOptions(cookie: String, using session: URLSession) async throws -> GradeQueryOptions {
-        try await fetchForm(cookie: cookie, using: session).options
+    public func fetchQueryOptions(cookie: String, studentID: String? = nil, using session: URLSession) async throws -> GradeQueryOptions {
+        let options = try await fetchForm(cookie: cookie, using: session).options
+        let filter = AdmissionTermFilter(studentID: studentID)
+        let terms = options.terms.filter { filter.includes($0.id) }
+        return GradeQueryOptions(terms: terms, courseNatures: options.courseNatures, displayModes: options.displayModes)
     }
 
     public func fetchGrades(

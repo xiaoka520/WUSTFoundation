@@ -4,7 +4,7 @@ import SwiftSoup
 public struct CreditProgressParser: Sendable {
     public init() {}
 
-    public func parse(from html: String, includeAllGeneralElectives: Bool = false) throws -> CreditProgress {
+    public func parse(from html: String, includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) throws -> CreditProgress {
         let document = try SwiftSoup.parse(html)
         let categoryRows = try rows(in: document, tableID: "byxf1", requiredColumns: [
             "课程性质", "课程属性", "要求学分", "已获得学分"
@@ -21,10 +21,15 @@ public struct CreditProgressParser: Sendable {
         ])
         guard statisticsRows.count <= 1 else { throw CreditProgressError.invalidTableStructure("byxf3") }
 
-        let courseCategories = try categoryRows.map { try category(from: $0, nameColumn: "课程性质", tableID: "byxf1") }
+        func hasProgress(_ item: CreditCategoryProgress) -> Bool {
+            item.requiredCredits != Decimal.zero || item.earnedCredits != Decimal.zero
+        }
+        let courseCategories = try categoryRows
+            .map { try category(from: $0, nameColumn: "课程性质", tableID: "byxf1") }
+            .filter { includeAllCourseCategories || hasProgress($0) }
         let generalElectives = try electiveRows
             .map { try category(from: $0, nameColumn: "类别", tableID: "byxf2") }
-            .filter { includeAllGeneralElectives || !($0.requiredCredits == Decimal.zero && $0.earnedCredits == Decimal.zero) }
+            .filter { includeAllGeneralElectives || hasProgress($0) }
         let statistics = try statisticsRows.first.map { row in
             try CreditSemesterStatistics(
                 semesterCount: integer(in: row, column: "学期数"),

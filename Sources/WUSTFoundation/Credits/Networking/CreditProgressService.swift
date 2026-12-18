@@ -4,7 +4,7 @@ public struct CreditProgressService: Sendable {
     public init() {}
 
     public func fetchCreditProgress(cookie: String, using session: URLSession,
-                                    includeAllGeneralElectives: Bool = false) async throws -> CreditProgress {
+                                    includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) async throws -> CreditProgress {
         guard !cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw CreditProgressError.authenticationRequired
         }
@@ -30,6 +30,6 @@ public struct CreditProgressService: Sendable {
             throw CreditProgressError.authenticationRequired
         }
         guard let html = String(data: data, encoding: .utf8) else { throw CreditProgressError.invalidEncoding }
-        return try CreditProgressParser().parse(from: html, includeAllGeneralElectives: includeAllGeneralElectives)
+        return try CreditProgressParser().parse(from: html, includeAllGeneralElectives: includeAllGeneralElectives, includeAllCourseCategories: includeAllCourseCategories)
     }
 }
