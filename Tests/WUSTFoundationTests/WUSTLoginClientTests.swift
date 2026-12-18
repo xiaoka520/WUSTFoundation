@@ -482,6 +482,31 @@ struct WUSTLoginClientTests {
         await #expect(throws: WUSTLoginClientError.notAuthenticated) { try await client.fetchStudentAvatar() }
     }
 
+    @Test func personalRestoreRequiresMatchingProfileAndIsolatesTeachingCookies() async throws {
+        let client = try testClient()
+        let teaching = try testUndergraduateCookie()
+        let personal = try #require(HTTPCookie(properties: [.domain: "auth.wust.edu.cn", .path: "/personalInfo",
+                                                            .name: "JSESSIONID", .value: "test", .secure: "TRUE"]))
+        let server = LoginTestServer.shared
+        #expect(try await !client.restorePersonalCenterSession([teaching]))
+        #expect(server.requests().isEmpty)
+        server.update { $0.personalEntryExpired = true }
+        #expect(try await !client.restorePersonalCenterSession([personal]))
+        server.update { $0.personalEntryExpired = false; $0.studentID = "other" }
+        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+            try await client.restorePersonalCenterSession([personal])
+        }
+        #expect(await client.verifiedSiteStudentID == nil)
+        server.update { $0.studentID = "test-account" }
+        #expect(try await client.restorePersonalCenterSession([personal, teaching]))
+        #expect(try await client.fetchStudentNickname() == "测试昵称")
+        let cookies = try await client.withSchoolSession { $0.configuration.httpCookieStorage?.cookies ?? [] }
+        #expect(cookies.contains { $0.domain == "auth.wust.edu.cn" && $0.name == "JSESSIONID" })
+        #expect(!cookies.contains { $0.domain == "bkjx.wust.edu.cn" })
+        #expect(server.count("/authserver/login") == 0)
+        #expect(server.count("/personalInfo/personalInfo/mobile/queryPersonalInfo") == 2)
+    }
+
     @Test func siteLoginVerifiesAccountWithoutTeachingOrDuplicateProfile() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LoginTestURLProtocol.self]
