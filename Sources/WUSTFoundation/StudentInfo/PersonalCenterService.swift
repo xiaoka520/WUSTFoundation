@@ -44,8 +44,7 @@ public struct PersonalCenterService: Sendable {
     public init() {}
 
     public func fetchNickname(using session: URLSession) async throws -> String? {
-        let name = try await profile(using: session).nickName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name?.isEmpty == false ? name : nil
+        try await profile(using: session).nickname
     }
 
     public func fetchIdentityQRCode(sceneID: String? = nil, using session: URLSession) async throws -> IdentityQRCode {
@@ -60,6 +59,10 @@ public struct PersonalCenterService: Sendable {
 
     func prepareCode(sceneID: String?, using session: URLSession) async throws -> CodePreparation {
         let fields = try await profile(using: session)
+        return try await prepareCode(sceneID: sceneID, fields: fields, using: session)
+    }
+
+    func prepareCode(sceneID: String?, fields: Profile, using session: URLSession) async throws -> CodePreparation {
         guard let raw = fields.identityQrCodeH5Url, !raw.isEmpty else { throw PersonalCenterError.unavailable }
         guard let page = URL(string: raw, relativeTo: Self.page)?.absoluteURL,
               Self.allowed(page), page.path == "/authserver/identityQrCode/getExIdentityQrCode.do" else {
@@ -83,7 +86,7 @@ public struct PersonalCenterService: Sendable {
 
     private struct EntryResponse: Decodable { let code: String }
 
-    private func profile(using session: URLSession) async throws -> Profile {
+    func profile(using session: URLSession) async throws -> Profile {
         let landing = try await load(Self.page, referer: Self.page, using: session)
         if let result = try? JSONDecoder().decode(EntryResponse.self, from: landing) {
             try Self.check(result.code)
@@ -177,7 +180,15 @@ public struct PersonalCenterService: Sendable {
     }
 
     private struct ProfileResponse: Decodable { let code: String; let data: Profile? }
-    private struct Profile: Decodable { let nickName: String?; let identityQrCodeH5Url: String? }
+    struct Profile: Decodable, Sendable {
+        let nickName: String?
+        let identityQrCodeH5Url: String?
+
+        var nickname: String? {
+            let name = nickName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name?.isEmpty == false ? name : nil
+        }
+    }
     private struct QRResponse: Decodable {
         let errcode: String
         let validTime: Double?

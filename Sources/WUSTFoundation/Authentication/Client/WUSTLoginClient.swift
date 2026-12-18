@@ -14,7 +14,8 @@ public actor WUSTLoginClient {
     let reuseTeachingReads: Bool
     var sessions: SessionManager
     var authentication = AuthenticationCoordinator()
-    var version = 0
+    var profileRead: ProfileRead?
+    var version = 0 { didSet { profileRead = nil } }
     var loggingOut = false
     private var operation: (id: UUID, kind: OperationKind, task: Task<WUSTLoginResult, Error>)?
 

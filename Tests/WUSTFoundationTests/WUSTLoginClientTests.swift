@@ -394,6 +394,39 @@ struct WUSTLoginClientTests {
         #expect(try await client.fetchAcademicTerms().terms.map(\.id) == ["custom-term"])
     }
 
+    @Test func concurrentNicknameAndCodeShareOnlyProfileRequests() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let server = LoginTestServer.shared
+        let before = server.requests().count
+        async let nickname = client.fetchStudentNickname()
+        async let code = client.fetchIdentityQRCode()
+        let (name, qr) = try await (nickname, code)
+        #expect(name == "测试昵称")
+        #expect(!qr.imageData.isEmpty)
+        let requests = server.requests().dropFirst(before)
+        #expect(requests.count == 4)
+        #expect(requests.filter { $0.httpMethod == "POST" }.count == 1)
+        #expect(server.count("/personalInfo/personalInfo/mobile/queryPersonalInfo") == 1)
+    }
+
+    @Test func personalCenterSharesProfileAcrossCodeAndNicknameOnlyOnce() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let server = LoginTestServer.shared
+        let before = server.requests().count
+        _ = try await client.fetchIdentityQRCode { _ in
+            Issue.record("Unexpected renewal")
+            return client
+        }
+        #expect(try await client.fetchStudentNickname() == "测试昵称")
+        #expect(server.requests().count == before + 4)
+        #expect(server.count("/personalInfo/personalMobile/index.html") == 1)
+        #expect(server.count("/personalInfo/personalInfo/mobile/queryPersonalInfo") == 1)
+        _ = try await client.fetchStudentNickname()
+        #expect(server.count("/personalInfo/personalInfo/mobile/queryPersonalInfo") == 2)
+    }
+
     @Test func nicknameAndIdentityCodeUsePersonalCenterWithoutMutatingStudentInfo() async throws {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
