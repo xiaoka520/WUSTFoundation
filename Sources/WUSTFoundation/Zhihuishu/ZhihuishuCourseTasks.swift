@@ -114,6 +114,12 @@ public enum ZhihuishuCourseError: Error, Equatable, Sendable, LocalizedError {
 
 // Only the fields consumed by this reader cross the WebKit boundary.
 struct ZHSListPage: Decodable, Sendable {
+    static func string(_ value: Any?) -> String? {
+        if let string = value as? String { return string }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number.stringValue
+    }
+
     struct Row: Decodable, Sendable {
         let id, name, course, recruit, start, end: String?
         let status, duration, closed, ended, late: Int?

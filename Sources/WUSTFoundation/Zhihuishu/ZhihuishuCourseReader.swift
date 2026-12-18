@@ -65,51 +65,83 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
     }
 
     func read(using session: URLSession) async throws -> ZhihuishuCourseTasks {
+        let encoder = ZHSListEncoder()
+        defer { encoder.close() }
+        let native = ZHSNativeLists.client(session: session, encoder: encoder)
+        var result = ZHSTaskCollection()
+        var menu: WKWebView?
+        defer { menu?.stopLoading() }
+        var unresolved = Set<ZhihuishuCourse.Kind>()
+        for kind in [ZhihuishuCourse.Kind.shared, .flipped] {
+            do {
+                result.courses += try await native.directory(kind)
+            } catch {
+                try Task.checkCancellation()
+                report(kind == .shared ? .shared : .flipped, error)
+                unresolved.insert(kind)
+            }
+        }
+        if !unresolved.isEmpty {
+            menu = try await readWebDirectory(using: session, unresolved: unresolved, into: &result)
+        }
+
+        var missing: [ZhihuishuCourse: [ZhihuishuCourseTask.Kind]] = [:]
+        for course in result.courses where course.kind == .shared {
+            for kind in [ZhihuishuCourseTask.Kind.assignment, .exam] {
+                do {
+                    result.tasks += try await native.pending(course, kind: kind)
+                } catch {
+                    try Task.checkCancellation()
+                    report(kind == .exam ? .sharedExam : .sharedWork, error)
+                    missing[course, default: []].append(kind)
+                }
+            }
+        }
+        // Open the official directory only when its shared-course navigation is needed.
+        if !missing.isEmpty, menu == nil {
+            try await prepareBrowser(session)
+            let directory = makeView(Page.directory)
+            menu = directory
+            _ = try await readDirectory(.shared, in: directory)
+        }
+        try await readCourses(in: menu, session: session, into: &result, missing: missing)
+        return try result.result()
+    }
+
+    private func prepareBrowser(_ session: URLSession) async throws {
         for cookie in session.configuration.httpCookieStorage?.cookies ?? [] where ZhihuishuClient.isZhihuishuCookie(cookie) {
             try Task.checkCancellation()
             await store.httpCookieStore.setCookie(cookie)
         }
         resourceRules = await ZHSCourseResources.contentRules()
         try Task.checkCancellation()
+    }
+
+    private func readWebDirectory(using session: URLSession, unresolved: Set<ZhihuishuCourse.Kind>,
+                                  into result: inout ZHSTaskCollection) async throws -> WKWebView {
+        try await prepareBrowser(session)
         let directory = makeView(Page.directory)
-        var retryView: WKWebView?
+        var menu = directory
+        var retry: WKWebView?
         defer {
-            directory.stopLoading()
-            retryView?.stopLoading()
+            if menu !== directory { directory.stopLoading() }
+            if menu !== retry { retry?.stopLoading() }
         }
-        var sharedMenu = directory
-        var shared = try await readDirectory(.shared, in: directory)
-        var flipped = try await readDirectory(.flipped, in: directory)
-        let bothFailed = !shared.issues.isEmpty && !flipped.issues.isEmpty
-        // Preserve the original failure path when neither directory yielded any courses.
-        if bothFailed && shared.courses.isEmpty && flipped.courses.isEmpty {
-            return try ZHSTaskCollection(issues: shared.issues + flipped.issues).result()
-        }
-        if !shared.issues.isEmpty || !flipped.issues.isEmpty {
-            // The official page requests both directories. Only consume failed
-            // sections again, before opening any task lists.
-            let fresh = makeView(Page.directory)
-            retryView = fresh
-            if !shared.issues.isEmpty {
-                let retry = try await readDirectory(.shared, in: fresh)
-                if retry.issues.isEmpty || retry.courses.count > shared.courses.count {
-                    shared = retry
-                    sharedMenu = fresh
+        for kind in [ZhihuishuCourse.Kind.shared, .flipped] where unresolved.contains(kind) {
+            var section = try await readDirectory(kind, in: directory)
+            if !section.issues.isEmpty {
+                let fresh = retry ?? makeView(Page.directory)
+                retry = fresh
+                let second = try await readDirectory(kind, in: fresh)
+                if second.issues.isEmpty || second.courses.count > section.courses.count {
+                    section = second
+                    if kind == .shared { menu = fresh }
                 }
             }
-            if !flipped.issues.isEmpty {
-                let retry = try await readDirectory(.flipped, in: fresh)
-                if retry.issues.isEmpty || retry.courses.count > flipped.courses.count {
-                    flipped = retry
-                }
-            }
+            result.courses += section.courses
+            result.issues += section.issues
         }
-        var result = ZHSTaskCollection(courses: shared.courses + flipped.courses,
-                                       issues: shared.issues + flipped.issues)
-        if sharedMenu === directory { retryView?.stopLoading(); retryView = nil }
-        else { directory.stopLoading() }
-        try await readCourses(in: sharedMenu, session: session, into: &result)
-        return try result.result()
+        return menu
     }
 
     private func readDirectory(_ kind: ZhihuishuCourse.Kind, in view: WKWebView) async throws -> ZHSTaskCollection {
@@ -127,7 +159,8 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
         return section
     }
 
-    private func readCourses(in directory: WKWebView, session: URLSession, into result: inout ZHSTaskCollection) async throws {
+    private func readCourses(in directory: WKWebView?, session: URLSession, into result: inout ZHSTaskCollection,
+                             missing: [ZhihuishuCourse: [ZhihuishuCourseTask.Kind]]) async throws {
         let courses = result.courses
         var sections = Array(repeating: ZHSTaskCollection(), count: courses.count)
         try await withThrowingTaskGroup(of: (Int, ZHSTaskCollection).self) { group in
@@ -138,9 +171,12 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                     inFlight -= 1
                 }
                 try Task.checkCancellation()
+                let kinds = course.kind == .shared ? missing[course] ?? [] : [.assignment, .exam]
+                if kinds.isEmpty { continue }
                 let url: URL
                 do {
                     if let batch = course.recruitID {
+                        guard let directory else { throw ListFailure.noListPage }
                         pageNumber = 1
                         stage = .sharedMenu
                         sharedURL = nil
@@ -162,8 +198,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                 } catch {
                     try Task.checkCancellation()
                     report(course.kind == .shared ? .shared : .flipped, error)
-                    sections[index].record(.tasks(course, .assignment), error)
-                    sections[index].record(.tasks(course, .exam), error)
+                    for kind in kinds { sections[index].record(.tasks(course, kind), error) }
                     continue
                 }
                 // Only the directory owns the popup destination. Each list page
@@ -171,7 +206,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                 let reader = ZHSCourseReader(store: store)
                 reader.resourceRules = resourceRules
                 group.addTask {
-                    (index, try await reader.readCourse(course, at: url, session: session))
+                    (index, try await reader.readCourse(course, at: url, session: session, kinds: kinds))
                 }
                 inFlight += 1
             }
@@ -184,10 +219,11 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
         }
     }
 
-    private func readCourse(_ course: ZhihuishuCourse, at url: URL, session: URLSession) async throws -> ZHSTaskCollection {
+    private func readCourse(_ course: ZhihuishuCourse, at url: URL, session: URLSession,
+                            kinds: [ZhihuishuCourseTask.Kind]) async throws -> ZHSTaskCollection {
         try Task.checkCancellation()
         var result = ZHSTaskCollection()
-        var remaining = [ZhihuishuCourseTask.Kind.assignment, .exam]
+        var remaining = kinds
         if course.kind == .flipped {
             let client = ZHSFlippedLists(session: session)
             for kind in remaining {
@@ -209,6 +245,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
             if remaining.isEmpty { return result }
         }
         try Task.checkCancellation()
+        if resourceRules == nil { try await prepareBrowser(session) }
         var view = makeView(url)
         defer { view.stopLoading() }
         var available = 3
@@ -220,8 +257,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
             } catch {
                 try Task.checkCancellation()
                 report(.shared, error)
-                result.record(.tasks(course, .assignment), error)
-                result.record(.tasks(course, .exam), error)
+                for kind in remaining { result.record(.tasks(course, kind), error) }
                 return result
             }
         }
