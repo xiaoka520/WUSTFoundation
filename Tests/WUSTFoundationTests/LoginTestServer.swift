@@ -67,7 +67,7 @@ final class LoginTestServer: @unchecked Sendable {
             if scenario.avatarLoginRequired { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
             text = scenario.personalEntryExpired ? #"{"code":"2106040302"}"# : "<html>personal center</html>"
         case ("auth.wust.edu.cn", "/personalInfo/personalInfo/mobile/queryPersonalInfo"):
-            text = #"{"code":"0","data":{"nickName":"测试昵称","identityQrCodeH5Url":"/authserver/identityQrCode/getExIdentityQrCode.do?isCenter=true"}}"#
+            text = #"{"code":"0","data":{"accountSetting":{"userid":"\#(scenario.studentID)"},"nickName":"测试昵称","identityQrCodeH5Url":"/authserver/identityQrCode/getExIdentityQrCode.do?isCenter=true"}}"#
         case ("auth.wust.edu.cn", "/authserver/identityQrCode/getExIdentityQrCode.do"):
             text = "<script>var app={tabList:'[{&quot;wid&quot;:&quot;test-scene&quot;,&quot;sceneName&quot;:&quot;通行&quot;}]'}</script>"
         case ("auth.wust.edu.cn", "/authserver/identityQrCode/getExIdentityQrCodePhoto.htl"):

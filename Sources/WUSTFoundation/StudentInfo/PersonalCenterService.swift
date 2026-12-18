@@ -181,6 +181,10 @@ public struct PersonalCenterService: Sendable {
 
     private struct ProfileResponse: Decodable { let code: String; let data: Profile? }
     struct Profile: Decodable, Sendable {
+        struct AccountSetting: Decodable, Sendable {
+            let userid: String?
+        }
+        let accountSetting: AccountSetting?
         let nickName: String?
         let identityQrCodeH5Url: String?
 

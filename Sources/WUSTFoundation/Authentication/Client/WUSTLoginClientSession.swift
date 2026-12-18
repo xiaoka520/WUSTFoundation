@@ -17,9 +17,11 @@ struct SessionManager {
         var exams: ExamForm?
     }
     var reads: VerifiedReads?
+    var verifiedSiteStudentID: String?
 
     mutating func replace(with replacement: URLSession, state: SignInState) {
         reads = nil
+        verifiedSiteStudentID = nil
         session.invalidateAndCancel()
         session = replacement
         signInState = state
@@ -42,6 +44,7 @@ struct SessionManager {
 
     mutating func markSchoolSessionExpired() {
         reads = nil
+        verifiedSiteStudentID = nil
         signInState = .signedOut
         teachingInvalidated = true
     }
@@ -65,8 +68,88 @@ extension WUSTLoginClient {
         }
     }
 
-    func adoptUndergraduateWebSession(_ cookies: [HTTPCookie]) async throws -> WUSTLoginResult {
+    /// Import saved cookies through the same server checks as a WebKit login.
+    public func adoptUndergraduateWebSession(_ cookies: [HTTPCookie]) async throws -> WUSTLoginResult {
         try await run(kind: .login) { try await self.validateUndergraduateWebSession(cookies) }
+    }
+
+    public var verifiedSiteStudentID: String? { sessions.verifiedSiteStudentID }
+
+    /// Try a verified account's CAS ticket in a separate, initially empty client.
+    /// No password, teaching cookies or personal-center responses are transferred.
+    public func tryChaoxingSSO(from source: WUSTLoginClient) async throws -> Bool {
+        try await tryChaoxingSSO(from: source) { candidate in
+            _ = try await ChaoxingInbox().send(URLRequest(url: ChaoxingInbox.entry), using: candidate)
+        }
+    }
+
+    func tryChaoxingSSO(from source: WUSTLoginClient,
+                        establish: @Sendable (URLSession) async throws -> Void) async throws -> Bool {
+        guard username == source.username else { throw WUSTLoginClientError.studentIDMismatch }
+        let generation = version
+        guard let (sourceVersion, cookies) = await source.verifiedCASCookies() else { return false }
+        try checkActive(generation)
+        try requireIdleOperation()
+        guard sessions.signInState == .signedOut else { return false }
+        let candidate = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
+        var accepted = false
+        defer { if !accepted { candidate.invalidateAndCancel() } }
+        guard let jar = candidate.configuration.httpCookieStorage else { return false }
+        for cookie in cookies { jar.setCookie(cookie) }
+        do {
+            try await establish(candidate)
+        } catch ChaoxingInboxError.loginForm, ChaoxingInboxError.authenticationRequired {
+            return false
+        }
+        try await source.checkActive(sourceVersion)
+        try checkActive(generation)
+        try requireIdleOperation()
+        guard jar.cookies?.contains(where: { $0.domain.hasSuffix(".chaoxing.com") }) == true else { return false }
+        version += 1
+        sessions.replace(with: candidate, state: .schoolOnly)
+        accepted = true
+        return true
+    }
+
+    private func verifiedCASCookies() -> (Int, [HTTPCookie])? {
+        let login = URL(string: "https://auth.wust.edu.cn/authserver/login")!
+        guard !loggingOut, sessions.verifiedSiteStudentID == username,
+              let cookies = sessions.session.configuration.httpCookieStorage?.cookies(for: login),
+              cookies.contains(where: { $0.name == "CASTGC" && !$0.value.isEmpty }) else { return nil }
+        return (version, cookies)
+    }
+
+    // Site renewals have their own cookie jar. A verified personal-center ID avoids
+    // requesting a second credential assertion just to look up the teaching ID.
+    private func adoptVerifiedSite(using source: URLSession, pendingID: UUID?) async throws -> Bool {
+        let generation = version
+        let candidate = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
+        var accepted = false
+        defer { if !accepted { candidate.invalidateAndCancel() } }
+        let cookies = source.configuration.httpCookieStorage?.cookies ?? []
+        try UndergraduateAuthService().importSessionCookies(cookies, into: candidate, diagnostics: sessionDiagnostics)
+        let fields: PersonalCenterService.Profile
+        do {
+            fields = try await PersonalCenterService().profile(using: candidate)
+        } catch is PersonalCenterError {
+            return false
+        } catch is DecodingError {
+            return false
+        }
+        try checkActive(generation)
+        if let pendingID, authentication.pendingReAuth?.id != pendingID { throw CancellationError() }
+        guard let id = fields.accountSetting?.userid, !id.isEmpty else { return false }
+        guard id == username else { throw WUSTLoginClientError.studentIDMismatch }
+        if let from = source.configuration.httpCookieStorage, let to = candidate.configuration.httpCookieStorage {
+            ChaoxingInbox.copySessionCookies(from: from, to: to)
+        }
+        version += 1
+        authentication.cancelAll()
+        sessions.replace(with: candidate, state: .schoolOnly)
+        sessions.verifiedSiteStudentID = id
+        profileRead = ProfileRead(consumers: [], transport: candidate, task: Task { fields })
+        accepted = true
+        return true
     }
 
     func completeSchoolLogin(
@@ -74,6 +157,13 @@ extension WUSTLoginClient {
         requiringPendingReAuthID requiredID: UUID? = nil,
         schoolLogin: SchoolLoginContinuation? = nil
     ) async throws -> WUSTLoginResult {
+        if verifySiteLoginWithProfile, schoolLogin != nil {
+            let generation = version
+            if try await adoptVerifiedSite(using: authenticatedSession, pendingID: requiredID) {
+                return .schoolAuthenticated
+            }
+            try checkActive(generation)
+        }
         let initialCookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         let hasPortalSession = initialCookies.contains {
             ["portal.wust.edu.cn", "portaltest.wust.edu.cn"].contains(
