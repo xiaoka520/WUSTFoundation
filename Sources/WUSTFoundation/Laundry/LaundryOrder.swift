@@ -4,6 +4,8 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
     public let id: String
     public let orderType: Int
     public let orderStatus: Int
+    /// Order payment amount in yuan, before any subsequent refunds.
+    public let payPrice: Decimal?
     public let createdAt: Date?
     public let machineName: String?
     public let shopName: String?
@@ -11,7 +13,7 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
     public let parentTypeId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, orderType, orderStatus, createTime, machineName, shopName, machineFunctionName, parentTypeId
+        case id, orderType, orderStatus, payPrice, createTime, machineName, shopName, machineFunctionName, parentTypeId
     }
 
     public init(from decoder: Decoder) throws {
@@ -19,6 +21,11 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
         id = try container.decode(String.self, forKey: .id)
         orderType = try container.decode(Int.self, forKey: .orderType)
         orderStatus = try container.decode(Int.self, forKey: .orderStatus)
+        if let text = try? container.decode(String.self, forKey: .payPrice) {
+            payPrice = try? JSONDecoder().decode(Decimal.self, from: Data(text.utf8))
+        } else {
+            payPrice = try? container.decode(Decimal.self, forKey: .payPrice)
+        }
         let createTime = try? container.decode(String.self, forKey: .createTime)
         createdAt = try? Self.parseTime(createTime)
         machineName = try container.decodeIfPresent(String.self, forKey: .machineName)

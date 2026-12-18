@@ -3,6 +3,18 @@ import Testing
 @testable import WUSTFoundation
 
 struct LaundryOrderMonitorTests {
+    @Test func orderPriceAcceptsYuanStringsAndNumbers() throws {
+        func price(_ value: String) throws -> Decimal? {
+            let json = #"{"id":"test","orderType":1,"orderStatus":2,"payPrice":\#(value)}"#
+            return try JSONDecoder().decode(LaundryOrder.self, from: Data(json.utf8)).payPrice
+        }
+        #expect(try price(#""2.40""#) == Decimal(240) / 100)
+        #expect(try price("0.12") == Decimal(12) / 100)
+        #expect(try price("0") == 0)
+        #expect(try price("null") == nil)
+        #expect(try price(#""2元""#) == nil)
+    }
+
     @Test(arguments: [(1200, 120), (450, 60), (240, 30), (120, 0)])
     func respectsRemainingTimeCacheWindows(_ remaining: Int, _ lifetime: Int) async throws {
         let clock = TestClock()
