@@ -1,16 +1,48 @@
 import Foundation
 
 extension WUSTLoginClient {
+    struct ProfileRead {
+        enum Consumer { case nickname, identity }
+        let consumer: Consumer
+        let transport: URLSession
+        let task: Task<PersonalCenterService.Profile, Error>
+        let started = Date()
+        let id = UUID()
+    }
+
+    // Only the complementary read may join once. Never share code preparation or issuance.
+    private func personalProfile(for consumer: ProfileRead.Consumer, using session: URLSession) async throws -> PersonalCenterService.Profile {
+        try Task.checkCancellation()
+        if let read = profileRead, read.consumer != consumer, read.transport === session,
+           (0..<5).contains(Date().timeIntervalSince(read.started)) {
+            profileRead = nil
+            let fields = try await read.task.value
+            try Task.checkCancellation()
+            return fields
+        }
+        let read = ProfileRead(consumer: consumer, transport: session, task: Task {
+            try await PersonalCenterService().profile(using: session)
+        })
+        profileRead = read
+        do {
+            let fields = try await read.task.value
+            try Task.checkCancellation()
+            return fields
+        } catch {
+            if profileRead?.id == read.id { profileRead = nil }
+            throw error
+        }
+    }
+
     public func fetchStudentNickname() async throws -> String? {
         try await withPersonalSession { session in
-            try await PersonalCenterService().fetchNickname(using: session)
+            try await self.personalProfile(for: .nickname, using: session).nickname
         }
     }
 
     public func fetchIdentityQRCode(sceneID: String? = nil) async throws -> IdentityQRCode {
-        try await withPersonalSession { session in
-            try await PersonalCenterService().fetchIdentityQRCode(sceneID: sceneID, using: session)
-        }
+        let (_, generation, preparation) = try await prepareIdentityCode(sceneID: sceneID)
+        return try await issueIdentityCode(preparation, generation: generation)
     }
 }
 
@@ -36,7 +68,8 @@ extension WUSTLoginClient {
     private func prepareIdentityCode(sceneID: String?) async throws -> (WUSTLoginClient, Int, PersonalCenterService.CodePreparation) {
         let generation = version
         let preparation = try await withPersonalSession { session in
-            try await PersonalCenterService().prepareCode(sceneID: sceneID, using: session)
+            let fields = try await self.personalProfile(for: .identity, using: session)
+            return try await PersonalCenterService().prepareCode(sceneID: sceneID, fields: fields, using: session)
         }
         return (self, generation, preparation)
     }
