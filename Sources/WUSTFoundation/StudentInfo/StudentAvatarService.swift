@@ -80,7 +80,11 @@ public struct StudentAvatarService: Sendable {
         if result.code == "2106040302" { throw StudentAvatarError.authenticationRequired }
         guard result.code == "0" else { throw StudentAvatarError.rejected(result.code) }
         guard let fields = result.datas else { throw StudentAvatarError.invalidResponse }
-        guard var encoded = fields.headImageIcon, !encoded.isEmpty else { return nil }
+        return try decodeImage(fields.headImageIcon)
+    }
+
+    static func decodeImage(_ value: String?) throws -> Data? {
+        guard var encoded = value, !encoded.isEmpty else { return nil }
         if encoded.hasPrefix("data:") {
             guard let comma = encoded.firstIndex(of: ","),
                   encoded[..<comma].hasPrefix("data:image/"),

@@ -8,9 +8,32 @@ extension WUSTLoginClient {
         try await siteRead(.chaoxing, renew: renewSession) { try await $0.fetchChaoxingCourseTasks() }
     }
 
+    /// Validate restored cookies against the actual course endpoint before starting CAS.
+    public func restoreChaoxingCourses() async throws -> Bool {
+        sessions.courseDirectory = nil
+        let transport = sessions.session
+        guard sessions.signInState != .signedOut, let uid = ChaoxingCourses.uid(in: transport) else { return false }
+        do {
+            let courses = try await withSiteSession { session in
+                try await ChaoxingCourses(session: session).directory()
+            }
+            guard sessions.session === transport, ChaoxingCourses.uid(in: transport) == uid else { return false }
+            sessions.courseDirectory = (.now, uid, courses)
+            return true
+        } catch ChaoxingInboxError.authenticationRequired, ChaoxingCourseError.missingDirectory {
+            return false
+        }
+    }
+
     public func fetchChaoxingCourseTasks() async throws -> ChaoxingCourseTasks {
-        try await withSiteSession { session in
-            try await ChaoxingCourses(session: session).fetch()
+        let saved = sessions.courseDirectory
+        sessions.courseDirectory = nil
+        return try await withSiteSession { session in
+            let prepared = saved.flatMap { entry in
+                (0..<30).contains(Date().timeIntervalSince(entry.date)) && ChaoxingCourses.uid(in: session) == entry.uid
+                    ? entry.courses : nil
+            }
+            return try await ChaoxingCourses(session: session).fetch(prepared: prepared)
         }
     }
 }
@@ -53,20 +76,32 @@ struct ChaoxingCourses {
         return (data, http)
     }
 
-    func fetch() async throws -> ChaoxingCourseTasks {
+    static let directoryURL = URL(string: two + "/mooc2-ans/visit/courselistdata")!
+
+    static func uid(in session: URLSession) -> String? {
+        let cookies = session.configuration.httpCookieStorage?.cookies(for: directoryURL) ?? []
+        return cookies.first { ["_uid", "UID"].contains($0.name) && !$0.value.isEmpty }?.value
+    }
+
+    func fetch(prepared: [ChaoxingCourse]? = nil) async throws -> ChaoxingCourseTasks {
         do {
-            return try await load()
+            return try await load(prepared: prepared)
         } catch ChaoxingInboxError.authenticationRequired {
             _ = try await ChaoxingInbox().send(URLRequest(url: ChaoxingInbox.entry), using: session)
             return try await load()
         }
     }
 
-    private func load() async throws -> ChaoxingCourseTasks {
-        let directory = URL(string: Self.two + "/mooc2-ans/visit/courselistdata")!
+    func directory() async throws -> [ChaoxingCourse] {
         let form = "courseType=1&courseFolderId=0&query=&pageHeader=-1&single=0&superstarClass=0&isFirefly=0"
-        let data = try await read(directory, form: form).0
-        let courses = try ChaoxingCourse.parse(String(decoding: data, as: UTF8.self))
+        let data = try await read(Self.directoryURL, form: form).0
+        return try ChaoxingCourse.parse(String(decoding: data, as: UTF8.self))
+    }
+
+    private func load(prepared: [ChaoxingCourse]? = nil) async throws -> ChaoxingCourseTasks {
+        let courses: [ChaoxingCourse]
+        if let prepared { courses = prepared }
+        else { courses = try await directory() }
         return try await Self.collect(courses) { course, icon in
             let query = "?courseId=\(course.course)&classId=\(course.clazz)"
             switch icon {
