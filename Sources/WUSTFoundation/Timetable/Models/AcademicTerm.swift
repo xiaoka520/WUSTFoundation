@@ -18,3 +18,22 @@ public struct AcademicTermList: Codable, Hashable, Sendable {
         self.selectedTermID = selectedTermID
     }
 }
+
+struct AdmissionTermFilter {
+    private let admissionYear: Int?
+
+    init(studentID: String?) {
+        if let studentID, studentID.count >= 4,
+           let year = Int(studentID.prefix(4)), year >= 1000 {
+            admissionYear = year
+        } else {
+            admissionYear = nil
+        }
+    }
+
+    func includes(_ id: String) -> Bool {
+        guard let admissionYear, let firstYear = id.split(separator: "-").first,
+              firstYear.count == 4, let year = Int(firstYear) else { return true }
+        return year >= admissionYear
+    }
+}

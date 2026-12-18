@@ -401,8 +401,8 @@ for exam in schedule.arrangements {
 ```swift
 let progress: CreditProgress = try await client.fetchCreditProgress()
 
-// 通选课默认过滤要求学分与已获学分均为 0 的分类；需要全部分类时：
-// let progress = try await client.fetchCreditProgress(includeAllGeneralElectives: true)
+// 课程分类和通选课默认过滤要求学分与已获学分均为 0 的分类；需要全部分类时：
+// let progress = try await client.fetchCreditProgress(includeAllGeneralElectives: true, includeAllCourseCategories: true)
 
 // 查看各大类课程要求与已获得学分
 for category in progress.courseCategories {

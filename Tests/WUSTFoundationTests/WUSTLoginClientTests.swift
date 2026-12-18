@@ -335,8 +335,14 @@ struct WUSTLoginClientTests {
         let terms = try await client.fetchAcademicTerms()
         #expect(terms.terms.map(\.id) == ["2027-2028-1", "2026-2027-2", "2026-2027-1"])
         #expect(terms.selectedTermID == "2026-2027-1")
+        let exams = try await client.fetchExamQueryOptions()
+        let grades = try await client.fetchGradeQueryOptions()
+        #expect(exams.terms.map(\.id) == terms.terms.map(\.id))
+        #expect(exams.selectedTermID == terms.selectedTermID)
+        #expect(grades.terms.map(\.id) == [""] + terms.terms.map(\.id))
         LoginTestServer.shared.update { $0.selectedTermID = "2025-2026-1" }
         #expect(try await client.fetchAcademicTerms().selectedTermID == nil)
+        #expect(try await client.fetchExamQueryOptions().selectedTermID == nil)
     }
 
     @Test func academicTermsCanAllPrecedeAdmission() async throws {

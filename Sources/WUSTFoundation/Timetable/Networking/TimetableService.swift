@@ -22,15 +22,8 @@ public struct TimetableService: Sendable {
         using session: URLSession
     ) async throws -> AcademicTermList {
         let entry = try await fetchEntry(cookie: cookie, using: session)
-        guard let studentID, studentID.count >= 4,
-              let admissionYear = Int(studentID.prefix(4)), admissionYear >= 1000 else {
-            return entry.terms
-        }
-        let terms = entry.terms.terms.filter { term in
-            let firstYear = term.id.split(separator: "-").first ?? ""
-            guard firstYear.count == 4, let year = Int(firstYear) else { return true }
-            return year >= admissionYear
-        }
+        let filter = AdmissionTermFilter(studentID: studentID)
+        let terms = entry.terms.terms.filter { filter.includes($0.id) }
         let selectedTermID = entry.terms.selectedTermID.flatMap { id in
             terms.contains(where: { $0.id == id }) ? id : nil
         }

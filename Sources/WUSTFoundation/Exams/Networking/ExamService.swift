@@ -3,8 +3,15 @@ import Foundation
 public struct ExamService: Sendable {
     public init() {}
 
-    public func fetchQueryOptions(cookie: String, using session: URLSession) async throws -> ExamQueryOptions {
-        try await fetchForm(cookie: cookie, using: session).options
+    public func fetchQueryOptions(cookie: String, studentID: String? = nil, using session: URLSession) async throws -> ExamQueryOptions {
+        let options = try await fetchForm(cookie: cookie, using: session).options
+        let filter = AdmissionTermFilter(studentID: studentID)
+        let terms = options.terms.filter { filter.includes($0.id) }
+        let selected = options.selectedTermID.flatMap { id in
+            terms.contains { $0.id == id } ? id : nil
+        }
+        return ExamQueryOptions(terms: terms, categories: options.categories,
+                                selectedTermID: selected, selectedCategoryID: options.selectedCategoryID)
     }
 
     public func fetchExamSchedule(query: ExamQuery, cookie: String, using session: URLSession) async throws -> ExamSchedule {

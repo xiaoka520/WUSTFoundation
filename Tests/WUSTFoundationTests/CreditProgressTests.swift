@@ -4,10 +4,10 @@ import Testing
 
 struct CreditProgressTests {
     @Test(arguments: [false, true])
-    func parserFiltersOnlyZeroZeroElectivesUnlessAllAreRequested(_ includeAll: Bool) throws {
+    func parserFiltersOnlyZeroZeroCategoriesUnlessAllAreRequested(_ includeAll: Bool) throws {
         let parser = CreditProgressParser()
         let progress = try includeAll
-            ? parser.parse(from: Self.html, includeAllGeneralElectives: true)
+            ? parser.parse(from: Self.html, includeAllGeneralElectives: true, includeAllCourseCategories: true)
             : parser.parse(from: Self.html)
         check(progress, includeAll: includeAll)
     }
@@ -20,7 +20,7 @@ struct CreditProgressTests {
         defer { session.invalidateAndCancel() }
         let service = CreditProgressService()
         let progress = try await includeAll
-            ? service.fetchCreditProgress(cookie: "synthetic-cookie", using: session, includeAllGeneralElectives: true)
+            ? service.fetchCreditProgress(cookie: "synthetic-cookie", using: session, includeAllGeneralElectives: true, includeAllCourseCategories: true)
             : service.fetchCreditProgress(cookie: "synthetic-cookie", using: session)
         check(progress, includeAll: includeAll)
     }
@@ -28,15 +28,14 @@ struct CreditProgressTests {
     private func check(_ progress: CreditProgress, includeAll: Bool) {
         let retained = ["待修类别", "已有学分类别", "缺少要求学分", "缺少已获学分"]
         #expect(progress.generalElectives.map(\.name) == (includeAll ? ["零学分类别", "小数零学分类别"] + retained : retained))
-        #expect(progress.courseCategories.map(\.name) == ["零学分课程性质"])
-        #expect(progress.courseCategories.first?.requiredCredits == 0)
-        #expect(progress.courseCategories.first?.earnedCredits == 0)
+        #expect(progress.courseCategories.map(\.name) == (includeAll ? ["零学分课程性质", "专业必修"] : ["专业必修"]))
     }
 
     fileprivate static let html = """
     <table id="byxf1">
       <tr><th>课程性质</th><th>课程属性</th><th>要求学分</th><th>已获得学分</th></tr>
       <tr><td>零学分课程性质</td><td>必修</td><td>0</td><td>0</td></tr>
+      <tr><td>专业必修</td><td>必修</td><td>42</td><td>0</td></tr>
     </table>
     <table id="byxf2">
       <tr><th>类别</th><th>要求学分</th><th>已获得学分</th></tr>

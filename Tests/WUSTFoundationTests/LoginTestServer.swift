@@ -75,11 +75,30 @@ final class LoginTestServer: @unchecked Sendable {
         case ("auth.wust.edu.cn", "/personalInfo/personCenter/index.html"):
             if scenario.avatarLoginRequired { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
             text = "<html>personal center</html>"
-        case ("bkjx.wust.edu.cn", "/jsxsd/xskb/xskb_list.do"):
+        case ("bkjx.wust.edu.cn", "/jsxsd/xskb/xskb_list.do"),
+             ("bkjx.wust.edu.cn", "/jsxsd/xsks/xsksap_query"),
+             ("bkjx.wust.edu.cn", "/jsxsd/kscj/cjcx_query"):
             let options = scenario.academicTermIDs.map { id in
                 "<option value='\(id)'\(id == scenario.selectedTermID ? " selected" : "")>\(id)</option>"
             }.joined()
-            text = "<form id='Form1' method='post'><select id='xnxq01id' name='xnxq01id'>\(options)</select></form>"
+            if url.path.hasSuffix("/xsksap_query") {
+                text = """
+                <form id="ksapQueryForm" method="post" action="/jsxsd/xsks/xsksap_list">
+                <select name="xnxqid">\(options)</select>
+                <select name="xqlb"><option value="">全部</option></select>
+                <input type="hidden" name="xqlbmc" value=""></form>
+                """
+            } else if url.path.hasSuffix("/cjcx_query") {
+                text = """
+                <form id="kscjQueryForm" method="post" action="/jsxsd/kscj/cjcx_list">
+                <select name="kksj"><option value="">全部</option>\(options)</select>
+                <select name="kcxz"><option value="">全部</option></select>
+                <input name="kcmc" type="text"><select name="xsfs"><option value="all">全部</option></select>
+                <input type="checkbox" name="sfxsbcxq" value="1"></form>
+                """
+            } else {
+                text = "<form id='Form1' method='post'><select id='xnxq01id' name='xnxq01id'>\(options)</select></form>"
+            }
         case ("auth.wust.edu.cn", "/personalInfo/UserData/user/queryUserData"):
             text = scenario.avatarJSON
         default: throw URLError(.unsupportedURL)
