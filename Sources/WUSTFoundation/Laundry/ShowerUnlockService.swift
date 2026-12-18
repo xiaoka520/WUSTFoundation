@@ -66,8 +66,13 @@ public struct ShowerUnlockService: Sendable {
     public func waitForUnlock(_ receipt: ShowerUnlockReceipt, credential: LaundryCredential) async throws -> Bool {
         for _ in 0..<30 {
             try await Task.sleep(nanoseconds: 1_000_000_000)
-            let result: DeviceMessage = try await post("machine/msg/sync", fields: ["msgId": receipt.messageID], credential: credential)
-            if result.state == "OK" { return true }
+            do {
+                let result: DeviceMessage = try await post("machine/msg/sync", fields: ["msgId": receipt.messageID], credential: credential)
+                if result.state == "OK" { return true }
+            } catch LaundryQueryError.responseFailure(.missingData) {
+                // A device reply may arrive later for this same message ID.
+                continue
+            }
         }
         return false
     }

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 @testable import WUSTFoundation
 
 struct ShowerPaymentTests {
@@ -37,6 +38,19 @@ struct ShowerPaymentTests {
         #expect(!pending.isPaid)
     }
 
+    @Test func unlockPollsSameMessageAfterEmptyResponse() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ShowerPaymentProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let credential = LaundryCredential(userID: "fixture", firstVerifiedAt: .now, lastVerifiedAt: .now, token: "fixture-token")
+        let receipt = try JSONDecoder().decode(ShowerUnlockReceipt.self, from: Data(#"{"msgId":"123"}"#.utf8))
+        ShowerPaymentProtocol.polls.withLock { $0 = 0 }
+        let confirmed = try await ShowerUnlockService(session: session).waitForUnlock(receipt, credential: credential)
+        #expect(confirmed)
+        #expect(ShowerPaymentProtocol.polls.withLock { $0 } == 2)
+    }
+
     @Test func drinkingWaterUsageQueriesScannedSKU() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ShowerPaymentProtocol.self]
@@ -64,6 +78,8 @@ struct ShowerPaymentTests {
 }
 
 private final class ShowerPaymentProtocol: URLProtocol, @unchecked Sendable {
+    static let polls = OSAllocatedUnfairLock(initialState: 0)
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -80,7 +96,11 @@ private final class ShowerPaymentProtocol: URLProtocol, @unchecked Sendable {
         #expect(request.url?.host == "userapi.qiekj.com")
         #expect(field("token") == "fixture-token")
         let payload: Any
-        if request.url?.path == "/shower/goods/remoteEnd" {
+        if request.url?.path == "/machine/msg/sync" {
+            #expect(field("msgId") == "123")
+            let count = Self.polls.withLock { $0 += 1; return $0 }
+            if count == 1 { payload = NSNull() } else { payload = ["state": "OK"] }
+        } else if request.url?.path == "/shower/goods/remoteEnd" {
             #expect(field("goodsId") == "98765")
             #expect(field("skuId") == nil)
             payload = true
