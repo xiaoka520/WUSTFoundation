@@ -94,6 +94,8 @@ public final class PTAClient: Sendable {
         let email, phone: String?
         let password: String
         let rememberMe: Bool
+        var ticket: String?
+        var randStr: String?
 
         init(account: String, password: String, rememberMe: Bool) throws {
             guard !password.isEmpty else { throw PTAError.invalidAccount }
@@ -112,18 +114,37 @@ public final class PTAClient: Sendable {
         }
     }
 
-    public static func login(account: String, password: String, rememberMe: Bool = true) async throws -> PTAClient {
+    /// Automatic CAPTCHA is experimental and opt-in; a verified SDK ticket is required before retrying.
+    public static func login(account: String, password: String, rememberMe: Bool = true,
+                             automaticallyVerifyCaptcha: Bool = false) async throws -> PTAClient {
         struct Reply: Decodable { let requireMfa: Bool? }
         let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = try Login(account: account, password: password, rememberMe: rememberMe)
+        var body = try Login(account: account, password: password, rememberMe: rememberMe)
         let client = PTAClient(account: account)
         // Match the web login sequence. Keep any cookies from the anonymous
         // current-user request in the same ephemeral session as the login.
         do { try await client.validateSession() }
         catch PTAError.loginRequired { /* Expected before authentication. */ }
         try Task.checkCancellation()
-        let reply: Reply = try await client.request(URL(string: "https://passport.pintia.cn/api/users/sessions")!,
-                                                   login: body)
+        let loginURL = URL(string: "https://passport.pintia.cn/api/users/sessions")!
+        let reply: Reply
+        do { reply = try await client.request(loginURL, login: body) }
+        catch PTAError.captchaRequired {
+            guard automaticallyVerifyCaptcha else { throw PTAError.captchaRequired }
+            #if os(macOS) || os(iOS)
+            let result: PTACaptchaResult
+            do { result = try await PTAAutomaticCaptcha().solve() }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw PTAError.captchaRequired }
+            body.ticket = result.ticket
+            body.randStr = result.randStr
+            try Task.checkCancellation()
+            // One verification and one retry in the original HTTP session. No retry loop.
+            reply = try await client.request(loginURL, login: body)
+            #else
+            throw PTAError.captchaRequired
+            #endif
+        }
         guard reply.requireMfa != true else { throw PTAError.mfaRequired }
         try await client.validateSession()
         return client
