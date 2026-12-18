@@ -293,7 +293,11 @@ public actor ZhihuishuClient {
     }
     static func encrypt(_ plaintext: Data) throws -> String {
         // Public constants from the official login-center request interceptor (not user secrets).
-        let key = Array("bdas85990328dfpl".utf8), iv = Array("563216db1e1744c7".utf8)
+        try encrypt(plaintext, key: Array("bdas85990328dfpl".utf8), iv: Array("563216db1e1744c7".utf8))
+    }
+
+    static func encrypt(_ plaintext: Data, key: [UInt8], iv: [UInt8]) throws -> String {
+        guard key.count == kCCKeySizeAES128, iv.count == kCCBlockSizeAES128 else { throw ZhihuishuLoginError.encryptionFailed }
         var output = [UInt8](repeating: 0, count: plaintext.count + kCCBlockSizeAES128)
         var count = 0
         let status = key.withUnsafeBytes { key in iv.withUnsafeBytes { iv in

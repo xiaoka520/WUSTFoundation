@@ -39,10 +39,9 @@ struct ZHSNativeLists {
     typealias Load = @Sendable (Endpoint, [String: Int]) async throws -> Data
     let load: Load
 
-    #if canImport(WebKit)
     static func client(session: URLSession, encoder: ZHSListEncoder) -> Self {
         Self { endpoint, parameters in
-            let encoded = try await encoder.encode(parameters, service: endpoint.directory ? 13 : 3)
+            let encoded = try await encoder.encode(parameters, service: endpoint.directory ? .directory : .shared)
             let request = endpoint.request(encoded: encoded)
             let (data, _) = try await HTTPTransport().bounded(request, limit: 4 * 1024 * 1024, using: session,
                                                              delegate: ZHSListRedirectPolicy()) { response in
@@ -52,7 +51,6 @@ struct ZHSNativeLists {
             return data
         }
     }
-    #endif
 
     private typealias Object = [String: Any]
     private func response(_ endpoint: Endpoint, _ parameters: [String: Int]) async throws -> Object {

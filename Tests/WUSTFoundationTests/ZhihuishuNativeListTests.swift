@@ -5,6 +5,44 @@ import Testing
 struct ZhihuishuNativeListTests {
     private let course = ZhihuishuCourse(kind: .shared, name: "Course", courseID: "8", recruitID: "42")
 
+    @Test func parameterBootstrapIsIsolatedAndRandomized() throws {
+        for service in [ZHSListEncoder.Service.directory, .shared] {
+            let first = try ZHSListEncoder.request(service)
+            let second = try ZHSListEncoder.request(service)
+            let url = try #require(first.url)
+            #expect(url.scheme == "https")
+            #expect(url.host == "appcomm-user.zhihuishu.com")
+            #expect(url.path == "/app-commserv-user/c/has")
+            #expect(first.httpMethod == "GET")
+            #expect(!first.httpShouldHandleCookies)
+            #expect(first.value(forHTTPHeaderField: "Cookie") == nil)
+            #expect(first.url != second.url)
+            let fields = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            #expect(fields.map(\.name) == ["uid"])
+            let value = try #require(fields.first?.value)
+            #expect(Data(base64Encoded: value)?.count == 128)
+        }
+    }
+
+    @Test func invalidBootstrapBlocksAreRejected() throws {
+        for count in [0, 127, 128, 129] {
+            let value = Data(repeating: 0, count: count).base64EncodedString()
+            let data = try JSONSerialization.data(withJSONObject: ["rt": ["sl": value]])
+            #expect(throws: ZhihuishuListFailure.invalid) {
+                try ZHSListEncoder.context(data, service: .directory)
+            }
+        }
+    }
+
+    @Test func nativeEncoderMatchesIndependentAESFixture() throws {
+        let parameters = ["status": 0, "pageSize": 5, "pageNo": 1]
+        let encoded = try ZHSListEncoder.seal(parameters, key: Data("0123456789abcdef".utf8))
+        #expect(encoded == "7F27ljoRtDXdXC4Ur/jFoHHlB5kNJLyB8qU/tUZFluPoiqoxBdRraZHrAZzPxXoV")
+        #expect(throws: ZhihuishuLoginError.encryptionFailed) {
+            try ZHSListEncoder.seal(parameters, key: Data())
+        }
+    }
+
     @Test func requestEnvelopesKeepPlusSignsAndOnlyDirectoriesHaveDates() throws {
         for endpoint in [ZHSNativeLists.Endpoint.shared, .flipped, .homework, .exam] {
             let request = endpoint.request(encoded: "a+b/==")

@@ -29,11 +29,18 @@ enum ZHSCourseResources {
 @MainActor
 private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegate {
     typealias Page = ZHSCoursePage
-    private let store: WKWebsiteDataStore
+    // Keep WebKit uninitialized until a list actually needs the page fallback.
+    private var browserStore: WKWebsiteDataStore?
+    private var store: WKWebsiteDataStore {
+        if let browserStore { return browserStore }
+        let created = WKWebsiteDataStore.nonPersistent()
+        browserStore = created
+        return created
+    }
     private var resourceRules: WKContentRuleList?
 
-    init(store: WKWebsiteDataStore = .nonPersistent()) {
-        self.store = store
+    init(store: WKWebsiteDataStore? = nil) {
+        self.browserStore = store
         super.init()
     }
 
@@ -66,7 +73,6 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
 
     func read(using session: URLSession) async throws -> ZhihuishuCourseTasks {
         let encoder = ZHSListEncoder()
-        defer { encoder.close() }
         let native = ZHSNativeLists.client(session: session, encoder: encoder)
         var result = ZHSTaskCollection()
         var menu: WKWebView?
@@ -203,7 +209,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                 }
                 // Only the directory owns the popup destination. Each list page
                 // has its own navigation delegate, login state and pagination.
-                let reader = ZHSCourseReader(store: store)
+                let reader = ZHSCourseReader(store: browserStore)
                 reader.resourceRules = resourceRules
                 group.addTask {
                     (index, try await reader.readCourse(course, at: url, session: session, kinds: kinds))
