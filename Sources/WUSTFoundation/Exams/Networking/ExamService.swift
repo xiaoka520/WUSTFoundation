@@ -5,6 +5,10 @@ public struct ExamService: Sendable {
 
     public func fetchQueryOptions(cookie: String, studentID: String? = nil, using session: URLSession) async throws -> ExamQueryOptions {
         let options = try await fetchForm(cookie: cookie, using: session).options
+        return queryOptions(options: options, studentID: studentID)
+    }
+
+    func queryOptions(options: ExamQueryOptions, studentID: String?) -> ExamQueryOptions {
         let filter = AdmissionTermFilter(studentID: studentID)
         let terms = options.terms.filter { filter.includes($0.id) }
         let selected = options.selectedTermID.flatMap { id in
@@ -16,6 +20,10 @@ public struct ExamService: Sendable {
 
     public func fetchExamSchedule(query: ExamQuery, cookie: String, using session: URLSession) async throws -> ExamSchedule {
         let form = try await fetchForm(cookie: cookie, using: session)
+        return try await fetchExamSchedule(query: query, form: form, cookie: cookie, using: session)
+    }
+
+    func fetchExamSchedule(query: ExamQuery, form: ExamForm, cookie: String, using session: URLSession) async throws -> ExamSchedule {
         let factory = ExamRequestFactory()
         let listURL = try factory.listURL()
         let cookies = session.configuration.httpCookieStorage?.cookies(for: listURL) ?? []
@@ -25,7 +33,7 @@ public struct ExamService: Sendable {
         return try ExamParser().parse(from: html, query: query)
     }
 
-    private func fetchForm(cookie: String, using session: URLSession) async throws -> ExamForm {
+    func fetchForm(cookie: String, using session: URLSession) async throws -> ExamForm {
         guard !cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ExamError.authenticationRequired
         }

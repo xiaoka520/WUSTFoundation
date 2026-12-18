@@ -8,7 +8,18 @@ struct SessionManager {
     private(set) var signInState: SignInState = .signedOut
     private(set) var teachingInvalidated = false
 
+    // Only the first reads following verified WebKit cookie adoption may reuse this snapshot.
+    struct VerifiedReads {
+        let cookie: String
+        let info: StudentInfo
+        let verifiedAt = Date()
+        var timetable: TimetableService.Entry?
+        var exams: ExamForm?
+    }
+    var reads: VerifiedReads?
+
     mutating func replace(with replacement: URLSession, state: SignInState) {
+        reads = nil
         session.invalidateAndCancel()
         session = replacement
         signInState = state
@@ -16,12 +27,13 @@ struct SessionManager {
     }
 
     mutating func replaceTransport(with replacement: URLSession) {
+        reads = nil
         session.finishTasksAndInvalidate()
         session = replacement
     }
 
-    mutating func invalidateTeaching() { teachingInvalidated = true }
-    mutating func markSchoolOnly() { signInState = .schoolOnly }
+    mutating func invalidateTeaching() { reads = nil; teachingInvalidated = true }
+    mutating func markSchoolOnly() { reads = nil; signInState = .schoolOnly }
 
     mutating func markTeachingReady() {
         signInState = .teachingReady
@@ -29,6 +41,7 @@ struct SessionManager {
     }
 
     mutating func markSchoolSessionExpired() {
+        reads = nil
         signInState = .signedOut
         teachingInvalidated = true
     }
@@ -36,7 +49,8 @@ struct SessionManager {
 
 extension WUSTLoginClient {
     public func ensureSession() async throws -> WUSTLoginResult {
-        try await run(kind: .check) { try await self.checkWithTransportRecovery() }
+        sessions.reads = nil
+        return try await run(kind: .check) { try await self.checkWithTransportRecovery() }
     }
 
     private func checkWithTransportRecovery() async throws -> WUSTLoginResult {
@@ -108,10 +122,13 @@ extension WUSTLoginClient {
         defer { if !accepted { candidate.invalidateAndCancel() } }
         let auth = UndergraduateAuthService()
         try auth.importSessionCookies(cookies, into: candidate, diagnostics: sessionDiagnostics)
+        var verified: SessionManager.VerifiedReads?
         let result: WUSTLoginResult
         do {
             try auth.requireImportedTeachingCookie(cookies, in: candidate, diagnostics: sessionDiagnostics)
-            result = .authenticated(cookie: try await validateTeachingSession(using: candidate, expectedVersion: expectedVersion))
+            let reads = try await validateTeachingSession(using: candidate, expectedVersion: expectedVersion)
+            if reuseTeachingReads { verified = reads }
+            result = .authenticated(cookie: reads.cookie)
         } catch where Self.canDeferTeachingSession(error) && Self.hasSchoolCookies(in: candidate) {
             try checkActive(expectedVersion)
             // Confirm SSO independently. A teaching error or a Cookie alone cannot prove sign-in.
@@ -132,16 +149,28 @@ extension WUSTLoginClient {
         if case .schoolAuthenticated = result { state = .schoolOnly }
         else { state = .teachingReady }
         sessions.replace(with: candidate, state: state)
+        sessions.reads = verified
         accepted = true
         return result
     }
 
-    private func validateTeachingSession(using session: URLSession, expectedVersion: Int) async throws -> String {
+    private func validateTeachingSession(using session: URLSession, expectedVersion: Int) async throws -> SessionManager.VerifiedReads {
         let cookie = try await UndergraduateAuthService().currentSessionCookie(using: session, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
-        _ = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session, diagnostics: sessionDiagnostics)
+        let info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
-        return cookie
+        return .init(cookie: cookie, info: info)
+    }
+
+    var verifiedReads: SessionManager.VerifiedReads? {
+        guard let reads = sessions.reads else { return nil }
+        guard !loggingOut, sessions.signInState == .teachingReady, !sessions.teachingInvalidated,
+              (0..<30).contains(Date().timeIntervalSince(reads.verifiedAt)),
+              (try? UndergraduateAuthService().readCookie(using: sessions.session)) == reads.cookie else {
+            sessions.reads = nil
+            return nil
+        }
+        return reads
     }
 
     private static func hasSchoolCookies(in session: URLSession) -> Bool {
@@ -188,6 +217,7 @@ extension WUSTLoginClient {
     }
 
     public func fetchStudentInfo() async throws -> StudentInfo {
+        if let reads = verifiedReads { return reads.info }
         let expectedVersion = version
         let diagnostics = sessionDiagnostics
         let info = try await withUndergraduateSession { cookie, session in
@@ -215,12 +245,24 @@ extension WUSTLoginClient {
         authenticationFailure: @Sendable (any Error) -> Bool = { _ in false },
         perform request: @Sendable (String, URLSession) async throws -> Value
     ) async throws -> Value {
+        try await teachingRead(reuse: false, authenticationFailure: authenticationFailure, perform: request)
+    }
+
+    func teachingRead<Value: Sendable>(
+        reuse: Bool = true,
+        authenticationFailure: @Sendable (any Error) -> Bool,
+        perform request: @Sendable (String, URLSession) async throws -> Value
+    ) async throws -> Value {
         let expectedVersion = version
         let cookie: String
-        switch try await ensureSession() {
-        case .authenticated(let value): cookie = value
-        case .schoolAuthenticated: throw WUSTLoginClientError.teachingSessionUnavailable
-        case .loginRequired: throw WUSTLoginClientError.notAuthenticated
+        if reuse, let reads = verifiedReads {
+            cookie = reads.cookie
+        } else {
+            switch try await ensureSession() {
+            case .authenticated(let value): cookie = value
+            case .schoolAuthenticated: throw WUSTLoginClientError.teachingSessionUnavailable
+            case .loginRequired: throw WUSTLoginClientError.notAuthenticated
+            }
         }
         try checkActive(expectedVersion)
         let transport = sessions.session
@@ -317,7 +359,7 @@ extension WUSTLoginClient {
         do {
             if !requiresCAS {
                 do {
-                    let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion)
+                    let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion).cookie
                     sessions.markTeachingReady()
                     return .authenticated(cookie: cookie)
                 } catch where Self.isExpiredTeachingSession(error) {
@@ -326,7 +368,7 @@ extension WUSTLoginClient {
             }
             try await UndergraduateAuthService().establishSession(using: current)
             try checkActive(expectedVersion)
-            let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion)
+            let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion).cookie
             sessions.markTeachingReady()
             return .authenticated(cookie: cookie)
         } catch where Self.canDeferTeachingSession(error) {

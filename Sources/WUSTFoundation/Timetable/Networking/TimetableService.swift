@@ -22,6 +22,10 @@ public struct TimetableService: Sendable {
         using session: URLSession
     ) async throws -> AcademicTermList {
         let entry = try await fetchEntry(cookie: cookie, using: session)
+        return academicTerms(entry: entry, studentID: studentID)
+    }
+
+    func academicTerms(entry: Entry, studentID: String?) -> AcademicTermList {
         let filter = AdmissionTermFilter(studentID: studentID)
         let terms = entry.terms.terms.filter { filter.includes($0.id) }
         let selectedTermID = entry.terms.selectedTermID.flatMap { id in
@@ -40,6 +44,10 @@ public struct TimetableService: Sendable {
         }
 
         let entry = try await fetchEntry(cookie: cookie, using: session)
+        return try await fetchTimetable(term: term, entry: entry, cookie: cookie, using: session)
+    }
+
+    func fetchTimetable(term: AcademicTerm, entry: Entry, cookie: String, using session: URLSession) async throws -> Timetable {
         guard let requestedTerm = entry.terms.terms.first(where: { $0.id == term.id }) else {
             throw TimetableError.invalidTerm
         }
@@ -81,7 +89,9 @@ public struct TimetableService: Sendable {
         )
     }
 
-    private func fetchEntry(
+    typealias Entry = (form: TimetableForm, terms: AcademicTermList)
+
+    func fetchEntry(
         cookie: String,
         using session: URLSession
     ) async throws -> (form: TimetableForm, terms: AcademicTermList) {

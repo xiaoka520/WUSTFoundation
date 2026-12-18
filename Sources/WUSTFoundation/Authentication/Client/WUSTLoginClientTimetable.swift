@@ -2,12 +2,19 @@ import Foundation
 
 extension WUSTLoginClient {
     public func fetchAcademicTerms() async throws -> AcademicTermList {
-        try await withUndergraduateSession(authenticationFailure: Self.isTimetableAuthenticationFailure) { cookie, session in
-            let info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session)
-            return try await TimetableService().fetchAcademicTerms(
-                cookie: cookie, studentID: info.studentID, using: session
-            )
+        let verified = verifiedReads
+        let service = TimetableService()
+        let (options, entry) = try await teachingRead(authenticationFailure: Self.isTimetableAuthenticationFailure) { cookie, session in
+            let info: StudentInfo
+            if let verified { info = verified.info }
+            else { info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session) }
+            let entry = try await service.fetchEntry(cookie: cookie, using: session)
+            return (service.academicTerms(entry: entry, studentID: info.studentID), entry)
         }
+        if let verified, verifiedReads?.verifiedAt == verified.verifiedAt {
+            sessions.reads?.timetable = entry
+        }
+        return options
     }
 
     public func fetchTimetable(
@@ -18,12 +25,14 @@ extension WUSTLoginClient {
         guard maxWeek > 0, maxSection > 0 else {
             throw TimetableError.invalidNumberList
         }
-        return try await withUndergraduateSession(authenticationFailure: Self.isTimetableAuthenticationFailure) { cookie, session in
-            try await TimetableService(maxWeek: maxWeek, maxSection: maxSection).fetchTimetable(
-                term: term,
-                cookie: cookie,
-                using: session
-            )
+        let prepared = verifiedReads?.timetable
+        sessions.reads?.timetable = nil
+        return try await teachingRead(authenticationFailure: Self.isTimetableAuthenticationFailure) { cookie, session in
+            let service = TimetableService(maxWeek: maxWeek, maxSection: maxSection)
+            let entry: TimetableService.Entry
+            if let prepared { entry = prepared }
+            else { entry = try await service.fetchEntry(cookie: cookie, using: session) }
+            return try await service.fetchTimetable(term: term, entry: entry, cookie: cookie, using: session)
         }
     }
 
@@ -34,7 +43,7 @@ extension WUSTLoginClient {
         } else {
             referenceDate = try AcademicDate.today()
         }
-        return try await withUndergraduateSession(authenticationFailure: Self.isTimetableAuthenticationFailure) { cookie, session in
+        return try await teachingRead(authenticationFailure: Self.isTimetableAuthenticationFailure) { cookie, session in
             try await TeachingCalendarService().fetchTeachingCalendar(
                 on: referenceDate,
                 cookie: cookie,

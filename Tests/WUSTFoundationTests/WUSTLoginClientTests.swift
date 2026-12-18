@@ -6,6 +6,37 @@ import Testing
 struct WUSTLoginClientTests {
     init() { LoginTestServer.shared.reset() }
 
+    @Test func restoredTeachingReadsReuseValidationAndConsumeFormsOnce() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config,
+                                         reuseTeachingReads: true)
+        let token = try #require(HTTPCookie(properties: [.domain: "auth.wust.edu.cn", .path: "/",
+                                                       .name: "REFERERCE_TOKEN", .value: "test"]))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), token])
+        _ = try await client.fetchStudentInfo()
+        let terms = try await client.fetchAcademicTerms()
+        let term = try #require(terms.terms.first)
+        _ = try await client.fetchExamQueryOptions()
+        #expect(await client.verifiedReads?.timetable != nil)
+        #expect(await client.verifiedReads?.exams != nil)
+        // The fixture only implements entry pages. Even a failed query must consume its form.
+        _ = try? await client.fetchTimetable(term: term)
+        _ = try? await client.fetchExamSchedule(query: ExamQuery(termID: term.id))
+        #expect(await client.verifiedReads?.timetable == nil)
+        #expect(await client.verifiedReads?.exams == nil)
+        let server = LoginTestServer.shared
+        #expect(server.count("/jsxsd/framework/blankPage.jsp") == 1)
+        #expect(server.count("/jsxsd/grxx/xsxx") == 1)
+        #expect(server.count("/jsxsd/xskb/xskb_list.do") == 1)
+        #expect(server.count("/jsxsd/xsks/xsksap_query") == 1)
+        _ = try await client.fetchStudentAvatar()
+        #expect(server.count("/personalInfo/personCenter/index.html") == 0)
+        #expect(server.count("/personalInfo/UserData/user/queryUserData") == 1)
+        try await client.logout()
+        #expect(await client.verifiedReads == nil)
+    }
+
     @Test func refusedIPv4CheckRotatesTransportAndKeepsSession() async throws {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])

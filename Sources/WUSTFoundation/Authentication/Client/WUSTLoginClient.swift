@@ -11,6 +11,7 @@ public actor WUSTLoginClient {
     private(set) var ipv4Tunnel: IPv4Tunnel?
     private let directConfiguration: URLSessionConfiguration
     private(set) var configuration: URLSessionConfiguration
+    let reuseTeachingReads: Bool
     var sessions: SessionManager
     var authentication = AuthenticationCoordinator()
     var version = 0
@@ -27,6 +28,7 @@ public actor WUSTLoginClient {
     public init(username: String, sessionConfiguration: URLSessionConfiguration = .ephemeral,
                 allowsIPv6: Bool = false,
                 deviceIdentifier: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
+                reuseTeachingReads: Bool = false,
                 otpSecretStore: OTPSecretStore = KeychainOTPSecretStore(),
                 sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
                 automaticOTPSleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }) throws {
@@ -38,6 +40,7 @@ public actor WUSTLoginClient {
         }) else { throw WUSTLoginClientError.invalidConfiguration }
         self.deviceIdentifier = deviceIdentifier
         self.sessionDiagnostics = sessionDiagnostics
+        self.reuseTeachingReads = reuseTeachingReads
         self.username = username
         self.otp = OTPManager(store: otpSecretStore, account: username)
         self.automaticOTPSleep = automaticOTPSleep
