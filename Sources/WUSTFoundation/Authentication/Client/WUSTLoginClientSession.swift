@@ -127,28 +127,46 @@ extension WUSTLoginClient {
         return (version, cookies)
     }
 
+    /// Revalidate a saved personal-center session on a fresh client. A ticket
+    /// alone cannot establish identity. Never import teaching or third-party cookies.
+    public func restorePersonalCenterSession(_ cookies: [HTTPCookie]) async throws -> Bool {
+        guard sessions.signInState == .signedOut else { throw WUSTLoginClientError.operationInProgress }
+        let allowed = cookies.filter {
+            let domain = $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            return (domain == "auth.wust.edu.cn" || domain == "wust.edu.cn")
+                && ($0.expiresDate.map { $0 > .now } ?? true)
+        }
+        guard !allowed.isEmpty else { return false }
+        let result = try await run(kind: .login, cancelOnCallerCancellation: true) {
+            let restored = try await self.adoptVerifiedSite(cookies: allowed, pendingID: nil)
+            return restored ? .schoolAuthenticated : .loginRequired
+        }
+        return result.isSignedIn
+    }
+
     // Site renewals have their own cookie jar. A verified personal-center ID avoids
     // requesting a second credential assertion just to look up the teaching ID.
-    private func adoptVerifiedSite(using source: URLSession, pendingID: UUID?) async throws -> Bool {
+    private func adoptVerifiedSite(cookies: [HTTPCookie], pendingID: UUID?, source: URLSession? = nil) async throws -> Bool {
         let generation = version
         let candidate = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
         var accepted = false
         defer { if !accepted { candidate.invalidateAndCancel() } }
-        let cookies = source.configuration.httpCookieStorage?.cookies ?? []
         try UndergraduateAuthService().importSessionCookies(cookies, into: candidate, diagnostics: sessionDiagnostics)
         var fields: PersonalCenterService.Profile
         do {
             fields = try await PersonalCenterService().profile(using: candidate, includeAvatar: true)
-        } catch is PersonalCenterError {
+        } catch PersonalCenterError.authenticationRequired {
             return false
-        } catch is DecodingError {
+        } catch is PersonalCenterError where source != nil {
+            return false
+        } catch is DecodingError where source != nil {
             return false
         }
         try checkActive(generation)
         if let pendingID, authentication.pendingReAuth?.id != pendingID { throw CancellationError() }
         guard let id = fields.accountSetting?.userid, !id.isEmpty else { return false }
         guard id == username else { throw WUSTLoginClientError.studentIDMismatch }
-        if let from = source.configuration.httpCookieStorage, let to = candidate.configuration.httpCookieStorage {
+        if let from = source?.configuration.httpCookieStorage, let to = candidate.configuration.httpCookieStorage {
             ChaoxingInbox.copySessionCookies(from: from, to: to)
         }
         version += 1
@@ -176,14 +194,14 @@ extension WUSTLoginClient {
         requiringPendingReAuthID requiredID: UUID? = nil,
         schoolLogin: SchoolLoginContinuation? = nil
     ) async throws -> WUSTLoginResult {
+        let initialCookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         if verifySiteLoginWithProfile, schoolLogin != nil {
             let generation = version
-            if try await adoptVerifiedSite(using: authenticatedSession, pendingID: requiredID) {
+            if try await adoptVerifiedSite(cookies: initialCookies, pendingID: requiredID, source: authenticatedSession) {
                 return .schoolAuthenticated
             }
             try checkActive(generation)
         }
-        let initialCookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         let hasPortalSession = initialCookies.contains {
             ["portal.wust.edu.cn", "portaltest.wust.edu.cn"].contains(
                 $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
