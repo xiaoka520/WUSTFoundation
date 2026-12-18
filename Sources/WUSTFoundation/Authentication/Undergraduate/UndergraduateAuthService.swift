@@ -146,7 +146,7 @@ public struct UndergraduateAuthService {
 
     }
 
-    private func readCookie(using session: URLSession) throws -> String {
+    func readCookie(using session: URLSession) throws -> String {
         guard let studentInfoURL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/grxx/xsxx") else {
             throw UndergraduateAuthServiceError.invalidURL
         }

@@ -2,15 +2,30 @@ import Foundation
 
 extension WUSTLoginClient {
     public func fetchExamQueryOptions() async throws -> ExamQueryOptions {
-        try await withUndergraduateSession(authenticationFailure: Self.isExamAuthenticationFailure) { cookie, session in
-            let info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session)
-            return try await ExamService().fetchQueryOptions(cookie: cookie, studentID: info.studentID, using: session)
+        let verified = verifiedReads
+        let service = ExamService()
+        let (options, entry) = try await teachingRead(authenticationFailure: Self.isExamAuthenticationFailure) { cookie, session in
+            let info: StudentInfo
+            if let verified { info = verified.info }
+            else { info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session) }
+            let entry = try await service.fetchForm(cookie: cookie, using: session)
+            return (service.queryOptions(options: entry.options, studentID: info.studentID), entry)
         }
+        if let verified, verifiedReads?.verifiedAt == verified.verifiedAt {
+            sessions.reads?.exams = entry
+        }
+        return options
     }
 
     public func fetchExamSchedule(query: ExamQuery) async throws -> ExamSchedule {
-        try await withUndergraduateSession(authenticationFailure: Self.isExamAuthenticationFailure) { cookie, session in
-            try await ExamService().fetchExamSchedule(query: query, cookie: cookie, using: session)
+        let prepared = verifiedReads?.exams
+        sessions.reads?.exams = nil
+        return try await teachingRead(authenticationFailure: Self.isExamAuthenticationFailure) { cookie, session in
+            let service = ExamService()
+            let entry: ExamForm
+            if let prepared { entry = prepared }
+            else { entry = try await service.fetchForm(cookie: cookie, using: session) }
+            return try await service.fetchExamSchedule(query: query, form: entry, cookie: cookie, using: session)
         }
     }
 

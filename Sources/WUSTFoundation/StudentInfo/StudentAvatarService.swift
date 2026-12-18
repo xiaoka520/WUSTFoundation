@@ -29,14 +29,17 @@ public struct StudentAvatarService: Sendable {
     public init() {}
 
     public func fetchAvatar(using session: URLSession) async throws -> Data? {
-        var pageRequest = URLRequest(url: Self.pageURL)
-        pageRequest.cachePolicy = .reloadIgnoringLocalCacheData
-        pageRequest.timeoutInterval = 30
-        _ = try await load(pageRequest, using: session)
-
         var components = URLComponents(string: "https://auth.wust.edu.cn/personalInfo/UserData/user/queryUserData")!
         components.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
         let url = components.url!
+        if session.configuration.httpCookieStorage?.cookies(for: url)?.contains(where: {
+            $0.name == "REFERERCE_TOKEN" && !$0.value.isEmpty
+        }) != true {
+            var pageRequest = URLRequest(url: Self.pageURL)
+            pageRequest.cachePolicy = .reloadIgnoringLocalCacheData
+            pageRequest.timeoutInterval = 30
+            _ = try await load(pageRequest, using: session)
+        }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
