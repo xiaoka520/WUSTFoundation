@@ -711,3 +711,20 @@ let qr = try await client.fetchIdentityQRCode()
 ### 希冀首页任务
 
 参见[希冀登录、会话恢复与首页任务](Educg.md)。
+
+### PTA（拼题 A）武科大题目集
+
+使用 PTA 独立邮箱或中国大陆手机号和密码。按 PTA 账号将会话快照保存在 Keychain，切换账号时使用新的客户端。恢复失败返回 nil 才表示需要登录，网络错误由调用方保留快照后重试。
+
+```swift
+let client = try await PTAClient.login(account: account, password: password)
+let snapshot = client.sessionSnapshot()
+let active = try await client.fetchCourseTasks()
+let all = try await client.fetchCourseTasks(includeClosed: true)
+```
+
+下次使用 `try await PTAClient.restoreSession(snapshot)` 恢复会话。遇到 `PTAError.verificationRequired` 可展示 `PTALoginView`，从回调接收 `Result<PTAClient, Error>`。网页登录的快照不含输入账号，宿主应单独关联账户。
+
+题目集按平台机构名精确匹配武汉科技大学，排除教材和市场资源。默认保留即将开放和已开放的题目集，按关闭时间、名称、ID 排序。时间字段是绝对时间，显示时使用北京时间。互评作业可另有提交和评审截止时间。用 `status(at:)` 判断开放状态，`hasStarted` 仅表示是否开考，缺少相关数据时为 nil。来源班级取自题目集的用户组。列表接口不进入作答页。
+
+如确需核对校园身份，单独调用 `try await client.fetchBoundStudents()` 获取武科大绑定的学号和姓名。不要记录凭据、快照或个人信息。
