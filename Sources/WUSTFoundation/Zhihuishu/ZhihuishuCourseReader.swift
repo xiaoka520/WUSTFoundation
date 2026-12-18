@@ -13,9 +13,24 @@ extension ZhihuishuClient {
 }
 
 @MainActor
+enum ZHSCourseResources {
+    // These invisible pages need scripts, CSS layout and XHR for tab and pagination state.
+    // Login and verification views have separate configurations.
+    static let rules = #"[{"trigger":{"url-filter":".*","resource-type":["image","font","media"]},"action":{"type":"block"}}]"#
+    private static var compiled: WKContentRuleList?
+    static func contentRules() async -> WKContentRuleList? {
+        if let compiled { return compiled }
+        compiled = try? await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "WF.Zhihuishu.CourseResources.v1", encodedContentRuleList: rules)
+        return compiled
+    }
+}
+
+@MainActor
 private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegate {
     typealias Page = ZHSCoursePage
     private let store: WKWebsiteDataStore
+    private var resourceRules: WKContentRuleList?
 
     init(store: WKWebsiteDataStore = .nonPersistent()) {
         self.store = store
@@ -54,6 +69,8 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
             try Task.checkCancellation()
             await store.httpCookieStore.setCookie(cookie)
         }
+        resourceRules = await ZHSCourseResources.contentRules()
+        try Task.checkCancellation()
         let directory = makeView(Page.directory)
         var retryView: WKWebView?
         defer {
@@ -91,7 +108,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                                        issues: shared.issues + flipped.issues)
         if sharedMenu === directory { retryView?.stopLoading(); retryView = nil }
         else { directory.stopLoading() }
-        try await readCourses(in: sharedMenu, into: &result)
+        try await readCourses(in: sharedMenu, session: session, into: &result)
         return try result.result()
     }
 
@@ -110,7 +127,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
         return section
     }
 
-    private func readCourses(in directory: WKWebView, into result: inout ZHSTaskCollection) async throws {
+    private func readCourses(in directory: WKWebView, session: URLSession, into result: inout ZHSTaskCollection) async throws {
         let courses = result.courses
         var sections = Array(repeating: ZHSTaskCollection(), count: courses.count)
         try await withThrowingTaskGroup(of: (Int, ZHSTaskCollection).self) { group in
@@ -152,8 +169,9 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                 // Only the directory owns the popup destination. Each list page
                 // has its own navigation delegate, login state and pagination.
                 let reader = ZHSCourseReader(store: store)
+                reader.resourceRules = resourceRules
                 group.addTask {
-                    (index, try await reader.readCourse(course, at: url))
+                    (index, try await reader.readCourse(course, at: url, session: session))
                 }
                 inFlight += 1
             }
@@ -166,9 +184,31 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
         }
     }
 
-    private func readCourse(_ course: ZhihuishuCourse, at url: URL) async throws -> ZHSTaskCollection {
+    private func readCourse(_ course: ZhihuishuCourse, at url: URL, session: URLSession) async throws -> ZHSTaskCollection {
         try Task.checkCancellation()
         var result = ZHSTaskCollection()
+        var remaining = [ZhihuishuCourseTask.Kind.assignment, .exam]
+        if course.kind == .flipped {
+            let client = ZHSFlippedLists(session: session)
+            for kind in remaining {
+                do {
+                    result.tasks += try await client.read(course, kind: kind)
+                    remaining.removeAll { $0 == kind }
+                } catch ZhihuishuLoginError.additionalVerificationRequired {
+                    throw ZhihuishuLoginError.additionalVerificationRequired
+                } catch {
+                    try Task.checkCancellation()
+                    if error is URLError {
+                        // A transport failure should not start a second, heavier browser request.
+                        result.record(.tasks(course, kind), error)
+                        remaining.removeAll { $0 == kind }
+                    }
+                    // Other failures retain the original page reader only for the affected list.
+                }
+            }
+            if remaining.isEmpty { return result }
+        }
+        try Task.checkCancellation()
         var view = makeView(url)
         defer { view.stopLoading() }
         var available = 3
@@ -185,7 +225,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
                 return result
             }
         }
-        for kind in [ZhihuishuCourseTask.Kind.assignment, .exam] {
+        for kind in remaining {
             pageNumber = 1
             let key: Page.List = course.kind == .shared
                 ? (kind == .exam ? .sharedExam : .sharedWork)
@@ -325,6 +365,7 @@ private final class ZHSCourseReader: NSObject, WKUIDelegate, WKNavigationDelegat
     private func makeView(_ url: URL) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
+        if let resourceRules { config.userContentController.add(resourceRules) }
         config.defaultWebpagePreferences.preferredContentMode = .desktop
         config.preferences.javaScriptCanOpenWindowsAutomatically = url == Page.directory
         config.userContentController.addUserScript(WKUserScript(source: Page.lists,
