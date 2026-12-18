@@ -394,6 +394,67 @@ struct WUSTLoginClientTests {
         #expect(try await client.fetchAcademicTerms().terms.map(\.id) == ["custom-term"])
     }
 
+    @Test func chaoxingCanUseVerifiedCASWithoutSharingSiteCookies() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config,
+                                         verifySiteLoginWithProfile: true)
+        let source = URLSession(configuration: config)
+        defer { source.invalidateAndCancel() }
+        let ticket = try #require(HTTPCookie(properties: [.domain: "auth.wust.edu.cn", .path: "/authserver",
+                                                         .name: "CASTGC", .value: "test", .secure: "TRUE"]))
+        source.configuration.httpCookieStorage?.setCookie(ticket)
+        _ = try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+        let other = try testClient(username: "other-account")
+        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+            try await other.tryChaoxingSSO(from: client)
+        }
+        let target = try testClient()
+        let rejected = try await target.tryChaoxingSSO(from: client) { _ in throw ChaoxingInboxError.loginForm }
+        #expect(!rejected)
+        let accepted = try await target.tryChaoxingSSO(from: client) { session in
+            let jar = try #require(session.configuration.httpCookieStorage)
+            #expect(jar.cookies?.contains { $0.name == "CASTGC" } == true)
+            let cookie = try #require(HTTPCookie(properties: [.domain: "fysso.chaoxing.com", .path: "/",
+                                                             .name: "synthetic", .value: "ok", .secure: "TRUE"]))
+            jar.setCookie(cookie)
+        }
+        #expect(accepted)
+        let server = LoginTestServer.shared
+        #expect(server.count("/authserver/login") == 0)
+        let original = try await client.withSchoolSession { $0.configuration.httpCookieStorage?.cookies ?? [] }
+        #expect(!original.contains { $0.domain.hasSuffix(".chaoxing.com") })
+    }
+
+    @Test func siteLoginVerifiesAccountWithoutTeachingOrDuplicateProfile() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config,
+                                         verifySiteLoginWithProfile: true)
+        let source = URLSession(configuration: config)
+        defer { source.invalidateAndCancel() }
+        let result = try await client.completeSchoolLogin(using: source) { _, _ in
+            Issue.record("Unexpected teaching login")
+            return .completed
+        }
+        #expect(result.isSignedIn && !result.isTeachingReady)
+        #expect(await client.verifiedSiteStudentID == "test-account")
+        _ = try await client.fetchIdentityQRCode()
+        #expect(try await client.fetchStudentNickname() == "测试昵称")
+        let server = LoginTestServer.shared
+        #expect(server.count("/personalInfo/personalInfo/mobile/queryPersonalInfo") == 1)
+        #expect(!server.requests().contains { $0.url?.host == "bkjx.wust.edu.cn" })
+        let other = try testClient()
+        #expect(try await !other.tryChaoxingSSO(from: client))
+        try await client.logout()
+        #expect(await client.verifiedSiteStudentID == nil)
+        server.update { $0.studentID = "another-account" }
+        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+            try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+        }
+        #expect(await client.verifiedSiteStudentID == nil)
+    }
+
     @Test func concurrentNicknameAndCodeShareOnlyProfileRequests() async throws {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])

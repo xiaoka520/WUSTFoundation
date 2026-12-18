@@ -3,24 +3,24 @@ import Foundation
 extension WUSTLoginClient {
     struct ProfileRead {
         enum Consumer { case nickname, identity }
-        let consumer: Consumer
+        var consumers: Set<Consumer>
         let transport: URLSession
         let task: Task<PersonalCenterService.Profile, Error>
         let started = Date()
         let id = UUID()
     }
 
-    // Only the complementary read may join once. Never share code preparation or issuance.
+    // A login profile can serve both consumers once. Never share code preparation or issuance.
     private func personalProfile(for consumer: ProfileRead.Consumer, using session: URLSession) async throws -> PersonalCenterService.Profile {
         try Task.checkCancellation()
-        if let read = profileRead, read.consumer != consumer, read.transport === session,
-           (0..<5).contains(Date().timeIntervalSince(read.started)) {
-            profileRead = nil
+        if var read = profileRead, read.consumers.insert(consumer).inserted, read.transport === session,
+           (0..<30).contains(Date().timeIntervalSince(read.started)) {
+            profileRead = read.consumers.count == 2 ? nil : read
             let fields = try await read.task.value
             try Task.checkCancellation()
             return fields
         }
-        let read = ProfileRead(consumer: consumer, transport: session, task: Task {
+        let read = ProfileRead(consumers: [consumer], transport: session, task: Task {
             try await PersonalCenterService().profile(using: session)
         })
         profileRead = read
