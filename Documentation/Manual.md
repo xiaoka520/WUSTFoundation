@@ -725,6 +725,12 @@ let all = try await client.fetchCourseTasks(includeClosed: true)
 
 下次使用 `try await PTAClient.restoreSession(snapshot)` 恢复会话。密码登录前会在同一会话中请求 `/api/u/current` 初始化 Cookie。网关返回 `GATEWAY_WRONG_CAPTCHA` 时抛出 `PTAError.captchaRequired`，登录返回 `requireMfa: true` 时抛出 `PTAError.mfaRequired`。两者均应暂停自动续登，保留凭据，用户主动选择官方登录时可展示 `PTALoginView`，从回调接收 `Result<PTAClient, Error>`。网页登录的快照不含输入账号，宿主应单独关联账户。
 
+实验性自动验证（macOS/iOS）：传入 `automaticallyVerifyCaptcha: true`。仅在网关明确要求验证码时，用不含凭据的独立临时 WKWebView 加载腾讯官方 SDK；匹配精灵图内部纹理，探测位移增益，由 Swift 侧定时分步移动（配置时长约 0.85 秒，另有 IPC 和 SDK 开销），只有官方成功回调返回 `ticket`、`randStr` 后才在原 HTTP 会话中重试一次。无成功回调、无法匹配、超时或无前台 iOS 场景时返回 `captchaRequired`，不循环提交密码。已有有效快照仍应优先恢复，不需重新登录。
+
+此选项默认关闭，仍属实验功能。2026-12-18 已在独立 macOS WKWebView 使用库内实际源码连续两次取得腾讯官方成功回调，确认 ticket、randStr 非空；未记录票据内容、未提交账号密码，也未完成真实账号的 WF 静默登录或 iOS 真机验收。匹配器仍可能因纹理不足而拒绝挑战，不提供稳定通过率或快速模式保证。PTA 匹配器独立，未修改学校和智慧树算法。3 项 PTA 测试（含真实匿名精灵图回归、票据字段编码）和 iOS 模拟器库构建通过。
+
+修复记录：原先将 mousemove 发到 document，事件不会向下传到 tcOperation 的监听器，10 像素试探实际移动为 0；现从滑块元素发出并向上冒泡。页面异步拖动返回 false 曾被忽略，且屏幕外 WebView 的页面定时器导致等待；现由 Swift 侧安排移动，先实测增益，再拖动并等待官方回调。`PTAAutomaticCaptcha.diagnostic` 仅提供阶段，不包含凭据或票据。
+
 题目集按平台机构名精确匹配武汉科技大学，排除教材和市场资源。默认保留即将开放和已开放的题目集，按关闭时间、名称、ID 排序。时间字段是绝对时间，显示时使用北京时间。互评作业可另有提交和评审截止时间。用 `status(at:)` 判断开放状态，`hasStarted` 仅表示是否开考，缺少相关数据时为 nil。来源班级取自题目集的用户组。列表接口不进入作答页。
 
 如确需核对校园身份，单独调用 `try await client.fetchBoundStudents()` 获取武科大绑定的学号和姓名。不要记录凭据、快照或个人信息。

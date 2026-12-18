@@ -39,7 +39,7 @@ let package = Package(
         .testTarget(
             name: "WUSTFoundationTests",
             dependencies: ["WUSTFoundation"],
-            resources: [.copy("Fixtures/EducgCaptcha")],
+            resources: [.copy("Fixtures/EducgCaptcha"), .copy("Fixtures/PTACaptcha")],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency")
             ],
