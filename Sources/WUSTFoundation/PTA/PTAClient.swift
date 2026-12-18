@@ -1,14 +1,15 @@
 import Foundation
 
 public enum PTAError: LocalizedError, Sendable {
-    case invalidAccount, loginRequired, loginRejected, verificationRequired, requestFailed, invalidResponse
+    case invalidAccount, loginRequired, loginRejected, captchaRequired, mfaRequired, requestFailed, invalidResponse
 
     public var errorDescription: String? {
         switch self {
         case .invalidAccount: "请输入 PTA 邮箱或手机号和密码。"
         case .loginRequired: "请重新登录 PTA。"
         case .loginRejected: "PTA 未接受登录，请检查账号或使用官方登录。"
-        case .verificationRequired: "请在 PTA 官方登录页完成验证。"
+        case .captchaRequired: "PTA 要求人机验证。"
+        case .mfaRequired: "PTA 要求多因素身份验证。"
         case .requestFailed: "PTA 请求失败。"
         case .invalidResponse: "PTA 返回的数据不完整。"
         }
@@ -116,9 +117,14 @@ public final class PTAClient: Sendable {
         let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = try Login(account: account, password: password, rememberMe: rememberMe)
         let client = PTAClient(account: account)
+        // Match the web login sequence. Keep any cookies from the anonymous
+        // current-user request in the same ephemeral session as the login.
+        do { try await client.validateSession() }
+        catch PTAError.loginRequired { /* Expected before authentication. */ }
+        try Task.checkCancellation()
         let reply: Reply = try await client.request(URL(string: "https://passport.pintia.cn/api/users/sessions")!,
                                                    login: body)
-        guard reply.requireMfa != true else { throw PTAError.verificationRequired }
+        guard reply.requireMfa != true else { throw PTAError.mfaRequired }
         try await client.validateSession()
         return client
     }
@@ -201,7 +207,7 @@ public final class PTAClient: Sendable {
         guard let http = response as? HTTPURLResponse else { throw PTAError.requestFailed }
         let decoder = JSONDecoder()
         let code = (try? decoder.decode(Failure.self, from: data))?.error.code
-        if code == "GATEWAY_WRONG_CAPTCHA" { throw PTAError.verificationRequired }
+        if code == "GATEWAY_WRONG_CAPTCHA" { throw PTAError.captchaRequired }
         if http.statusCode == 401 || code == "USER_NOT_LOGGED_IN" || code == "USER_NOT_FOUND" {
             throw login == nil ? PTAError.loginRequired : PTAError.loginRejected
         }

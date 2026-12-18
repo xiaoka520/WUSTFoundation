@@ -723,7 +723,7 @@ let active = try await client.fetchCourseTasks()
 let all = try await client.fetchCourseTasks(includeClosed: true)
 ```
 
-下次使用 `try await PTAClient.restoreSession(snapshot)` 恢复会话。遇到 `PTAError.verificationRequired` 可展示 `PTALoginView`，从回调接收 `Result<PTAClient, Error>`。网页登录的快照不含输入账号，宿主应单独关联账户。
+下次使用 `try await PTAClient.restoreSession(snapshot)` 恢复会话。密码登录前会在同一会话中请求 `/api/u/current` 初始化 Cookie。网关返回 `GATEWAY_WRONG_CAPTCHA` 时抛出 `PTAError.captchaRequired`，登录返回 `requireMfa: true` 时抛出 `PTAError.mfaRequired`。两者均应暂停自动续登，保留凭据，用户主动选择官方登录时可展示 `PTALoginView`，从回调接收 `Result<PTAClient, Error>`。网页登录的快照不含输入账号，宿主应单独关联账户。
 
 题目集按平台机构名精确匹配武汉科技大学，排除教材和市场资源。默认保留即将开放和已开放的题目集，按关闭时间、名称、ID 排序。时间字段是绝对时间，显示时使用北京时间。互评作业可另有提交和评审截止时间。用 `status(at:)` 判断开放状态，`hasStarted` 仅表示是否开考，缺少相关数据时为 nil。来源班级取自题目集的用户组。列表接口不进入作答页。
 
