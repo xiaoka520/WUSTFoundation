@@ -68,7 +68,7 @@ public struct ZhihuishuLoginView: View {
         }
         .padding(24).frame(minWidth: 300, idealWidth: 420, maxWidth: 480)
         .sheet(isPresented: $showingCaptcha, onDismiss: {
-            if !submitting && !completed { client = nil }
+            if !submitting && !completed && !showingCaptcha { client = nil }
         }) {
             ZhihuishuCaptchaView(onVerified: { result in
                 guard showingCaptcha, !submitting, !completed else { return }
@@ -111,6 +111,11 @@ public struct ZhihuishuLoginView: View {
                 message = "登录成功"
                 onSignedIn(client)
             } catch is CancellationError { message = "登录已取消。" }
+            catch ZhihuishuLoginError.schoolChanged {
+                guard !Task.isCancelled else { return }
+                message = ZhihuishuLoginError.schoolChanged.localizedDescription
+                showingCaptcha = true
+            }
             catch let error as ZhihuishuLoginError { message = error.localizedDescription }
             catch {
                 #if os(macOS) || os(iOS)

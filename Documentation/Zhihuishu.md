@@ -50,7 +50,9 @@ ZhihuishuLoginView(studentID: studentID, password: password,
 ```
 
 
-底层顺序是：核对官方学校列表中武汉科技大学的 ID → 按官方请求拦截器规则 AES-CBC/PKCS7 加密学号、密码、学校 ID 和验证结果 → `/zhsuser/login/code` → 按响应中的会话标识确认学校（如提供） → 使用响应中的一次性密码完成 passport SSO → `/zhsuser/login/isLogin`。只有最后一个接口明确返回 `rt: true` 才调用 `onSignedIn`。业务成功码是 `1`，HTTP 200 本身不代表成功。
+正常登录跳过 `getAllSchool`。仅当学号登录返回明确的学校编号错误提示时才查询一次列表。必须恰好匹配一个“武汉科技大学”，且编号为正、与原编号不同。自动登录重新获取一次验证码，手动调用者收到 `schoolChanged` 后应保留同一客户端，用新的验证码再次调用 `login`。第二次提交不再查表。仅在 `isLogin` 确认成功后将新编号保存到应用的 UserDefaults。凭据错误、其他验证要求、网络异常和无法识别的拒绝均不触发回退。学校编号失效提示仅经模拟响应测试，未通过真实失效账号验证。
+
+底层顺序是：使用已确认的武汉科技大学编号（默认 `843`） → 按官方请求拦截器规则 AES-CBC/PKCS7 加密学号、密码、学校 ID 和验证结果 → `/zhsuser/login/code` → 按响应中的会话标识确认学校（如提供） → 使用响应中的一次性密码完成 passport SSO → `/zhsuser/login/isLogin`。只有最后一个接口明确返回 `rt: true` 才调用 `onSignedIn`。业务成功码是 `1`，HTTP 200 本身不代表成功。
 
 ### 会话与错误
 
