@@ -5,6 +5,7 @@ public enum ZhihuishuLoginError: Error, Sendable, Equatable, LocalizedError {
     case invalidInput, invalidCredentials, termsNotAccepted, verificationExpired, operationInProgress
     case invalidResponse, schoolUnavailable, encryptionFailed, additionalVerificationRequired
     case unexpectedStatusCode(Int), rejected(Int)
+    case schoolChanged
 
     public var errorDescription: String? {
         switch self {
@@ -13,6 +14,7 @@ public enum ZhihuishuLoginError: Error, Sendable, Equatable, LocalizedError {
         case .termsNotAccepted: "请先阅读并同意智慧树的用户协议和隐私政策。"
         case .verificationExpired: "人机验证已过期，请重新验证。"
         case .operationInProgress: "登录正在进行，请稍候。"
+        case .schoolChanged: "智慧树学校编号已更新，请重新完成验证。"
         case .schoolUnavailable: "未能确认武汉科技大学的智慧树登录入口。"
         case .encryptionFailed, .invalidResponse: "智慧树登录响应异常，请重试或使用官方网页登录。"
         case .additionalVerificationRequired: "智慧树要求补充验证或账号信息，请在官方网页登录中继续。"
@@ -38,6 +40,9 @@ public actor ZhihuishuClient {
     public nonisolated let studentID: String
     private let configuration: URLSessionConfiguration
     private var session: URLSession
+    static let schoolKey = "WUSTFoundation.Zhihuishu.confirmedSchoolID"
+    private let defaults: UserDefaults
+    private var pendingManualSchool: Int?
     private var busy = false
     private var version = 0
     // A restore or snapshot immediately preceding a course read already checked isLogin.
@@ -48,6 +53,11 @@ public actor ZhihuishuClient {
     static let statusURL = URL(string: "https://user.zhihuishu.com/zhsuser/login/isLogin")!
 
     public init(studentID: String, sessionConfiguration: URLSessionConfiguration = .ephemeral) throws {
+        try self.init(studentID: studentID, sessionConfiguration: sessionConfiguration, defaultsSuite: nil)
+    }
+
+    init(studentID: String, sessionConfiguration: URLSessionConfiguration, defaultsSuite: String?) throws {
+        defaults = defaultsSuite.flatMap { UserDefaults(suiteName: $0) } ?? .standard
         let account = studentID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !account.isEmpty else { throw ZhihuishuLoginError.invalidInput }
         self.studentID = account
@@ -59,18 +69,25 @@ public actor ZhihuishuClient {
 
     /// The caller must obtain explicit consent before sending credentials to Zhihuishu.
     /// A successful CAPTCHA alone is never considered a successful account login.
+    /// On schoolChanged, call again on this client with a fresh verification for the one allowed retry.
     public func login(password: String, verification: ZhihuishuCaptchaResult,
                       hasAcceptedTerms: Bool) async throws {
         try Task.checkCancellation()
         guard !busy else { throw ZhihuishuLoginError.operationInProgress }
         busy = true
         defer { busy = false }
-        try await performLogin(password: password, verification: verification, hasAcceptedTerms: hasAcceptedTerms)
+        guard hasAcceptedTerms else { throw ZhihuishuLoginError.termsNotAccepted }
+        let pending = pendingManualSchool
+        pendingManualSchool = nil
+        if let replacement = try await performLogin(password: password, verification: verification, replacement: pending) {
+            pendingManualSchool = replacement
+            throw ZhihuishuLoginError.schoolChanged
+        }
     }
 
     #if os(macOS) || os(iOS)
     /// Obtains official verification in a background WebView, then completes and confirms login.
-    /// Requires an active foreground App window (or an AppKit event loop on macOS). Never retries account credentials automatically.
+    /// Requires an active foreground App window (or an AppKit event loop on macOS). Only a confirmed change of school ID can trigger one fresh verification.
     public func loginAutomatically(password: String, hasAcceptedTerms: Bool) async throws {
         try await loginAutomatically(password: password, hasAcceptedTerms: hasAcceptedTerms, verificationProvider: {
             let runner = await ZhihuishuAutomaticCaptcha()
@@ -90,13 +107,18 @@ public actor ZhihuishuClient {
         let generation = version
         let verification = try await verificationProvider()
         try check(generation)
-        try await performLogin(password: password, verification: verification, hasAcceptedTerms: hasAcceptedTerms)
+        pendingManualSchool = nil
+        if let replacement = try await performLogin(password: password, verification: verification, replacement: nil) {
+            try check(generation)
+            let fresh = try await verificationProvider()
+            try check(generation)
+            _ = try await performLogin(password: password, verification: fresh, replacement: replacement)
+        }
     }
 
     private func performLogin(password: String, verification: ZhihuishuCaptchaResult,
-                              hasAcceptedTerms: Bool) async throws {
+                              replacement: Int?) async throws -> Int? {
         try Task.checkCancellation()
-        guard hasAcceptedTerms else { throw ZhihuishuLoginError.termsNotAccepted }
         guard !password.isEmpty, !verification.validation.isEmpty else { throw ZhihuishuLoginError.invalidInput }
         courseVerification = nil
         let age = Date().timeIntervalSince(verification.createdAt)
@@ -106,17 +128,9 @@ public actor ZhihuishuClient {
         for cookie in verification.cookies where Self.isZhihuishuCookie(cookie) {
             session.configuration.httpCookieStorage?.setCookie(cookie)
         }
-        let schoolURL = URL(string: "https://user.zhihuishu.com/zhsuser/certify/getAllSchool")!
-        var schoolRequest = Self.request(schoolURL)
-        schoolRequest.httpMethod = "POST"
-        schoolRequest.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        schoolRequest.httpBody = Data()
-        let schools: SchoolList = try await decode(schoolRequest)
-        try check(generation)
-        guard let school = schools.listSchool.first(where: { $0.name == "武汉科技大学" }) else {
-            throw ZhihuishuLoginError.schoolUnavailable
-        }
-        let payload = Payload(code: studentID, password: password, schoolId: school.schoolId,
+        let stored = defaults.integer(forKey: Self.schoolKey)
+        let schoolID = replacement ?? (stored > 0 ? stored : 843)
+        let payload = Payload(code: studentID, password: password, schoolId: schoolID,
                               validate: verification.validation)
         let encrypted = try Self.encrypt(JSONEncoder().encode(payload))
         var loginRequest = Self.request(URL(string: "https://user.zhihuishu.com/zhsuser/login/code")!)
@@ -129,6 +143,10 @@ public actor ZhihuishuClient {
         guard result.status == 1 else {
             if [-3, -4].contains(result.status) { throw ZhihuishuLoginError.invalidCredentials }
             if [-5, -7, -13].contains(result.status) { throw ZhihuishuLoginError.additionalVerificationRequired }
+            if result.invalidSchool {
+                guard replacement == nil else { throw ZhihuishuLoginError.schoolUnavailable }
+                return try await updatedSchoolID(rejected: schoolID, generation: generation)
+            }
             throw ZhihuishuLoginError.rejected(result.status)
         }
         guard let password = result.rt?.pwd, !password.isEmpty else {
@@ -142,7 +160,7 @@ public actor ZhihuishuClient {
                 throw ZhihuishuLoginError.invalidResponse
             }
             selection.percentEncodedPath = "/zhsuser/login/selectSchool/" + encoded
-            selection.queryItems = [URLQueryItem(name: "schoolId", value: String(school.schoolId))]
+            selection.queryItems = [URLQueryItem(name: "schoolId", value: String(schoolID))]
             guard let url = selection.url else { throw ZhihuishuLoginError.invalidResponse }
             let (_, response) = try await session.data(for: Self.request(url), delegate: ZhihuishuRedirectPolicy())
             try check(generation)
@@ -161,6 +179,23 @@ public actor ZhihuishuClient {
         guard response.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(response.statusCode) }
         guard try await isLoggedIn() else { throw ZhihuishuLoginError.additionalVerificationRequired }
         try check(generation)
+        if let replacement { defaults.set(replacement, forKey: Self.schoolKey) }
+        return nil
+    }
+
+    private func updatedSchoolID(rejected: Int, generation: Int) async throws -> Int {
+        let schoolURL = URL(string: "https://user.zhihuishu.com/zhsuser/certify/getAllSchool")!
+        var schoolRequest = Self.request(schoolURL)
+        schoolRequest.httpMethod = "POST"
+        schoolRequest.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        schoolRequest.httpBody = Data()
+        let schools: SchoolList = try await decode(schoolRequest)
+        try check(generation)
+        let matches = schools.listSchool.filter { $0.name == "武汉科技大学" }
+        guard matches.count == 1, let id = matches.first?.schoolId, id > 0, id != rejected else {
+            throw ZhihuishuLoginError.schoolUnavailable
+        }
+        return id
     }
 
     /// Exports an authenticated session for caller-owned secure storage.
@@ -249,6 +284,7 @@ public actor ZhihuishuClient {
 
     public func logout() {
         courseVerification = nil
+        pendingManualSchool = nil
         version += 1
         session.invalidateAndCancel()
         session = Self.makeSession(configuration)
@@ -316,13 +352,20 @@ public actor ZhihuishuClient {
     private struct LoginResponse: Decodable {
         let status: Int
         let rt: LoginData?
+        let invalidSchool: Bool
         struct LoginData: Decodable { let pwd: String?; let uuid: String?; let cacheId: String? }
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             status = try values.decode(Int.self, forKey: .status)
+            // Only explicit school errors qualify. Status -12 requires additional verification.
+            let message = (try? values.decode(String.self, forKey: .msg))?
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "。！!")))
+                .lowercased()
+            invalidSchool = status != -12 && ["学校不存在", "学校id无效", "学校id不存在", "学校id错误",
+                "学校编号无效", "学校编号不存在", "无效的学校id"].contains(message ?? "")
             rt = status == 1 ? try values.decodeIfPresent(LoginData.self, forKey: .rt) : nil
         }
-        private enum CodingKeys: String, CodingKey { case status, rt }
+        private enum CodingKeys: String, CodingKey { case status, rt, msg }
     }
     private struct StatusResponse: Decodable { let rt: Bool }
 }
