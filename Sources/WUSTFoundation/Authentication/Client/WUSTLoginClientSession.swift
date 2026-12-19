@@ -177,6 +177,7 @@ extension WUSTLoginClient {
         // Never keep its large base64 string in the shared profile task.
         if let avatar = try? StudentAvatarService.decodeImage(fields.headImageIcon) {
             let stamp = Date()
+            fields.avatarData = avatar
             sessions.loginAvatar = (stamp, avatar)
             Task { [weak self] in
                 try await Task.sleep(nanoseconds: 30_000_000_000)
@@ -184,7 +185,7 @@ extension WUSTLoginClient {
             }
         }
         fields.headImageIcon = nil
-        profileRead = ProfileRead(consumers: [], transport: candidate, task: Task { [fields] in fields })
+        rememberProfile(ProfileRead(consumers: [], transport: candidate, task: Task { [fields] in fields }))
         accepted = true
         return true
     }
