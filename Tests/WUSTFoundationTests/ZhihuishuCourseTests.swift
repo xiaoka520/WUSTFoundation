@@ -29,25 +29,61 @@ struct ZhihuishuCourseTests {
     }
 }
 
-#if canImport(WebKit)
 extension ZhihuishuCourseTests {
-    @Test func sharedServiceReturnsOnlyToCurrentList() throws {
-        let list = try #require(URL(string: ZHSCoursePage.shared + "#/webExamList?recruitId=example%3D%3D"))
-        let other = try #require(URL(string: ZHSCoursePage.shared + "#/webExamList?recruitId=other"))
-        for path in ["studentexam-api.zhihuishu.com/studentExam", "taurusexam-api.zhihuishu.com/taurusExam"] {
-            var service = try #require(URLComponents(string: "https://" + path + "/gateway/f/v1/gologin/login"))
-            service.queryItems = [.init(name: "fromurl", value: list.absoluteString)]
-            let target = try #require(service.url)
-            #expect(ZHSCoursePage.permitsSharedLogin(target, returningTo: list))
-            var passport = try #require(URLComponents(string: "https://passport.zhihuishu.com/login"))
-            passport.queryItems = [.init(name: "service", value: target.absoluteString)]
-            let redirect = try #require(passport.url)
-            #expect(ZHSCoursePage.permitsSharedLogin(redirect, returningTo: list))
-            #expect(!ZHSCoursePage.permitsSharedLogin(redirect, returningTo: other))
-            service.host = "example.org"
-            let foreign = try #require(service.url)
-            #expect(!ZHSCoursePage.permitsSharedLogin(foreign, returningTo: list))
+    private static let shared = Data(#"{"code":200,"result":{"totalCount":1,"courseOpenDtos":[{"courseId":1,"recruitId":2,"courseName":"Shared"}]}}"#.utf8)
+    private static let flipped = Data(#"{"status":200,"rt":{"totalCount":1,"pageList":[{"courseId":3,"courseName":"Flipped"}]}}"#.utf8)
+
+    @Test func nativeFailuresKeepOtherLists() async throws {
+        let reader = ZHSCourseReader(native: ZHSNativeLists { endpoint, _ in
+            switch endpoint {
+            case .shared: return Self.shared
+            case .flipped: return Self.flipped
+            case .homework: throw URLError(.timedOut)
+            case .exam: return Data(#"{"status":200,"rt":[{"id":7,"courseId":1,"examName":"Exam"}]}"#.utf8)
+            }
+        }, flipped: { _, kind in
+            if kind == .exam { throw ZhihuishuListFailure.structure }
+            return []
+        })
+        let result = try await reader.read()
+        #expect(result.exams.map(\.title) == ["Exam"])
+        #expect(result.issues.map(\.reason) == [.timedOut, .structure])
+        #expect(result.courses.count == 2)
+        #expect(result.missingLists == [.tasks(result.courses[0], .assignment), .tasks(result.courses[1], .exam)])
+    }
+
+    @Test func unavailableDirectoriesExposeBothFailures() async throws {
+        let reader = ZHSCourseReader(native: ZHSNativeLists { endpoint, _ in
+            if endpoint == .shared { throw ZhihuishuListFailure.rejected }
+            throw ZhihuishuListFailure.http
+        }, flipped: { _, _ in Issue.record("No courses available"); return [] })
+        await #expect(throws: ZhihuishuCourseError.directoriesFailed(shared: .rejected, flipped: .http)) {
+            try await reader.read()
+        }
+    }
+
+    @Test func missingDirectoryStillReadsOtherCourses() async throws {
+        let reader = ZHSCourseReader(native: ZHSNativeLists { endpoint, _ in
+            if endpoint == .flipped { return Self.flipped }
+            throw ZhihuishuListFailure.http
+        }, flipped: { _, _ in [] })
+        let result = try await reader.read()
+        #expect(result.courses.map(\.kind) == [.flipped])
+        #expect(result.missingLists == [.directory(.shared)])
+    }
+
+    @Test func identityAndCancellationAbortTheRead() async throws {
+        let native = ZHSNativeLists { endpoint, _ in
+            if endpoint == .flipped { return Self.flipped }
+            throw ZhihuishuListFailure.structure
+        }
+        await #expect(throws: ZhihuishuLoginError.additionalVerificationRequired) {
+            try await ZHSCourseReader(native: native, flipped: { _, _ in
+                throw ZhihuishuLoginError.additionalVerificationRequired
+            }).read()
+        }
+        await #expect(throws: CancellationError.self) {
+            try await ZHSCourseReader(native: native, flipped: { _, _ in throw CancellationError() }).read()
         }
     }
 }
-#endif
