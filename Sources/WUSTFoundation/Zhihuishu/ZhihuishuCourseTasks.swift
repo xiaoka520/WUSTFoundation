@@ -107,12 +107,12 @@ public enum ZhihuishuCourseError: Error, Equatable, Sendable, LocalizedError {
             "共享课目录读取失败，\(shared.localizedDescription)翻转课目录读取失败，\(flipped.localizedDescription)"
         case .directoryUnavailable: "智慧树共享课和翻转课目录均未能读取。"
         case .invalidList: "智慧树课程或任务列表格式无效。"
-        case .timedOut: "等待智慧树课程页面响应超时。"
+        case .timedOut: "等待智慧树课程列表响应超时。"
         }
     }
 }
 
-// Only the fields consumed by this reader cross the WebKit boundary.
+// Shared field normalization for the native directory and task endpoints.
 struct ZHSListPage: Decodable, Sendable {
     static func string(_ value: Any?) -> String? {
         if let string = value as? String { return string }
@@ -177,7 +177,7 @@ struct ZHSTaskCollection {
     mutating func record(_ list: ZhihuishuCourseTasks.MissingList, _ error: Error) {
         let reason: ZhihuishuListFailure = switch error {
         case let failure as ZhihuishuListFailure: failure
-        case ZhihuishuCourseError.timedOut: .timedOut
+        case ZhihuishuCourseError.timedOut, URLError.timedOut: .timedOut
         case is DecodingError: .structure
         default: .unavailable
         }
