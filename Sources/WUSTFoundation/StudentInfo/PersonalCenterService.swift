@@ -196,6 +196,7 @@ public struct PersonalCenterService: Sendable {
         }
 
         var headImageIcon: String?
+        var avatarData: Data?
         let accountSetting: AccountSetting?
         let nickName: String?
         let identityQrCodeH5Url: String?

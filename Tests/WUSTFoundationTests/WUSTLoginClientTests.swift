@@ -774,3 +774,21 @@ private final class SessionDiagnosticRecorder: @unchecked Sendable {
     func record(_ event: LoginSessionDiagnostic) { lock.lock(); defer { lock.unlock() }; values.append(event) }
     func snapshot() -> [LoginSessionDiagnostic] { lock.lock(); defer { lock.unlock() }; return values }
 }
+
+extension WUSTLoginClientTests {
+    @Test func displayAndIdentityUseOneVerifiedMobileProfile() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        let server = LoginTestServer.shared
+        server.update { $0.profileImage = image }
+        _ = try await client.fetchIdentityQRCode()
+        let display = try await client.fetchStudentDisplayProfile()
+        #expect(display.nickname == "测试昵称")
+        #expect(display.avatar == Data(base64Encoded: image))
+        #expect(server.count("/personalInfo/personalInfo/mobile/queryPersonalInfo") == 1)
+        #expect(server.count("/personalInfo/UserData/user/queryUserData") == 0)
+        server.update { $0.studentID = "another-student" }
+        await #expect(throws: WUSTLoginClientError.studentIDMismatch) { try await client.fetchStudentDisplayProfile() }
+    }
+}

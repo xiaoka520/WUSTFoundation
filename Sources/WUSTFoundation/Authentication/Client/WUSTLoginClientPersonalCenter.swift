@@ -10,6 +10,19 @@ extension WUSTLoginClient {
         let id = UUID()
     }
 
+    // Do not retain a profile image indefinitely when only one consumer runs.
+    func rememberProfile(_ read: ProfileRead) {
+        profileRead = read
+        Task { [weak self, id = read.id] in
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            await self?.expireProfile(id)
+        }
+    }
+
+    private func expireProfile(_ id: UUID) {
+        if profileRead?.id == id { profileRead = nil }
+    }
+
     // A login profile can serve both consumers once. Never share code preparation or issuance.
     private func personalProfile(for consumer: ProfileRead.Consumer, using session: URLSession) async throws -> PersonalCenterService.Profile {
         try Task.checkCancellation()
@@ -21,9 +34,12 @@ extension WUSTLoginClient {
             return fields
         }
         let read = ProfileRead(consumers: [consumer], transport: session, task: Task {
-            try await PersonalCenterService().profile(using: session)
+            var fields = try await PersonalCenterService().profile(using: session, includeAvatar: true)
+            fields.avatarData = try? StudentAvatarService.decodeImage(fields.headImageIcon)
+            fields.headImageIcon = nil
+            return fields
         })
-        profileRead = read
+        rememberProfile(read)
         do {
             let fields = try await read.task.value
             try Task.checkCancellation()
@@ -31,6 +47,15 @@ extension WUSTLoginClient {
         } catch {
             if profileRead?.id == read.id { profileRead = nil }
             throw error
+        }
+    }
+
+    /// Uses the same mobile profile as identity-code preparation, without a second avatar request.
+    public func fetchStudentDisplayProfile() async throws -> (nickname: String?, avatar: Data?) {
+        try await withPersonalSession { session in
+            let fields = try await self.personalProfile(for: .nickname, using: session)
+            guard fields.accountSetting?.userid == self.username else { throw WUSTLoginClientError.studentIDMismatch }
+            return (fields.nickname, fields.avatarData)
         }
     }
 

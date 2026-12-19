@@ -43,12 +43,14 @@ struct ZHSNativeLists {
         Self { endpoint, parameters in
             let encoded = try await encoder.encode(parameters, service: endpoint.directory ? .directory : .shared)
             let request = endpoint.request(encoded: encoded)
-            let (data, _) = try await HTTPTransport().bounded(request, limit: 4 * 1024 * 1024, using: session,
-                                                             delegate: ZHSListRedirectPolicy()) { response in
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                      http.url == request.url else { throw ZhihuishuListFailure.http }
+            return try await endpoint.fetch(request) { request, limit in
+                let (data, response) = try await HTTPTransport().bounded(request, limit: limit, using: session,
+                                                                        delegate: ZHSListRedirectPolicy())
+                guard let http = response as? HTTPURLResponse, http.url == request.url else {
+                    throw ZhihuishuListFailure.http
+                }
+                return (data, http)
             }
-            return data
         }
     }
 
@@ -138,5 +140,57 @@ struct ZHSNativeLists {
             guard seen.count > previous else { throw ZhihuishuListFailure.noProgress }
         }
         throw ZhihuishuListFailure.invalidTotal
+    }
+}
+
+extension ZHSNativeLists.Endpoint {
+    /// A shared list can require its own CAS session even when isLogin succeeds.
+    /// Never forward the form to passport or follow arbitrary Location headers.
+    func fetch(_ request: URLRequest,
+               send: (URLRequest, Int) async throws -> (Data, HTTPURLResponse)) async throws -> Data {
+        let limit = 4 * 1024 * 1024
+        let (data, response) = try await send(request, limit)
+        if response.statusCode == 200 { return data }
+        guard !directory, request.url == url, request.httpMethod == "POST" else {
+            throw ZhihuishuListFailure.http
+        }
+
+        func redirect(_ response: HTTPURLResponse) throws -> URL {
+            guard response.statusCode == 302, let raw = response.value(forHTTPHeaderField: "Location"),
+                  let target = URL(string: raw), target.scheme == "https", target.user == nil,
+                  target.password == nil, target.port == nil, target.fragment == nil else {
+                throw ZhihuishuListFailure.http
+            }
+            return target
+        }
+        func step(_ target: URL) async throws -> URL {
+            try Task.checkCancellation()
+            let (_, reply) = try await send(ZhihuishuClient.request(target), 64 * 1024)
+            return try redirect(reply)
+        }
+        func passport(_ target: URL, paths: [String]) -> Bool {
+            guard let parts = URLComponents(url: target, resolvingAgainstBaseURL: false) else { return false }
+            return parts.host == "passport.zhihuishu.com" && paths.contains(parts.percentEncodedPath)
+                && parts.queryItems == [URLQueryItem(name: "service", value: url.absoluteString)]
+        }
+
+        var target = try redirect(response)
+        guard passport(target, paths: ["", "/", "/login"]) else { throw ZhihuishuListFailure.blockedPassport }
+        if target.path != "/login" {
+            target = try await step(target)
+            guard passport(target, paths: ["/login"]) else { throw ZhihuishuListFailure.blockedPassport }
+        }
+        let callback = try await step(target)
+        guard var parts = URLComponents(url: callback, resolvingAgainstBaseURL: false),
+              let items = parts.queryItems, items.count == 1, items[0].name == "ticket",
+              let ticket = items[0].value, !ticket.isEmpty else { throw ZhihuishuListFailure.blockedReturn }
+        parts.query = nil
+        guard parts.url == url, try await step(callback) == url else { throw ZhihuishuListFailure.blockedReturn }
+
+        // This read-only POST is replayed once, after the service sets its cookie.
+        try Task.checkCancellation()
+        let (result, final) = try await send(request, limit)
+        guard final.statusCode == 200 else { throw ZhihuishuListFailure.http }
+        return result
     }
 }

@@ -122,3 +122,64 @@ struct ZhihuishuNativeListTests {
         }
     }
 }
+
+extension ZhihuishuNativeListTests {
+    @Test(arguments: [ZHSNativeLists.Endpoint.homework, .exam])
+    func onlyTheOriginalSharedListReceivesTheReplayedForm(_ endpoint: ZHSNativeLists.Endpoint) async throws {
+        let service = endpoint.url.absoluteString
+        let request = endpoint.request(encoded: "test")
+        let destinations = ["https://passport.zhihuishu.com/?service=" + service,
+                            "https://passport.zhihuishu.com/login?service=" + service,
+                            service + "?ticket=example", service]
+        var calls = [URLRequest]()
+        let data = try await endpoint.fetch(request) { req, _ in
+            calls.append(req)
+            let next = destinations.dropFirst(calls.count - 1).first
+            return (Data("OK".utf8), HTTPURLResponse(url: req.url!, statusCode: next == nil ? 200 : 302,
+                    httpVersion: nil, headerFields: next.map { ["Location": $0] })!)
+        }
+        #expect(data == Data("OK".utf8))
+        #expect(calls.map(\.httpMethod) == ["POST", "GET", "GET", "GET", "POST"])
+        #expect(calls.dropFirst().dropLast().allSatisfy { $0.httpBody == nil })
+        #expect(calls.last == request)
+    }
+
+    @Test func untrustedSharedServiceNeverReceivesRequests() async throws {
+        let endpoint = ZHSNativeLists.Endpoint.homework
+        let request = endpoint.request(encoded: "test")
+        for target in ["https://passport.zhihuishu.com/login?service=" + ZHSNativeLists.Endpoint.exam.url.absoluteString,
+                       "https://example.invalid/login?service=" + endpoint.url.absoluteString,
+                       "https://passport.zhihuishu.com/login?service=" + endpoint.url.absoluteString + "&other=1"] {
+            var calls = 0
+            await #expect(throws: ZhihuishuListFailure.blockedPassport) {
+                try await endpoint.fetch(request) { req, _ in
+                    calls += 1
+                    return (Data(), HTTPURLResponse(url: req.url!, statusCode: 302, httpVersion: nil,
+                                                     headerFields: ["Location": target])!)
+                }
+            }
+            #expect(calls == 1)
+        }
+    }
+
+    @Test func callbackMustMatchAndTheSecondRedirectStops() async throws {
+        let endpoint = ZHSNativeLists.Endpoint.exam
+        let request = endpoint.request(encoded: "test")
+        let service = endpoint.url.absoluteString
+        let login = "https://passport.zhihuishu.com/login?service=" + service
+        for valid in [false, true] {
+            let callback = (valid ? service : ZHSNativeLists.Endpoint.homework.url.absoluteString) + "?ticket=example"
+            var redirects = [login, callback, service, login]
+            let expected: ZhihuishuListFailure = valid ? .http : .blockedReturn
+            await #expect(throws: expected) {
+                try await endpoint.fetch(request) { req, _ in
+                    let next = try #require(redirects.first)
+                    redirects.removeFirst()
+                    return (Data(), HTTPURLResponse(url: req.url!, statusCode: 302, httpVersion: nil,
+                                                     headerFields: ["Location": next])!)
+                }
+            }
+            #expect(redirects.count == (valid ? 0 : 2))
+        }
+    }
+}
