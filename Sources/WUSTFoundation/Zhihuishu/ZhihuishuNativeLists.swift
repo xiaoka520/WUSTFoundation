@@ -165,7 +165,10 @@ extension ZHSNativeLists.Endpoint {
         }
         func step(_ target: URL) async throws -> URL {
             try Task.checkCancellation()
-            let (_, reply) = try await send(ZhihuishuClient.request(target), 64 * 1024)
+            // URLSession inserts "/" when requesting a host-only passport URL.
+            // Normalize before sending so the exact response URL check still applies.
+            let destination = target.path.isEmpty ? target.appendingPathComponent("") : target
+            let (_, reply) = try await send(ZhihuishuClient.request(destination), 64 * 1024)
             return try redirect(reply)
         }
         func passport(_ target: URL, paths: [String]) -> Bool {

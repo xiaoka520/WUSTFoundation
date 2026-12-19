@@ -128,7 +128,7 @@ extension ZhihuishuNativeListTests {
     func onlyTheOriginalSharedListReceivesTheReplayedForm(_ endpoint: ZHSNativeLists.Endpoint) async throws {
         let service = endpoint.url.absoluteString
         let request = endpoint.request(encoded: "test")
-        let destinations = ["https://passport.zhihuishu.com/?service=" + service,
+        let destinations = ["https://passport.zhihuishu.com?service=" + service,
                             "https://passport.zhihuishu.com/login?service=" + service,
                             service + "?ticket=example", service]
         var calls = [URLRequest]()
@@ -139,6 +139,7 @@ extension ZhihuishuNativeListTests {
                     httpVersion: nil, headerFields: next.map { ["Location": $0] })!)
         }
         #expect(data == Data("OK".utf8))
+        #expect(calls[1].url?.path == "/")
         #expect(calls.map(\.httpMethod) == ["POST", "GET", "GET", "GET", "POST"])
         #expect(calls.dropFirst().dropLast().allSatisfy { $0.httpBody == nil })
         #expect(calls.last == request)
