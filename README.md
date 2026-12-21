@@ -15,6 +15,7 @@
 | 学生资料与身份码 | 本科生基本信息、头像、个人中心昵称和学校身份二维码。身份码提供场景及过期时间 | [学生信息](Documentation/Manual.md#51-学生基本信息)、[昵称与身份码](Documentation/PersonalCenter.md) |
 | 本科课表与教学周 | 学期选择、课程安排、按周筛选、教室编号转换、教学周与日期范围校准 | [课表](Documentation/Timetable.md)、[教学周](Documentation/TeachingCalendar.md) |
 | 本科成绩与考试 | 课程成绩筛选、统一安排考试和自主申请考试查询。已有真实查询记录 | [成绩](Documentation/Grades.md)、[考试安排](Documentation/Exams.md) |
+| 本科教学评价 | 学生评价批次、课程状态、数值问卷、暂存与提交。写入仅做离线验证 | [教学评价](Documentation/TeachingEvaluation.md) |
 | 本科培养方案与学分 | 培养方案正文和合并表格、毕业学分进度、历史统计与修读明细 | [培养方案](Documentation/TrainingPlan.md)、[学分完成情况](Documentation/CreditProgress.md) |
 | 第二课堂 | 成绩单、分类学分要求、已获学分和评价。已有真实查询记录 | [第二课堂成绩单](Documentation/SecondClass.md) |
 | 智慧树登录 | 武汉科技大学原生学号登录、独立 HTTP 会话与官方人机验证，保留完整网页登录备选 | [智慧树登录](Documentation/Zhihuishu.md) |
