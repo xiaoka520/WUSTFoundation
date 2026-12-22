@@ -27,7 +27,7 @@ public struct ZhihuishuSessionSnapshot: Codable, Sendable {
             if secure { properties[.secure] = "TRUE" }
             if let expires { properties[.expires] = expires }
             guard let cookie = HTTPCookie(properties: properties),
-                  ZhihuishuClient.isZhihuishuCookie(cookie) else { return nil }
+                  ZhihuishuSchoolSession.isZhihuishuCookie(cookie) else { return nil }
             return cookie
         }
     }

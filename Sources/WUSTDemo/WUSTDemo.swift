@@ -128,37 +128,7 @@ struct WUSTDemo {
             try await NoticeDemo.run()
             return
         }
-        #if os(macOS)
-        if CommandLine.arguments.contains("--zhihuishu-auto-captcha") {
-            let runner = await ZhihuishuAutomaticCaptcha()
-            do {
-                _ = try await runner.solve()
-                log("智慧树官方 SDK 已确认本次自动验证通过。")
-            } catch {
-                log("智慧树自动验证未完成，阶段：\(await runner.stage.rawValue)，错误类型：\(type(of: error))。")
-                let diagnosticError = error as NSError
-                log("错误域与代码：\(diagnosticError.domain) / \(diagnosticError.code)")
-                log("组件诊断：\(await runner.loadDiagnostic)")
-                log("移动诊断：\(await runner.movementDiagnostic)")
-                throw error
-            }
-            return
-        }
-        if CommandLine.arguments.contains("--zhihuishu-preview") {
-            try await ZhihuishuDemo.preview()
-            return
-        }
-        #endif
         let savedLogin = !CommandLine.arguments.contains("--sms-login") && DemoLoginFile.exists ? try DemoLoginFile.load() : nil
-        #if os(macOS)
-        let readZhihuishuTasks = CommandLine.arguments.contains("--zhihuishu-tasks")
-        if readZhihuishuTasks || CommandLine.arguments.contains("--zhihuishu-login") {
-            log("将打开智慧树原生登录界面，请核对学号并确认协议；凭据仅在点击登录后提交给智慧树。")
-            let password = CommandLine.arguments.contains("--prompt-password") ? "" : savedLogin?.password ?? ""
-            try await ZhihuishuDemo(studentID: savedLogin?.username ?? "", password: password).run(readTasks: readZhihuishuTasks)
-            return
-        }
-        #endif
         let username: String
         if let savedLogin {
             username = savedLogin.username
@@ -445,7 +415,7 @@ struct WUSTDemo {
                 }
             case "16":
                 do {
-                    let zhs = try await activeClient.loginZhihuishu()
+                    let zhs = try await activeClient.prepareZhihuishuSession()
                     let tasks = try await zhs.fetchCourseTasks()
                     log("学校登录智慧树成功，课程 \(tasks.courses.count) 门，作业 \(tasks.assignments.count) 项，考试 \(tasks.exams.count) 项，读取异常 \(tasks.issues.count) 项。")
                 } catch WUSTLoginClientError.notAuthenticated {
