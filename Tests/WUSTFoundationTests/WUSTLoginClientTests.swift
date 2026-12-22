@@ -244,6 +244,42 @@ struct WUSTLoginClientTests {
         #expect(LoginTestServer.shared.count("/jsxsd/grxx/xsxx") == 0)
     }
 
+    @Test func schoolCookiesExchangeOnceOverHTTP() async throws {
+        let client = try testClient()
+        // URLProtocol does not persist redirect cookies. Use a parent-domain
+        // cookie and require both the CAS request and the teaching profile read.
+        let school = try #require(HTTPCookie(properties: [
+            .domain: ".wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        LoginTestServer.shared.update { $0.teachingCASStatus = 200 }
+        let result = try await client.exchangeSchoolCookiesForTeachingSession([school])
+        #expect(isAuthenticated(result))
+        #expect(LoginTestServer.shared.count("/authserver/login") == 1)
+        #expect(LoginTestServer.shared.count("/jsxsd/grxx/xsxx") == 1)
+    }
+
+    @Test func expiredSchoolCookiesCannotReplaceVerifiedSession() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let school = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        LoginTestServer.shared.update { $0.avatarLoginRequired = true }
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+            try await client.exchangeSchoolCookiesForTeachingSession([school])
+        }
+        #expect(LoginTestServer.shared.count("/authserver/login") == 1)
+        #expect(isAuthenticated(try await client.ensureSession()))
+    }
+
+    @Test func teachingCookieAloneCannotStartSchoolExchange() async throws {
+        let client = try testClient()
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+            try await client.exchangeSchoolCookiesForTeachingSession([testUndergraduateCookie()])
+        }
+        #expect(LoginTestServer.shared.count("/authserver/login") == 0)
+    }
+
     @Test func expiredTeachingSessionUsesCASAndClearsInvalidatedState() async throws {
         let client = try testClient()
         let schoolCookie = try #require(HTTPCookie(properties: [
