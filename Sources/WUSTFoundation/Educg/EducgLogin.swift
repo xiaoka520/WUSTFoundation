@@ -17,7 +17,9 @@ public enum EducgLoginError: Error, LocalizedError, Sendable {
 
 /// Each challenge owns an isolated session and may be submitted only once.
 public actor EducgLogin {
+    /// Empty only for the known student form served without an image challenge.
     public nonisolated let captchaImage: Data
+    public nonisolated var requiresCaptcha: Bool { !captchaImage.isEmpty }
     private let client: EducgClient
     private var form: EducgLoginForm?
 
@@ -36,6 +38,9 @@ public actor EducgLogin {
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let html = String(data: data, encoding: .utf8) else { throw EducgError.requestFailed }
         let form = try EducgLoginForm(html: html)
+        guard form.requiresCaptcha else {
+            return EducgLogin(client: client, form: form, image: Data())
+        }
         var request = URLRequest(url: URL(string: "https://course.educg.net/cgjiaoyan")!)
         request.setValue(EducgClient.loginURL.absoluteString, forHTTPHeaderField: "Referer")
         let (image, result) = try await client.session.data(for: request)
@@ -47,7 +52,7 @@ public actor EducgLogin {
 
     public func login(password: String, captchaCode: String) async throws -> EducgClient {
         let code = captchaCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !password.isEmpty, !code.isEmpty else { throw EducgLoginError.incomplete }
+        guard !password.isEmpty, !requiresCaptcha || !code.isEmpty else { throw EducgLoginError.incomplete }
         guard let form, let account = client.account else { throw EducgLoginError.expired }
         self.form = nil
         let request = try form.request(account: account, password: password, code: code)
@@ -68,14 +73,34 @@ public actor EducgLogin {
 }
 
 struct EducgLoginForm: Sendable {
+    let requiresCaptcha: Bool
     private let ticket: String
     private let key: [UInt8]
 
     init(html: String) throws {
         let doc = try SwiftSoup.parse(html)
-        guard let form = try doc.select("form[name=loginForm][action=/login/loginproc.jsp]").first(),
-              try form.select("input[name=IndexStyle][value=1], input[name=stid], input[name=pwd], input[name=captchaCode], img[src=/cgjiaoyan]").count == 5
+        let forms = try doc.select("form[name=loginForm]")
+        guard forms.count == 1, let form = forms.first(),
+              try form.attr("action") == "/login/loginproc.jsp",
+              try form.select("input[name=IndexStyle][value=1]").count == 1,
+              try form.select("input[name=stid]").count == 1,
+              try form.select("input[name=pwd]").count == 1
         else { throw EducgError.invalidPage }
+
+        // Only accept the two known forms. A partial challenge is never a plain form.
+        if try form.select("input[name=captchaCode]").count == 1,
+           try form.select("img[src=/cgjiaoyan]").count == 1 {
+            requiresCaptcha = true
+        } else {
+            guard try form.attr("method").lowercased() == "post",
+                  try form.attr("onsubmit").contains("cgStuLoginSubmit()"),
+                  try form.select("input").count == 3,
+                  try form.select("input[name=pwd][type=password]").count == 1,
+                  try form.select("button[id=cgstuloginbtn][type=submit]").count == 1,
+                  try form.select("img, iframe, canvas, select, textarea").isEmpty
+            else { throw EducgError.invalidPage }
+            requiresCaptcha = false
+        }
         func field(_ name: String) throws -> String {
             let pattern = #"window\."# + name + #"\s*=\s*["']([^"'\s]+)["']"#
             guard let match = try NSRegularExpression(pattern: pattern)
@@ -94,6 +119,7 @@ struct EducgLoginForm: Sendable {
     }
 
     func request(account: String, password: String, code: String) throws -> URLRequest {
+        guard !requiresCaptcha || !code.isEmpty else { throw EducgLoginError.incomplete }
         // Match the official loginencodev2.js form submission.
         let input = Data(password.utf8)
         var output = Data(count: input.count + kCCBlockSizeAES128)
@@ -113,8 +139,9 @@ struct EducgLoginForm: Sendable {
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("https://course.educg.net", forHTTPHeaderField: "Origin")
         request.setValue(EducgClient.loginURL.absoluteString, forHTTPHeaderField: "Referer")
-        let fields = [("IndexStyle", "1"), ("stid", account), ("pwd", output.prefix(count).base64EncodedString()),
-                      ("captchaCode", code), ("loginTicket", ticket)]
+        var fields = [("IndexStyle", "1"), ("stid", account), ("pwd", output.prefix(count).base64EncodedString())]
+        if requiresCaptcha { fields.append(("captchaCode", code)) }
+        fields.append(("loginTicket", ticket))
         let body = try fields.map { name, value in
             guard let encoded = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
             else { throw EducgError.invalidPage }

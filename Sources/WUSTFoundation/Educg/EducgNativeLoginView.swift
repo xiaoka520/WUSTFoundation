@@ -71,16 +71,16 @@ public struct EducgNativeLoginView: View {
                     .onChange(of: account) { _ in resetChallenge() }
                 SecureField("希冀密码", text: $password)
             }
-            Section("图形验证码") {
+            Section("登录验证") {
                 HStack {
                     if let image {
                         image.resizable().scaledToFit().frame(width: 130, height: 48)
                             .accessibilityLabel("希冀验证码图片")
                     }
-                    Button(image == nil ? "获取验证码" : "换一张") { run(submit: false) }
+                    Button(image == nil ? "获取登录表单" : "换一张") { run(submit: false) }
                         .disabled(account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                if challenge != nil {
+                if image != nil {
                     TextField("输入图片中的字符", text: $code)
                         .disableAutocorrection(true)
                         #if !os(macOS)
@@ -91,7 +91,7 @@ public struct EducgNativeLoginView: View {
             if !message.isEmpty { Text(message).foregroundStyle(.red) }
             if operation != nil { ProgressView() }
             Button("登录希冀") { run(submit: true) }
-                .disabled(challenge == nil || password.isEmpty || code.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(challenge == nil || password.isEmpty || (challenge?.requiresCaptcha == true && code.trimmingCharacters(in: .whitespaces).isEmpty))
         }
         .disabled(operation != nil)
         .onDisappear {
@@ -124,6 +124,8 @@ public struct EducgNativeLoginView: View {
                     resetChallenge()
                     let next = try await EducgLogin.prepare(account: account)
                     try Task.checkCancellation()
+                    challenge = next
+                    guard next.requiresCaptcha else { return }
                     #if os(macOS)
                     guard let bitmap = NSImage(data: next.captchaImage) else { throw EducgError.invalidPage }
                     image = Image(nsImage: bitmap)
@@ -131,7 +133,6 @@ public struct EducgNativeLoginView: View {
                     guard let bitmap = UIImage(data: next.captchaImage) else { throw EducgError.invalidPage }
                     image = Image(uiImage: bitmap)
                     #endif
-                    challenge = next
                     do {
                         let bytes = next.captchaImage
                         let recognition = try await Task.detached(priority: .userInitiated) {
