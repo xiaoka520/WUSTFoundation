@@ -15,6 +15,33 @@ struct ZhihuishuSchoolSSOTests {
         #expect(try await client.isLoggedIn())
     }
 
+    @Test(arguments: ["valid", "foreign", "repeat"])
+    func serviceSpecificFormChecksCallback(_ mode: String) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SchoolSSOFixture.self]
+        config.httpAdditionalHeaders = ["X-Test-School": "yes", "X-Test-Form": mode]
+        let school = URLSession(configuration: config)
+        defer { school.invalidateAndCancel() }
+        config.httpAdditionalHeaders = [:]
+        let client = try ZhihuishuClient(studentID: "student", sessionConfiguration: config)
+        try await confirmation("Only one CAS submission") { submitted in
+            do {
+                try await client.signInThroughSchool(school) { url, html in
+                    submitted()
+                    #expect(url.host == "auth.wust.edu.cn")
+                    #expect(html.contains("pwdFromId"))
+                    var request = URLRequest(url: url)
+                    request.httpMethod = "POST"
+                    return request
+                }
+                #expect(mode == "valid")
+                #expect(try await client.isLoggedIn())
+            } catch ZhihuishuLoginError.additionalVerificationRequired {
+                #expect(mode != "valid")
+            }
+        }
+    }
+
     @Test func signedOutSchoolDoesNotStartSSO() async throws {
         let client = try WUSTLoginClient(username: "student")
         do {
@@ -65,8 +92,17 @@ private final class SchoolSSOFixture: URLProtocol, @unchecked Sendable {
         case "/api/authorize":
             location = "https://auth.wust.edu.cn/authserver/login?service=https%3A%2F%2Fzhsoc.zhihuishu.com%2Fapi%2Fcallback%3Fsource%3Dwust%26platformType%3D1"
         case "/authserver/login":
-            #expect(request.value(forHTTPHeaderField: "User-Agent") == AuthServerRequestHeaders.userAgent)
-            location = ZhihuishuSchoolSSO.service + "&ticket=synthetic"
+            if let mode = request.value(forHTTPHeaderField: "X-Test-Form"),
+               request.httpMethod == "GET" || mode == "repeat" {
+                body = #"<form id="pwdFromId"></form>"#
+            } else if request.value(forHTTPHeaderField: "X-Test-Form") == "foreign" {
+                location = "https://example.invalid/api/callback?ticket=synthetic"
+            } else {
+                if request.httpMethod == "GET" {
+                    #expect(request.value(forHTTPHeaderField: "User-Agent") == AuthServerRequestHeaders.userAgent)
+                }
+                location = ZhihuishuSchoolSSO.service + "&ticket=synthetic"
+            }
         case "/api/callback":
             location = "https://user.zhihuishu.com/zhsuser/oauth/school/ssologin/callback?code=synthetic"
         case "/zhsuser/oauth/school/ssologin/callback":

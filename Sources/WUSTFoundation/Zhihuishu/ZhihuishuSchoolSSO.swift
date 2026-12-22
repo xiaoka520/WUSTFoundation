@@ -1,6 +1,26 @@
 import Foundation
 
 extension WUSTLoginClient {
+    /// A valid teaching session may still receive a CAS form for this particular service.
+    /// Use an isolated school transport and keep all platform requests on the platform client.
+    public func loginZhihuishu(binding: AuthServerPasskeyBinding, applicationName: String,
+        authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
+    ) async throws -> ZhihuishuClient {
+        try requireIdleOperation()
+        try AuthServerPasskeyService.validateBinding(binding)
+        let generation = version
+        let school = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
+        defer { school.invalidateAndCancel() }
+        let client = try ZhihuishuClient(studentID: username)
+        let identity = try PasskeyApplicationIdentity(applicationName: applicationName)
+        try await client.signInThroughSchool(school) { url, html in
+            try await AuthServerPasskeyService().makeSubmission(binding: binding, using: school,
+                userAgent: identity.userAgent, html: html, loginURL: url, authenticate: authenticate)
+        }
+        try checkActive(generation)
+        return client
+    }
+
     /// Launch the school's 智慧树 application using an authenticated WUST session.
     /// Only the school CAS request uses the school cookie jar.
     public func loginZhihuishu() async throws -> ZhihuishuClient {
@@ -18,13 +38,15 @@ enum ZhihuishuSchoolSSO {
     private static let invalid = ZhihuishuLoginError.invalidResponse
     private static let verification = ZhihuishuLoginError.additionalVerificationRequired
 
-    static func exchange(studentID: String, school: URLSession, candidate: URLSession) async throws -> String {
+    typealias Submit = @Sendable (URL, String) async throws -> URLRequest
+
+    static func exchange(studentID: String, school: URLSession, candidate: URLSession, submit: Submit? = nil) async throws -> String {
         let cas = try await redirect(entry, using: candidate)
         try validate(cas, host: "auth.wust.edu.cn", path: "/authserver/login")
         guard try value("service", in: cas) == service,
               URLComponents(url: cas, resolvingAgainstBaseURL: false)?.queryItems?.count == 1 else { throw invalid }
 
-        let callback = try await redirect(cas, using: school)
+        let callback = try await redirect(cas, using: school, submit: submit)
         try validate(callback, host: "zhsoc.zhihuishu.com", path: "/api/callback")
         guard try value("source", in: callback) == "wust", try value("platformType", in: callback) == "1",
               try value("ticket", in: callback) != nil else { throw invalid }
@@ -85,7 +107,7 @@ enum ZhihuishuSchoolSSO {
         let rt: Result?
     }
 
-    private static func redirect(_ url: URL, using session: URLSession) async throws -> URL {
+    private static func redirect(_ url: URL, using session: URLSession, submit: Submit? = nil) async throws -> URL {
         try Task.checkCancellation()
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         AuthServerRequestHeaders.apply(to: &request, ajax: false)
@@ -96,7 +118,19 @@ enum ZhihuishuSchoolSSO {
                 try AuthServerNavigation.checkGateway(data: data, url: url)
                 if http.statusCode == 401 { throw WUSTLoginClientError.notAuthenticated }
                 switch try AuthServerNavigation.loginPage(in: data) {
-                case .form: throw WUSTLoginClientError.notAuthenticated
+                case .form:
+                    guard let submit else { throw WUSTLoginClientError.notAuthenticated }
+                    try Task.checkCancellation()
+                    let form = try await submit(url, AuthServerLoginService.decodePage(data))
+                    guard form.url == url, form.httpMethod == "POST" else { throw invalid }
+                    try Task.checkCancellation()
+                    let (_, result) = try await session.data(for: form, delegate: StopRedirect())
+                    guard let response = result as? HTTPURLResponse, response.url == url,
+                          [302, 303].contains(response.statusCode),
+                          let location = response.value(forHTTPHeaderField: "Location"),
+                          let callback = URL(string: location), callback.host == "zhsoc.zhihuishu.com"
+                    else { throw verification }
+                    return callback
                 case .unregistered: throw ZhihuishuLoginError.schoolUnavailable
                 case .unknown: throw invalid
                 }
