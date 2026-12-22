@@ -72,23 +72,42 @@ struct AuthServerPasskeyService {
         (try? PasskeyApplicationIdentity().userAgent) ?? AuthServerRequestHeaders.userAgent
     }
 
+    static func validateBinding(_ binding: AuthServerPasskeyBinding) throws {
+        guard !binding.userID.isEmpty, !binding.deviceID.isEmpty,
+              binding.userID.utf8.count <= 1024, binding.deviceID.utf8.count <= 4096 else {
+            throw AuthServerPasskeyError.invalidBinding
+        }
+    }
+
     func login(binding: AuthServerPasskeyBinding, using session: URLSession, userAgent: String = Self.userAgent,
                service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
                sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
                authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion)
         async throws -> AuthServerPasswordOutcome {
-        guard !binding.userID.isEmpty, !binding.deviceID.isEmpty,
-              binding.userID.utf8.count <= 1024, binding.deviceID.utf8.count <= 4096 else {
-            throw AuthServerPasskeyError.invalidBinding
-        }
+        try Self.validateBinding(binding)
         let preparation = try await AuthServerLoginService().prepare(service: service, using: session, prepareAutomaticCaptcha: false, sessionDiagnostics: sessionDiagnostics, diagnostics: nil)
         guard let html = preparation.html else { return .completed }
-        let fields = try Self.formFields(html: html, loginURL: preparation.loginURL)
+        let submission = try await makeSubmission(binding: binding, using: session, userAgent: userAgent,
+            html: html, loginURL: preparation.loginURL, authenticate: authenticate)
+        let (data, completed) = try await AuthServerLoginService.load(submission, using: session,
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completed, body: data, diagnostics: sessionDiagnostics)
+        if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
+            data: data, response: completed, service: preparation.service, using: session
+        ) { return .completed }
+        return try AuthServerPasswordResponse.resolve(data: data, response: completed,
+            loginURL: preparation.loginURL, service: preparation.service)
+    }
+
+    func makeSubmission(binding: AuthServerPasskeyBinding, using session: URLSession, userAgent: String,
+                        html: String, loginURL: URL,
+                        authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion) async throws -> URLRequest {
+        let fields = try Self.formFields(html: html, loginURL: loginURL)
         let endpoint = URL(string: "https://auth.wust.edu.cn/authserver/startAssertion")!
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 30
-        AuthServerRequestHeaders.apply(to: &request, ajax: true, referer: preparation.loginURL)
+        AuthServerRequestHeaders.apply(to: &request, ajax: true, referer: loginURL)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json;charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["userId": binding.userID, "id": binding.deviceID])
@@ -108,16 +127,8 @@ struct AuthServerPasskeyService {
         try Task.checkCancellation()
         let assertion = try await authenticate(context.options)
         try Task.checkCancellation()
-        let submission = try Self.submission(assertion, context: context, fields: fields,
-                                              binding: binding, loginURL: preparation.loginURL, userAgent: userAgent)
-        let (data, completed) = try await AuthServerLoginService.load(submission, using: session,
-            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
-        LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completed, body: data, diagnostics: sessionDiagnostics)
-        if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
-            data: data, response: completed, service: preparation.service, using: session
-        ) { return .completed }
-        return try AuthServerPasswordResponse.resolve(data: data, response: completed,
-            loginURL: preparation.loginURL, service: preparation.service)
+        return try Self.submission(assertion, context: context, fields: fields,
+                                              binding: binding, loginURL: loginURL, userAgent: userAgent)
     }
 
     struct Context {

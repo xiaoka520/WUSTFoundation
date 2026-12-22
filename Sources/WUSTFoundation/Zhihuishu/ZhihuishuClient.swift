@@ -175,9 +175,9 @@ public actor ZhihuishuClient {
     }
 
     // Called only on the fresh client created by WUSTLoginClient.
-    func signInThroughSchool(_ school: URLSession) async throws {
+    func signInThroughSchool(_ school: URLSession, submit: ZhihuishuSchoolSSO.Submit? = nil) async throws {
         let generation = version
-        let credential = try await ZhihuishuSchoolSSO.exchange(studentID: studentID, school: school, candidate: session)
+        let credential = try await ZhihuishuSchoolSSO.exchange(studentID: studentID, school: school, candidate: session, submit: submit)
         try check(generation)
         try await completePassport(credential, generation: generation)
         courseVerification = ProcessInfo.processInfo.systemUptime
