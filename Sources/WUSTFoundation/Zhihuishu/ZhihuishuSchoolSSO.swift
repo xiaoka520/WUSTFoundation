@@ -1,17 +1,24 @@
 import Foundation
 
 extension WUSTLoginClient {
+    /// Restore only a snapshot belonging to this campus profile. Never initiate a login here.
+    public static func restoreZhihuishuSession(_ snapshot: ZhihuishuSessionSnapshot,
+                                               studentID: String) async throws -> ZhihuishuSchoolSession? {
+        let candidate = try ZhihuishuSchoolSession(studentID: studentID)
+        return try await candidate.restoreSession(snapshot) ? candidate : nil
+    }
+
     /// A valid teaching session may still receive a CAS form for this particular service.
     /// Use an isolated school transport and keep all platform requests on the platform client.
-    public func loginZhihuishu(binding: AuthServerPasskeyBinding, applicationName: String,
+    public func prepareZhihuishuSession(binding: AuthServerPasskeyBinding, applicationName: String,
         authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
-    ) async throws -> ZhihuishuClient {
+    ) async throws -> ZhihuishuSchoolSession {
         try requireIdleOperation()
         try AuthServerPasskeyService.validateBinding(binding)
         let generation = version
         let school = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
         defer { school.invalidateAndCancel() }
-        let client = try ZhihuishuClient(studentID: username)
+        let client = try ZhihuishuSchoolSession(studentID: username)
         let identity = try PasskeyApplicationIdentity(applicationName: applicationName)
         try await client.signInThroughSchool(school) { url, html in
             try await AuthServerPasskeyService().makeSubmission(binding: binding, using: school,
@@ -23,8 +30,8 @@ extension WUSTLoginClient {
 
     /// Launch the school's 智慧树 application using an authenticated WUST session.
     /// Only the school CAS request uses the school cookie jar.
-    public func loginZhihuishu() async throws -> ZhihuishuClient {
-        let client = try ZhihuishuClient(studentID: username)
+    public func prepareZhihuishuSession() async throws -> ZhihuishuSchoolSession {
+        let client = try ZhihuishuSchoolSession(studentID: username)
         return try await withSchoolSession { school in
             try await client.signInThroughSchool(school)
             return client
@@ -148,7 +155,7 @@ enum ZhihuishuSchoolSSO {
     private static func fetch<T: Decodable>(_ path: String, post: Bool = false, using session: URLSession) async throws -> T {
         try Task.checkCancellation()
         guard let url = URL(string: "https://user.zhihuishu.com/zhsuser/" + path) else { throw invalid }
-        var request = ZhihuishuClient.request(url)
+        var request = ZhihuishuSchoolSession.request(url)
         if post { request.httpMethod = "POST" }
         let (data, raw) = try await session.data(for: request, delegate: StopRedirect())
         guard let http = raw as? HTTPURLResponse, http.url == url, data.count < 1_000_000 else { throw invalid }

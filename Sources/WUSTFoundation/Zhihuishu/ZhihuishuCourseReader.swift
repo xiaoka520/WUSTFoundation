@@ -1,6 +1,6 @@
 import Foundation
 
-extension ZhihuishuClient {
+extension ZhihuishuSchoolSession {
     /// Reads enrolled courses and pending work exclusively through native HTTP.
     public func fetchCourseTasks() async throws -> ZhihuishuCourseTasks {
         try await withCourseSession { session in

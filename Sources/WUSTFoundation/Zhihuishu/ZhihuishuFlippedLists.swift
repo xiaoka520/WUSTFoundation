@@ -28,7 +28,7 @@ struct ZHSFlippedLists {
                 .init(name: "dateFormate", value: String(Int64(Date().timeIntervalSince1970 * 1000)))
             ]
             guard let url = parts.url else { throw ZhihuishuListFailure.invalidCourse }
-            var request = ZhihuishuClient.request(url)
+            var request = ZhihuishuSchoolSession.request(url)
             request.setValue("https://wenda.zhihuishu.com", forHTTPHeaderField: "Origin")
             request.setValue("https://wenda.zhihuishu.com/", forHTTPHeaderField: "Referer")
             let (data, _) = try await HTTPTransport().bounded(request, limit: 4 * 1024 * 1024, using: session,

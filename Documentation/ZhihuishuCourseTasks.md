@@ -1,6 +1,6 @@
 # 智慧树课程待办
 
-在已登录或成功恢复会话的 `ZhihuishuClient` 上调用。任务读取仅使用原生 HTTP。只查询共享课和翻转课的课程目录、作业列表与考试列表，不依赖重要提醒，不打开试题。
+在已登录或成功恢复会话的 `ZhihuishuSchoolSession` 上调用。任务读取仅使用原生 HTTP。只查询共享课和翻转课的课程目录、作业列表与考试列表，不依赖重要提醒，不打开试题。
 
 ```swift
 let result = try await client.fetchCourseTasks()
@@ -17,9 +17,9 @@ if !result.isComplete {
 - 任务 ID 包含课程类别、课程、批次、任务类别和记录标识。缓存仍需按学号隔离。换号、退出时取消读取并清除对应缓存。
 - `missingLists` 区分目录和各课程下的作业或考试。分页失败或结果结构异常时标记该列表缺失，保留其他成功列表。`issues` 中的每一项包含缺失来源 `list` 和具体原因 `reason`。两个目录均无法取得且无有效课程时抛出 `ZhihuishuCourseError.directoriesFailed(shared:flipped:)`，分别保留两种原因。会话检查失败直接抛错。
 
-WF 复用已验证的智慧树会话，直接查询两类目录及各自的作业、考试接口。最多并行读取两门课。接口失败不加载网页或执行页面脚本。登录验证码组件仍使用 WebKit。
+WF 复用已验证的智慧树会话，直接查询两类目录及各自的作业、考试接口。最多并行读取两门课。接口失败不加载网页或执行页面脚本。
 
-macOS Demo 使用 `swift run WUSTDemo --zhihuishu-tasks`，登录后仅输出每类课程和待办数量及缺失来源。普通 `--zhihuishu-login` 不查询课程。
+在 WUSTDemo 登录学校后选择菜单 16 查询智慧树任务。
 
 ## 排查部分结果
 

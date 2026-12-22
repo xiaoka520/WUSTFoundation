@@ -3,6 +3,15 @@ import Testing
 @testable import WUSTFoundation
 
 struct ZhihuishuSchoolSSOTests {
+    @Test func restoreRejectsWrongProfileAndNeverFallsBackToLogin() async throws {
+        let snapshot = ZhihuishuSessionSnapshot(studentID: "student", cookies: [])
+        await #expect(throws: ZhihuishuLoginError.invalidInput) {
+            try await WUSTLoginClient.restoreZhihuishuSession(snapshot, studentID: "other")
+        }
+        let expired = try await WUSTLoginClient.restoreZhihuishuSession(snapshot, studentID: "student")
+        #expect(expired == nil)
+    }
+
     @Test func schoolLoginConfirmsStatusInSeparateSession() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SchoolSSOFixture.self]
@@ -10,7 +19,7 @@ struct ZhihuishuSchoolSSOTests {
         let school = URLSession(configuration: config)
         config.httpAdditionalHeaders = [:]
         defer { school.invalidateAndCancel() }
-        let client = try ZhihuishuClient(studentID: "student", sessionConfiguration: config)
+        let client = try ZhihuishuSchoolSession(studentID: "student", sessionConfiguration: config)
         try await client.signInThroughSchool(school)
         #expect(try await client.isLoggedIn())
     }
@@ -23,7 +32,7 @@ struct ZhihuishuSchoolSSOTests {
         let school = URLSession(configuration: config)
         defer { school.invalidateAndCancel() }
         config.httpAdditionalHeaders = [:]
-        let client = try ZhihuishuClient(studentID: "student", sessionConfiguration: config)
+        let client = try ZhihuishuSchoolSession(studentID: "student", sessionConfiguration: config)
         try await confirmation("Only one CAS submission") { submitted in
             do {
                 try await client.signInThroughSchool(school) { url, html in
@@ -45,7 +54,7 @@ struct ZhihuishuSchoolSSOTests {
     @Test func signedOutSchoolDoesNotStartSSO() async throws {
         let client = try WUSTLoginClient(username: "student")
         do {
-            _ = try await client.loginZhihuishu()
+            _ = try await client.prepareZhihuishuSession()
             Issue.record("Expected an authenticated school session")
         } catch WUSTLoginClientError.notAuthenticated {}
     }

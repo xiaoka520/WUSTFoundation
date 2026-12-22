@@ -54,7 +54,7 @@ actor ZHSListEncoder {
         parts.percentEncodedQuery = "uid=" + encrypted.base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
         var request = URLRequest(url: parts.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         request.httpShouldHandleCookies = false
-        request.setValue(ZhihuishuClient.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(ZhihuishuSchoolSession.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("https://onlineweb.zhihuishu.com", forHTTPHeaderField: "Origin")
         request.setValue("https://onlineweb.zhihuishu.com/", forHTTPHeaderField: "Referer")
         request.setValue("application/json, text/javascript, */*; q=0.01", forHTTPHeaderField: "Accept")
@@ -100,6 +100,6 @@ actor ZHSListEncoder {
     static func seal(_ parameters: [String: Int], key: Data) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        return try ZhihuishuClient.encrypt(encoder.encode(parameters), key: Array(key), iv: Array("1g3qqdh4jvbskb9x".utf8))
+        return try ZhihuishuSchoolSession.encrypt(encoder.encode(parameters), key: Array(key), iv: Array("1g3qqdh4jvbskb9x".utf8))
     }
 }
