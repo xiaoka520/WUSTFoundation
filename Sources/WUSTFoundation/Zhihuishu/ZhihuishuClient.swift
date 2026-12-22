@@ -169,6 +169,21 @@ public actor ZhihuishuClient {
             }
             guard response.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(response.statusCode) }
         }
+        try await completePassport(password, generation: generation)
+        if let replacement { defaults.set(replacement, forKey: Self.schoolKey) }
+        return nil
+    }
+
+    // Called only on the fresh client created by WUSTLoginClient.
+    func signInThroughSchool(_ school: URLSession) async throws {
+        let generation = version
+        let credential = try await ZhihuishuSchoolSSO.exchange(studentID: studentID, school: school, candidate: session)
+        try check(generation)
+        try await completePassport(credential, generation: generation)
+        courseVerification = ProcessInfo.processInfo.systemUptime
+    }
+
+    private func completePassport(_ password: String, generation: Int) async throws {
         var passport = URLComponents(string: "https://passport.zhihuishu.com/login")!
         passport.queryItems = [URLQueryItem(name: "pwd", value: password),
             URLQueryItem(name: "service", value: "https://cloudapi.polymas.com/oauth/login/ssoLogin?redirect=https%3A%2F%2Fwww.zhihuishu.com")]
@@ -179,8 +194,6 @@ public actor ZhihuishuClient {
         guard response.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(response.statusCode) }
         guard try await isLoggedIn() else { throw ZhihuishuLoginError.additionalVerificationRequired }
         try check(generation)
-        if let replacement { defaults.set(replacement, forKey: Self.schoolKey) }
-        return nil
     }
 
     private func updatedSchoolID(rejected: Int, generation: Int) async throws -> Int {
