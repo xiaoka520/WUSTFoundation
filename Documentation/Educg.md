@@ -17,6 +17,8 @@ EducgNativeLoginView(snapshot: savedSnapshot) { client in
 
 ## 希冀专用 CNN 验证码识别
 
+每次登录重新读取官方表单。`EducgLogin.requiresCaptcha` 为真时获取同一会话的图片并要求验证码。仅在识别到已知的三字段学生表单时省略该字段。残缺或未知表单停止提交，登录后仍须验证首页。
+
 获取图片后，`EducgNativeLoginView` 会在独立任务中调用 `EducgCaptchaRecognizer`，将 CNN 预测填入可编辑输入框，并保留原图供用户核对；不自动提交密码。模型或图片异常时保留当前挑战，让用户输入或换图。刷新创建新的 `EducgLogin`，验证码答案不能跨挑战复用。
 
 ```swift
