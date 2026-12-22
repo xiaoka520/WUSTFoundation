@@ -1,8 +1,23 @@
-# 智慧树原生学号登录
+# 智慧树登录
 
 登录成功后，可使用同一个客户端查询[共享课和翻转课的作业与考试](ZhihuishuCourseTasks.md)。
 
-## 自动登录（macOS、iOS、iPadOS）
+## 学校统一认证（推荐）
+
+已有武科大学校会话时，使用学校应用中心的「智慧树」入口。仅学校 CAS 请求使用学校会话，智慧树使用独立的临时会话。无需向智慧树提交学校密码，也无需启动智慧树验证码组件。
+
+```swift
+// school 是已登录的 WUSTLoginClient
+let client = try await school.loginZhihuishu()
+let tasks = try await client.fetchCourseTasks()
+let snapshot = try await client.sessionSnapshot()
+```
+
+WF 校验学校回调地址、智慧树绑定的武科大学号和最终登录状态。已绑定手机或微信的账号可走这条路径。需要补充绑定、账号锁定或未找到匹配学号时，交由用户在官方页面核实。学校返回登录表单时请恢复学校会话。失败不会自动改用密码登录。
+
+应用可先恢复按账号隔离的智慧树快照，确认失效后再调用学校登录。切换学校账号时退出旧智慧树客户端。WUSTDemo 学校登录后选 16 可只读验证课程和任务。
+
+## 原生学号自动登录（macOS、iOS、iPadOS）
 
 macOS、iOS 和 iPadOS 的原生登录表单现在点击登录后自动处理验证码，不展示手动滑块。底层也可直接调用：
 

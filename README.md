@@ -18,7 +18,7 @@
 | 本科教学评价 | 学生评价批次、课程状态、数值问卷、暂存与提交。写入仅做离线验证 | [教学评价](Documentation/TeachingEvaluation.md) |
 | 本科培养方案与学分 | 培养方案正文和合并表格、毕业学分进度、历史统计与修读明细 | [培养方案](Documentation/TrainingPlan.md)、[学分完成情况](Documentation/CreditProgress.md) |
 | 第二课堂 | 成绩单、分类学分要求、已获学分和评价。已有真实查询记录 | [第二课堂成绩单](Documentation/SecondClass.md) |
-| 智慧树登录 | 武汉科技大学原生学号登录、独立 HTTP 会话与官方人机验证，保留完整网页登录备选 | [智慧树登录](Documentation/Zhihuishu.md) |
+| 智慧树登录 | 武科大统一认证登录、原生学号登录、独立 HTTP 会话与官方人机验证，保留完整网页登录备选 | [智慧树登录](Documentation/Zhihuishu.md) |
 | WE Learn 随行课堂 | 外教社账号密码、Apple 授权和未完成任务查询（任务接口待联调） | [WE Learn 登录](Documentation/WeLearn.md) |
 | 超星作业通知 | 按标题前缀和截止时间筛选个人收件箱，待真实账号联调 | [超星作业通知](Documentation/Chaoxing.md) |
 | 学校通知 | 校园、教务、学工、科研、研究生院五个通知源，支持分页、详情纯文本和 PDF 附件 | [学校通知](Documentation/Notices.md) |

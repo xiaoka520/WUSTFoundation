@@ -305,7 +305,7 @@ struct WUSTDemo {
     private static func runSessionMenu(client: WUSTLoginClient, username: String) async throws {
         var activeClient = client
         while true {
-            log("输入 1 使用全新 client 重新登录，2 复用当前会话，3 清除当前会话，4 采集原始课表，5 查询并解析课表，6 查询教学周日期，7 查看学校通知，8 查看培养方案，9 查询课程成绩，10 查询考试安排，11 查看学分完成情况，12 查询图书馆只读信息，13 查询校车时刻表，14 查询第二课堂成绩单，15 获取个人中心头像，其他输入结束：")
+            log("输入 1 使用全新 client 重新登录，2 复用当前会话，3 清除当前会话，4 采集原始课表，5 查询并解析课表，6 查询教学周日期，7 查看学校通知，8 查看培养方案，9 查询课程成绩，10 查询考试安排，11 查看学分完成情况，12 查询图书馆只读信息，13 查询校车时刻表，14 查询第二课堂成绩单，15 获取个人中心头像，16 使用学校登录智慧树并查询任务，其他输入结束：")
             switch readLine()?.trimmingCharacters(in: .whitespacesAndNewlines) {
             case "1":
                 let restored = try makeClient(username: username)
@@ -442,6 +442,16 @@ struct WUSTDemo {
                 } catch WUSTLoginClientError.notAuthenticated {
                     log("第二课堂查询需要有效的学工会话，新版跨系统自动登录尚未接入。")
                     return
+                }
+            case "16":
+                do {
+                    let zhs = try await activeClient.loginZhihuishu()
+                    let tasks = try await zhs.fetchCourseTasks()
+                    log("学校登录智慧树成功，课程 \(tasks.courses.count) 门，作业 \(tasks.assignments.count) 项，考试 \(tasks.exams.count) 项，读取异常 \(tasks.issues.count) 项。")
+                } catch WUSTLoginClientError.notAuthenticated {
+                    log("请先重新登录学校账号。")
+                } catch {
+                    log("智慧树登录或查询失败，错误类型为 \(type(of: error))。")
                 }
             case "15":
                 do {
