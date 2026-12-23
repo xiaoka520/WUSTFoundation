@@ -2,6 +2,13 @@ import Foundation
 import CoreFoundation
 
 public struct NoticeService: Sendable {
+    /// Only transfer the campus site's own cookies from the in-flight school login.
+    static func copyCampusCookies(from source: HTTPCookieStorage, to target: HTTPCookieStorage) {
+        for cookie in source.cookies ?? [] where cookie.domain.lowercased() == "www.wust.edu.cn" {
+            target.setCookie(cookie)
+        }
+    }
+
     private let datePolicy: NoticeDatePolicy
     private let maximumPDFBytes: Int
 

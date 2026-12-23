@@ -12,6 +12,8 @@ extension SchoolLoginDestination {
             if case SecondClassError.loginForm = error { return true }
         case .chaoxing:
             if case ChaoxingInboxError.loginForm = error { return true }
+        case .campusNotices:
+            if case NoticeError.authenticationRequired = error { return true }
         case .campusShuttle:
             if case CampusShuttleError.authenticationRequired = error { return true }
         case .personalCenter:
@@ -27,6 +29,7 @@ extension SchoolLoginDestination {
         case .library: LibraryError.ssoFailed(.loginForm)
         case .secondClass: SecondClassError.loginForm
         case .chaoxing: ChaoxingInboxError.loginForm
+        case .campusNotices: NoticeError.authenticationRequired
         case .campusShuttle: CampusShuttleError.authenticationRequired
         case .personalCenter: PersonalCenterError.authenticationRequired
         }

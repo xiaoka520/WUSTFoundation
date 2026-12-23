@@ -91,7 +91,7 @@ public struct AuthServerLoginService: Sendable {
         guard service.scheme == "https", service.host != nil else { throw AuthServerLoginError.invalidInput }
         let createdAt = Date()
         var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
-        components.queryItems = [URLQueryItem(name: "service", value: service.absoluteString)]
+        components.queryItems = [URLQueryItem(name: "service", value: AuthServerNavigation.serviceIdentifier(for: service))]
         guard let loginURL = components.url else { throw AuthServerLoginError.invalidInput }
         diagnostics?(.phase(.session))
         diagnostics?(.request(endpoint: "login", cookieCount: session.configuration.httpCookieStorage?.cookies?.count ?? 0))
@@ -154,7 +154,7 @@ public struct AuthServerLoginService: Sendable {
                             using session: URLSession) async throws -> ManualAuthServerLoginPreparation {
         guard service.scheme == "https", service.host != nil else { throw AuthServerLoginError.invalidInput }
         var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
-        components.queryItems = [URLQueryItem(name: "service", value: service.absoluteString)]
+        components.queryItems = [URLQueryItem(name: "service", value: AuthServerNavigation.serviceIdentifier(for: service))]
         guard let loginURL = components.url else { throw AuthServerLoginError.invalidInput }
         var initialRequest = URLRequest(url: loginURL)
         AuthServerRequestHeaders.apply(to: &initialRequest, ajax: false)
@@ -293,7 +293,8 @@ final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         LoginSessionDiagnostic.record(.authenticationRedirect, using: session, response: response,
                                       redirectURL: request.url, diagnostics: diagnostics)
-        let next = CampusShuttlePortal.secureCallbackRequest(request, from: response) ?? request
+        let next = CampusShuttlePortal.secureCallbackRequest(request, from: response)
+            ?? NoticeURL.secureCallbackRequest(request, from: response) ?? request
         completionHandler(followsRedirects && permits(next, from: response.url) ? next : nil)
     }
 }

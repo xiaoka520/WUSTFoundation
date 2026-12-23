@@ -109,12 +109,12 @@ public struct LoginSessionDiagnostic: Sendable {
         }
         let scriptTarget = body.flatMap { AuthServerNavigation.targets(in: $0, relativeTo: url).first }
         diagnostics(LoginSessionDiagnostic(stage: stage, statusCode: response?.statusCode ?? status,
-            scheme: url?.scheme, host: url?.host, path: url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
+            scheme: url?.scheme, host: url?.host, path: url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath.components(separatedBy: ";").first },
             storedCookieScopes: cookies.map(scope), responseCookieScopes: responseCookies.map(scope),
             setCookieHeaderPresent: headers.keys.contains { $0.lowercased() == "set-cookie" },
             cookieAcceptPolicy: policy, storageAcceptPolicy: storagePolicy, httpShouldSetCookies: shouldSetCookies,
             redirectScheme: redirectURL?.scheme, redirectHost: redirectURL?.host,
-            redirectPath: redirectURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath },
+            redirectPath: redirectURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath.components(separatedBy: ";").first },
             scriptNavigationHost: scriptTarget?.host,
             scriptNavigationPath: scriptTarget?.path,
             containsScriptNavigation: navigation,
