@@ -182,6 +182,7 @@ extension WUSTLoginClient {
         guard id == username else { throw WUSTLoginClientError.studentIDMismatch }
         if let from = source?.configuration.httpCookieStorage, let to = candidate.configuration.httpCookieStorage {
             ChaoxingInbox.copySessionCookies(from: from, to: to)
+            NoticeService.copyCampusCookies(from: from, to: to)
         }
         version += 1
         authentication.cancelAll()
@@ -252,6 +253,7 @@ extension WUSTLoginClient {
         if let source = authenticatedSession.configuration.httpCookieStorage,
            let target = sessions.session.configuration.httpCookieStorage {
             ChaoxingInbox.copySessionCookies(from: source, to: target)
+            NoticeService.copyCampusCookies(from: source, to: target)
         }
         return result
     }

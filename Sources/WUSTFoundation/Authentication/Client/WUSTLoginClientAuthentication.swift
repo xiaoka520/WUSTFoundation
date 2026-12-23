@@ -115,6 +115,7 @@ public struct AutomaticReAuthFailure: Sendable, Equatable, LocalizedError {
 public enum SchoolLoginDestination: Sendable {
     case teaching
     case campusShuttle
+    case campusNotices
     case library
     case chaoxing
     case secondClass
@@ -127,6 +128,7 @@ public enum SchoolLoginDestination: Sendable {
         case .chaoxing: ChaoxingInbox.entry
         case .secondClass: SecondClassService.entryURL
         case .personalCenter: PersonalCenterService.page
+        case .campusNotices: NoticeURL.campusCallback
         case .campusShuttle: URL(string: "https://portal.wust.edu.cn/shiro-cas")!
         }
     }

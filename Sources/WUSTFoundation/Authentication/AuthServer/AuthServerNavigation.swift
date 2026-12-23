@@ -3,6 +3,11 @@ import SwiftSoup
 
 // Recognizes a small static subset; never executes JavaScript or follows captured tickets.
 enum AuthServerNavigation {
+    // CAS compares service identifiers literally. The transport still requires HTTPS.
+    static func serviceIdentifier(for service: URL) -> String {
+        service == NoticeURL.campusCallback ? NoticeURL.campusServiceID : service.absoluteString
+    }
+
     /// The personal center and CAS share a host. A login or re-auth page on
     /// that host is not a successful landing for the requested service.
     static func reachedService(_ service: URL, at url: URL?) -> Bool {

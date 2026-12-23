@@ -189,7 +189,8 @@ public struct AuthServerReAuthService: Sendable {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let queryService = query.first { $0.name == "service" }?.value
         let service = (page.service ?? queryService).flatMap(URL.init(string:)).flatMap { value -> URL? in
-            value.scheme == "https" && value.host != nil && value.user == nil && value.password == nil ? value : nil
+            if value.absoluteString == NoticeURL.campusServiceID { return NoticeURL.campusCallback }
+            return value.scheme == "https" && value.host != nil && value.user == nil && value.password == nil ? value : nil
         }
         guard let service else { throw AuthServerLoginError.invalidForm }
         guard let userID = page.userID, !userID.isEmpty else { throw AuthServerLoginError.invalidForm }
@@ -338,7 +339,7 @@ public struct AuthServerReAuthService: Sendable {
         guard challenge.availableMethods.contains(method) else { throw AuthServerReAuthError.methodUnavailable(method) }
         let request = try Self.formRequest(path: Self.switchPath,
             fields: ["isMultifactor": challenge.isMultifactor ? "true" : "false",
-                     "reAuthType": method.rawValue, "service": challenge.service.absoluteString],
+                     "reAuthType": method.rawValue, "service": AuthServerNavigation.serviceIdentifier(for: challenge.service)],
             referer: Self.viewURL(challenge), ajax: true)
         let (data, response) = try await AuthServerLoginService.load(request, using: session, limit: 999_999,
             delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
@@ -600,7 +601,7 @@ public struct AuthServerReAuthService: Sendable {
     }
 
     static func submitFields(for challenge: AuthServerReAuthChallenge, trustDevice: Bool = false) -> [String: String] {
-        ["service": challenge.service.absoluteString, "reAuthType": challenge.currentMethod.rawValue,
+        ["service": AuthServerNavigation.serviceIdentifier(for: challenge.service), "reAuthType": challenge.currentMethod.rawValue,
          "isMultifactor": challenge.isMultifactor ? "true" : "false", "password": "", "dynamicCode": "",
          "uuid": "", "answer1": "", "answer2": "", "otpCode": "",
          "skipTmpReAuth": trustDevice ? "true" : "false"]
@@ -611,7 +612,7 @@ public struct AuthServerReAuthService: Sendable {
     public func continueLogin(challenge: AuthServerReAuthChallenge, using session: URLSession,
                               sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws {
         var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
-        components.queryItems = [URLQueryItem(name: "service", value: challenge.service.absoluteString)]
+        components.queryItems = [URLQueryItem(name: "service", value: AuthServerNavigation.serviceIdentifier(for: challenge.service))]
         guard let url = components.url else { throw AuthServerLoginError.invalidInput }
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
@@ -637,7 +638,7 @@ public struct AuthServerReAuthService: Sendable {
     static func viewURL(_ challenge: AuthServerReAuthChallenge) -> URL {
         var components = URLComponents(string: "https://auth.wust.edu.cn" + viewPath)!
         components.queryItems = [URLQueryItem(name: "isMultifactor", value: challenge.isMultifactor ? "true" : "false"),
-                                 URLQueryItem(name: "service", value: challenge.service.absoluteString)]
+                                 URLQueryItem(name: "service", value: AuthServerNavigation.serviceIdentifier(for: challenge.service))]
         return components.url ?? URL(string: "https://auth.wust.edu.cn" + viewPath)!
     }
 
