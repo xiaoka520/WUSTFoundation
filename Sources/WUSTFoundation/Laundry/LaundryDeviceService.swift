@@ -70,6 +70,11 @@ public struct LaundryShopPage: Decodable, Sendable {
 public struct LaundryWasher: Decodable, Identifiable, Sendable {
     public let id: String
     public let name: String
+    /// Public status snapshot. The older availability endpoint omits this field.
+    public let workStatus: Int?
+    /// Local shop clock (HH:mm), only for a running washer.
+    public let expectedEndTime: String?
+    public let remainingTimeText: String?
 }
 
 public struct LaundryWasherPage: Sendable {
@@ -112,7 +117,7 @@ public struct LaundryDeviceService: Sendable {
 
     public func fetchAvailableWashers(shopID: String, page: Int = 1) async throws -> LaundryWasherPage {
         guard !shopID.isEmpty, page > 0 else { throw LaundryQueryError.invalidQuery }
-        let result: WasherPayload? = try await api.post("machineModel/near/machines", fields: [
+        let result: WasherPayload<LaundryWasher>? = try await api.post("machineModel/near/machines", fields: [
             "shopId": shopID, "machineTypeId": "c9892cb4-bd78-40f6-83c2-ba73383b090a",
             "goodsPage": String(page), "pageSize": "100",
         ])
@@ -131,19 +136,45 @@ public struct LaundryDeviceService: Sendable {
     }
 
     public func fetchInventory(for shop: LaundryShop) async throws -> LaundryShopInventory {
-        var page: Int? = 1
-        var seenIDs = Set<String>()
-        var devices: [LaundryWasher] = []
-        while let pageNumber = page {
-            let result = try await fetchAvailableWashers(shopID: shop.id, page: pageNumber)
-            let newDevices = result.items.filter { seenIDs.insert($0.id).inserted }
-            devices.append(contentsOf: newDevices)
-            page = newDevices.isEmpty ? nil : result.nextPage
+        let sorted = try await collectWashers { page in
+            try await fetchAvailableWashers(shopID: shop.id, page: page)
         }
-
-        let sorted = devices.sorted(by: Self.washerComesFirst)
         let allDevices = shop.machineCount == sorted.count ? sorted : nil
         return LaundryShopInventory(shop: shop, allDevices: allDevices, availableDevices: sorted)
+    }
+
+    /// Fetch a public snapshot of all washers, including occupied and unavailable machines.
+    public func fetchWasherStatus(shopID: String, shopName: String = "") async throws -> LaundryShopInventory {
+        let id = shopID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { throw LaundryQueryError.invalidQuery }
+        let devices = try await collectWashers { page in
+            let result: WasherPayload<WasherStatus>? = try await api.post("appointNew/near/newMachines", fields: [
+                "shopId": id, "machineTypeId": "00", "orgId": "0",
+                "goodsPage": String(page), "pageSize": "100",
+            ])
+            guard let result else { throw LaundryQueryError.responseFailure(.missingData) }
+            return LaundryWasherPage(items: result.items.map(\.washer), nextPage: result.goodsPage)
+        }
+        let available = devices.filter { $0.workStatus == 10 }
+        let shop = LaundryShop(id: id, name: shopName, distance: nil,
+                               machineCount: devices.count, freeMachine: available.count)
+        return LaundryShopInventory(shop: shop, allDevices: devices, availableDevices: available)
+    }
+
+    private func collectWashers(
+        fetch: (Int) async throws -> LaundryWasherPage
+    ) async throws -> [LaundryWasher] {
+        var pageNumber = 1
+        var seenIDs = Set<String>()
+        var devices: [LaundryWasher] = []
+        while true {
+            let result = try await fetch(pageNumber)
+            let newDevices = result.items.filter { seenIDs.insert($0.id).inserted }
+            devices.append(contentsOf: newDevices)
+            guard !newDevices.isEmpty, let next = result.nextPage, next > pageNumber else { break }
+            pageNumber = next
+        }
+        return devices.sorted(by: Self.washerComesFirst)
     }
 
     private static func washerComesFirst(_ lhs: LaundryWasher, _ rhs: LaundryWasher) -> Bool {
@@ -165,8 +196,28 @@ public struct LaundryDeviceService: Sendable {
         return (direction == "南" ? 0 : 1, String(buildingAndMachine))
     }
 
-    private struct WasherPayload: Decodable {
-        let items: [LaundryWasher]
+    private struct WasherStatus: Decodable {
+        let goodsId: Int
+        let goodsName: String
+        let deviceWorkStatus: Int
+        let expectEndTime: String?
+        let endUseTimeValue: String?
+
+        var washer: LaundryWasher {
+            let running = deviceWorkStatus == 20
+            let clock = expectEndTime.flatMap { time in
+                time.range(of: #"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"#, options: .regularExpression) == nil ? nil : time
+            }
+            return LaundryWasher(
+                id: String(goodsId), name: goodsName, workStatus: deviceWorkStatus,
+                expectedEndTime: running ? clock : nil,
+                remainingTimeText: running && endUseTimeValue != "" ? endUseTimeValue : nil
+            )
+        }
+    }
+
+    private struct WasherPayload<Item: Decodable>: Decodable {
+        let items: [Item]
         let goodsPage: Int
     }
 }

@@ -27,7 +27,20 @@ let restored = try await auth.restore(credential)
 
 App 可以调用 `LaundryDeviceService.fetchNearbyShops(latitude:longitude:page:)` 传入高德坐标查询附近门店，也可以直接调用 `fetchNearbyShops()` 使用武汉科技大学黄家湖校区的默认定位。两种调用都支持用 `page` 指定页码。
 
-已保存门店 ID 时，直接调用 `fetchInventory(shopID:)` 即可。该方法只查询设备，不请求附近门店，也不需要坐标。可选的 `shopName` 仅用于展示，默认是空字符串。设备接口只返回空闲名单，空闲数请读取 `availableDevices.count`。`shop.machineCount`、`shop.distance`、`shop.freeMachine` 和 `allDevices` 均为 `nil`。
+要展示每台洗衣机的状态和预计结束时间，可直接用门店 ID 读取公开设备列表，无需登录或查询订单。
+
+```swift
+let snapshot = try await LaundryDeviceService().fetchWasherStatus(shopID: savedID)
+for washer in snapshot.allDevices ?? [] {
+    if let end = washer.expectedEndTime {
+        print("\(washer.name) 预计 \(end) 结束")
+    }
+}
+```
+
+`fetchWasherStatus` 会分页去重，`allDevices` 包含全部设备，`availableDevices` 只包含空闲机。门店总数和空闲数由同一份列表计算。`workStatus` 的已知值为 10（空闲）、20（使用中）、40（停用）。使用中的设备可能返回 `expectedEndTime`（门店当地时间 HH:mm）和 `remainingTimeText`（如“35秒”）。两者都是查询时的快照，缺失时为 `nil`。预计时间到达后请刷新设备状态以确认是否空闲。
+
+只需要空闲名单时，调用 `fetchInventory(shopID:)` 即可。该方法只查询设备，不请求附近门店，也不需要坐标。可选的 `shopName` 仅用于展示，默认是空字符串。设备接口只返回空闲名单，空闲数请读取 `availableDevices.count`。`shop.machineCount`、`shop.distance`、`shop.freeMachine` 和 `allDevices` 均为 `nil`。
 
 ```swift
 let service = LaundryDeviceService()
@@ -36,7 +49,7 @@ let inventory = try await service.fetchInventory(shopID: savedID)
 
 取得门店后，用 `fetchInventory(for:)` 获取设备总数与名单。南区、北区依次排列，各区内按楼栋和机号自然排序。`南5-1` 和 `南楼5-3` 会排在同一栋，设备名称沿用胖乖返回的原文。
 
-`inventory.shop.machineCount` 是门店报告的设备总数，`inventory.availableDevices` 是实际查到的空闲设备。`inventory.allDevices` 只在空闲名单已覆盖门店设备总数时有值，否则为 `nil`。已验证的设备接口只提供空闲明细，门店统计与名单分开查询，设备状态变化时数字可能不同。
+`inventory.shop.machineCount` 是门店报告的设备总数，`inventory.availableDevices` 是实际查到的空闲设备。`inventory.allDevices` 只在空闲名单已覆盖门店设备总数时有值，否则为 `nil`。此方法只查询空闲明细，门店统计与名单分开查询，设备状态变化时数字可能不同。
 
 ## 使用中订单与剩余时间
 
