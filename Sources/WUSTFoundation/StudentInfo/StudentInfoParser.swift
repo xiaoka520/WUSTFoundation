@@ -18,7 +18,7 @@ public struct StudentInfoParser {
         let document = try SwiftSoup.parse(html)
 
         guard let table = try document.getElementById("xjkpTable") else {
-            throw StudentInfoParserError.tableNotFound
+            throw ParsingDiagnostics.failure(StudentInfoParserError.tableNotFound, "missing table=xjkpTable")
         }
 
         return table
@@ -39,14 +39,14 @@ public struct StudentInfoParser {
         )
 
         guard text.hasPrefix(label) else {
-            throw StudentInfoParserError.fieldNotFound(label)
+            throw ParsingDiagnostics.failure(StudentInfoParserError.fieldNotFound(label), "field=\(label) row=\(row) column=\(column) labelMismatch")
         }
 
         let value = String(text.dropFirst(label.count))
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !value.isEmpty else {
-            throw StudentInfoParserError.fieldNotFound(label)
+            throw ParsingDiagnostics.failure(StudentInfoParserError.fieldNotFound(label), "field=\(label) row=\(row) column=\(column) emptyValue")
         }
 
         return value
@@ -81,7 +81,7 @@ public struct StudentInfoParser {
     ) throws -> String {
         let selector = "tbody > tr:nth-child(\(row)) > td:nth-child(\(column))"
         guard let cell = try table.select(selector).first() else {
-            throw StudentInfoParserError.fieldNotFound(fieldName)
+            throw ParsingDiagnostics.failure(StudentInfoParserError.fieldNotFound(fieldName), "field=\(fieldName) row=\(row) column=\(column) missingCell")
         }
 
         let text = try cell.text()
