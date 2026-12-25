@@ -28,6 +28,7 @@ struct AuthenticationCoordinator {
         /// Attempts to submit an OTP for this challenge (bounded).
         var otpAttempts = 0
         var schoolLogin: SchoolLoginContinuation? = nil
+        var loginUserAgent: String = AuthServerRequestHeaders.userAgent
     }
 
     struct PasswordPreparation: Sendable {
@@ -272,7 +273,8 @@ extension WUSTLoginClient {
         let outcome = try await credential(destination.serviceURL, candidate)
         try checkActive(expectedVersion)
         retained = true
-        return try await finishCredentialLogin(outcome, using: candidate, schoolLogin: destination == .teaching ? nil : credential)
+        return try await finishCredentialLogin(outcome, using: candidate, schoolLogin: destination == .teaching ? nil : credential,
+                                               loginUserAgent: identity.userAgent)
     }
 
     private func performAuthServerLogin(password: String, maxSliderAttempts: Int, destination: SchoolLoginDestination,
@@ -317,23 +319,25 @@ extension WUSTLoginClient {
     }
 
     func finishCredentialLogin(_ outcome: AuthServerPasswordOutcome, using session: URLSession,
-                               schoolLogin: SchoolLoginContinuation?) async throws -> WUSTLoginResult {
+                               schoolLogin: SchoolLoginContinuation?,
+                               loginUserAgent: String = AuthServerRequestHeaders.userAgent) async throws -> WUSTLoginResult {
         defer {
             if authentication.pendingReAuth?.session !== session { session.invalidateAndCancel() }
         }
         if case .reAuthRequired(let challenge) = outcome {
-            return try await continueWithReAuth(challenge, using: session, schoolLogin: schoolLogin)
+            return try await continueWithReAuth(challenge, using: session, schoolLogin: schoolLogin, loginUserAgent: loginUserAgent)
         }
-        return try await completeSchoolLogin(using: session, schoolLogin: schoolLogin)
+        return try await completeSchoolLogin(using: session, schoolLogin: schoolLogin, loginUserAgent: loginUserAgent)
     }
 
     func continueWithReAuth(
         _ challenge: AuthServerReAuthChallenge,
         using session: URLSession,
-        schoolLogin: SchoolLoginContinuation? = nil
+        schoolLogin: SchoolLoginContinuation? = nil,
+        loginUserAgent: String = AuthServerRequestHeaders.userAgent
     ) async throws -> WUSTLoginResult {
         let pending = AuthenticationCoordinator.PendingReAuth(id: UUID(), session: session, challenge: challenge,
-                                                               schoolLogin: schoolLogin)
+                                                               schoolLogin: schoolLogin, loginUserAgent: loginUserAgent)
         authentication.pendingReAuth = pending
         authentication.automaticReAuthFailure = nil
         guard challenge.availableMethods.contains(.otp) else {
@@ -469,7 +473,8 @@ extension WUSTLoginClient {
         case .rejected:
             throw AuthServerReAuthError.rejected(.invalidCode)
         case .verified:
-            return try await completeSchoolLogin(using: pending.session, requiringPendingReAuthID: id, schoolLogin: pending.schoolLogin)
+            return try await completeSchoolLogin(using: pending.session, requiringPendingReAuthID: id, schoolLogin: pending.schoolLogin,
+                                                 loginUserAgent: pending.loginUserAgent)
         }
     }
 

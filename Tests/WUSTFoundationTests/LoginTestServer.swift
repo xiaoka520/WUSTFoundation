@@ -14,6 +14,7 @@ final class LoginTestServer: @unchecked Sendable {
         var blankPageStatus = 200
         var blankPageRedirect = false
         var teachingCASStatus: Int?
+        var serviceLanding: URL?
         var delay: TimeInterval = 0
         var studentID = "test-account"
         var academicTermIDs = ["2027-2028-1", "2026-2027-2", "2026-2027-1", "2025-2026-2", "2025-2026-1"]
@@ -50,7 +51,10 @@ final class LoginTestServer: @unchecked Sendable {
             status = scenario.courseDirectoryStatus
             text = "暂无课程"
         case ("auth.wust.edu.cn", "/authserver/login"):
-            if let casStatus = scenario.teachingCASStatus,
+            if let landing = scenario.serviceLanding {
+                finalURL = landing
+                text = "service"
+            } else if let casStatus = scenario.teachingCASStatus,
                url.query?.contains("bkjx.wust.edu.cn") == true {
                 finalURL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
                 status = casStatus
