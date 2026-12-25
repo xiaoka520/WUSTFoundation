@@ -284,7 +284,7 @@ public struct UJingDiscovery: Sendable {
         }
     }
 
-    private typealias Object = [String: Any]
+    typealias Object = [String: Any]
 
     private func number(_ value: Any?) -> Double? {
         if let text = value as? String { return Double(text) }
@@ -292,7 +292,7 @@ public struct UJingDiscovery: Sendable {
         return numeric.doubleValue
     }
 
-    private func integer(_ value: Any?) -> Int? {
+    func integer(_ value: Any?) -> Int? {
         number(value).flatMap(Int.init(exactly:))
     }
 
@@ -303,9 +303,9 @@ public struct UJingDiscovery: Sendable {
         return (idle, total)
     }
 
-    private func request(_ path: String, query: [String: String] = [:], credential: UJingCredential? = nil,
-                         body: [String: String]? = nil) async throws -> Object {
-        let endpoint = path.hasPrefix("orders/") && path.hasSuffix("/detail") ? "orders/{id}/detail" : path
+    func request(_ path: String, query: [String: String] = [:], credential: UJingCredential? = nil,
+                         body: Object? = nil) async throws -> Object {
+        let endpoint = path.hasSuffix("/detail") ? "orders/{id}/detail" : (path.hasSuffix("/lastPayStatus") ? "app/payment/{id}/lastPayStatus" : path)
         var parts = URLComponents(string: "https://phoenix.ujing.online/api/v1/" + path)!
         if !query.isEmpty { parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
         guard let url = parts.url else { throw UJingError.invalidInput }
@@ -319,7 +319,7 @@ public struct UJingDiscovery: Sendable {
         if let credential { request.setValue("Bearer " + credential.token, forHTTPHeaderField: "Authorization") }
         if let body {
             request.httpMethod = "POST"
-            request.httpBody = try JSONEncoder().encode(body)
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let (bytes, response) = try await session.data(for: request, delegate: NoRedirect())
@@ -406,18 +406,18 @@ extension UJingDiscovery {
         return try orderSnapshot(detail)
     }
 
-    private func orderDetail(id: String, credential: UJingCredential) async throws -> Object {
+    func orderDetail(id: String, credential: UJingCredential, includePrice: Bool = false) async throws -> Object {
         guard !id.isEmpty, id.utf8.allSatisfy({
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
         }) else { throw UJingError.invalidInput }
-        let response = try await request("orders/\(id)/detail", credential: credential)
+        let response = try await request("orders/\(id)/detail", query: includePrice ? ["additional": "price"] : [:], credential: credential)
         guard let detail = response["data"] as? Object, orderField(detail["orderId"]) == id else {
             throw UJingError.invalidResponse
         }
         return detail
     }
 
-    private func orderField(_ value: Any?) -> String? {
+    func orderField(_ value: Any?) -> String? {
         if let text = value as? String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed

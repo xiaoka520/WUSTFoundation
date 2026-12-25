@@ -85,3 +85,11 @@ if let order = running.first {
 - UJingOrder.id 是订单 ID。deviceNo 保留服务端机号，deviceID 仅在响应实际提供 deviceId 时透传。该字段的可用性尚未实测。不能用机号、序列号、订单号或分类编号替代设备 ID。
 - status 和 statusRemark 是订单状态。自洁中（30）或运行中（40）且未标记暂停时，用 observedAt 加正数 remainingSeconds 估算结束时间。暂停标志缺失时 isPaused 为 nil。设备暂停、网络延迟或状态变化可能造成偏差，倒计时归零后应重新查订单。
 - 订单不能代表门店全部设备。附近列表仍只提供分类统计。接口和字段参考 [liteU 订单请求](https://github.com/jalenzz/liteU/blob/main/Sources/App/UjingClient.swift)、[倒计时规则](https://github.com/jalenzz/liteU/blob/main/Sources/Shared/Models.swift) 和 [ujing-mini 订单详情示例](https://github.com/baijuqi/ujing-mini/blob/main/docs/U净协议逆向报告.md)。仅用模拟响应测试。
+
+## 扫码下单与支付宝
+
+scanWasher 仅接收小天鹅 Ujing 设备码，按扫码结果查询洗衣模式。核对门店、机号和模式后由用户明确确认一次 createWasherOrder。保留返回的订单号，重新扫码如已有订单则用 existingOrderID 继续，避免重复下单。请求超时先查本人订单。
+
+fetchBill 校验订单关联设备并取服务端应付金额（分）。核对模式及金额后才可由用户明确触发 prepareAlipay。此 GET 有交易副作用，禁止预取或自动重试，不请求免密签约扣款。openCashier 的字符串只传给支付宝 SDK，不写日志、不保存。checkStatus、SDK 回调和回到前台均应查询 isPaymentConfirmed 或重新核对 payFlag。未确认时不要视作已付款。付款后可能仍需在 U 净官方客户端蓝牙启动。
+
+接口依据 [ujing-mini](https://github.com/baijuqi/ujing-mini/blob/main/app/app/src/main/java/online/ujing/mini/net/UjingApi.kt) 与 [campus-daily](https://github.com/JasonBeam/campus-daily/blob/main/Packages/Core/Sources/Core/Laundry/UjingClient.swift)。仅用模拟交易验证，未进行真实支付。
