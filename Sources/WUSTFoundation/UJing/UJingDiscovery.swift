@@ -305,6 +305,7 @@ public struct UJingDiscovery: Sendable {
 
     private func request(_ path: String, query: [String: String] = [:], credential: UJingCredential? = nil,
                          body: [String: String]? = nil) async throws -> Object {
+        let endpoint = path.hasPrefix("orders/") && path.hasSuffix("/detail") ? "orders/{id}/detail" : path
         var parts = URLComponents(string: "https://phoenix.ujing.online/api/v1/" + path)!
         if !query.isEmpty { parts.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
         guard let url = parts.url else { throw UJingError.invalidInput }
@@ -327,13 +328,13 @@ public struct UJingDiscovery: Sendable {
         guard (200..<300).contains(http.statusCode) else { throw UJingError.http(http.statusCode) }
         guard let result = try? JSONSerialization.jsonObject(with: bytes) as? Object,
               let code = integer(result["code"]) else {
-            throw ParsingDiagnostics.failure(UJingError.invalidResponse, "\(path) invalid envelope or code")
+            throw ParsingDiagnostics.failure(UJingError.invalidResponse, "\(endpoint) invalid envelope or code")
         }
         if code == 401 { throw UJingError.loginRequired }
         guard code == 0 || code == 200 else {
-            // The path is a fixed endpoint name. Never include query items, response text or headers.
+            // Log only the endpoint template. Never include query items, response text or headers.
             Logger(subsystem: "WUSTFoundation", category: "UJing")
-                .error("Rejected endpoint=\(path, privacy: .public) code=\(code, privacy: .public)")
+                .error("Rejected endpoint=\(endpoint, privacy: .public) code=\(code, privacy: .public)")
             throw UJingError.rejected(code)
         }
         return result
@@ -345,5 +346,106 @@ public struct UJingDiscovery: Sendable {
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             completionHandler(nil)
         }
+    }
+}
+
+/// A signed-in user's order snapshot. Status describes the order, not the store's inventory.
+public struct UJingOrder: Identifiable, Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let id: String
+    public let storeName: String?
+    public let deviceID: String?
+    public let deviceNo: String?
+    public let deviceTypeName: String?
+    public let status: Int?
+    public let statusRemark: String?
+    public let createdAt: Date?
+    public let isPaused: Bool?
+    public let remainingSeconds: Int?
+    public let observedAt: Date
+
+    /// Estimate for an active self-clean or wash cycle only.
+    public var estimatedEndTime: Date? {
+        guard status == 30 || status == 40, isPaused != true,
+              let remainingSeconds, remainingSeconds > 0 else { return nil }
+        return observedAt.addingTimeInterval(TimeInterval(remainingSeconds))
+    }
+
+    public var description: String { "UJingOrder(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+extension UJingDiscovery {
+    /// Requests the current account's running list, then refreshes each order from its detail endpoint.
+    public func fetchRunningOrders(credential: UJingCredential) async throws -> [UJingOrder] {
+        let response = try await request("orders/running", credential: credential)
+        guard let rows = response["data"] as? [Object] else { throw UJingError.invalidResponse }
+        var orders: [UJingOrder] = []
+        var seen = Set<String>()
+        for row in rows {
+            try Task.checkCancellation()
+            guard let id = orderField(row["orderId"]) else { throw UJingError.invalidResponse }
+            guard seen.insert(id).inserted else { continue }
+            let detail = try await orderDetail(id: id, credential: credential)
+            orders.append(try orderSnapshot(detail, summary: row))
+        }
+        return orders
+    }
+
+    /// One server page, starting at 1. The server may repeat records across pages.
+    public func fetchHistoryOrders(credential: UJingCredential, page: Int = 1, size: Int = 10) async throws -> [UJingOrder] {
+        guard page > 0, size > 0 else { throw UJingError.invalidInput }
+        let response = try await request("orders/history", query: ["page": String(page), "size": String(size)],
+                                         credential: credential)
+        guard let rows = response["data"] as? [Object] else { throw UJingError.invalidResponse }
+        return try rows.map { try orderSnapshot($0) }
+    }
+
+    /// Refresh a previously returned order without fetching the whole list.
+    public func fetchOrderDetail(orderID: String, credential: UJingCredential) async throws -> UJingOrder {
+        let detail = try await orderDetail(id: orderID, credential: credential)
+        return try orderSnapshot(detail)
+    }
+
+    private func orderDetail(id: String, credential: UJingCredential) async throws -> Object {
+        guard !id.isEmpty, id.utf8.allSatisfy({
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        }) else { throw UJingError.invalidInput }
+        let response = try await request("orders/\(id)/detail", credential: credential)
+        guard let detail = response["data"] as? Object, orderField(detail["orderId"]) == id else {
+            throw UJingError.invalidResponse
+        }
+        return detail
+    }
+
+    private func orderField(_ value: Any?) -> String? {
+        if let text = value as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let id = UInt64(number.stringValue) else { return nil }
+        return String(id)
+    }
+
+    private func orderSnapshot(_ row: Object, summary: Object = [:]) throws -> UJingOrder {
+        guard let id = orderField(row["orderId"]) else { throw UJingError.invalidResponse }
+        func field(_ key: String) -> String? { orderField(row[key]) ?? orderField(summary[key]) }
+        let created = field("createAt").flatMap { text in
+            (try? Date(text, strategy: .iso8601)) ??
+                (try? Date(text, strategy: .iso8601.time(includingFractionalSeconds: true)))
+        }
+        var paused: Bool?
+        if let flag = row["isPauseStatus"] ?? summary["isPauseStatus"], !(flag is NSNull) {
+            if let value = flag as? Bool { paused = value }
+            else if let value = integer(flag) { paused = value != 0 }
+            else if let text = flag as? String, let value = Bool(text.lowercased()) { paused = value }
+            else { throw UJingError.invalidResponse }
+        }
+        return UJingOrder(id: id, storeName: field("storeName"), deviceID: field("deviceId"),
+                          deviceNo: field("deviceNo"), deviceTypeName: field("deviceTypeName"),
+                          status: integer(row["status"]), statusRemark: orderField(row["statusRemark"]),
+                          createdAt: created, isPaused: paused,
+                          remainingSeconds: integer(row["remainTime"]).flatMap { $0 >= 0 ? $0 : nil },
+                          observedAt: Date())
     }
 }

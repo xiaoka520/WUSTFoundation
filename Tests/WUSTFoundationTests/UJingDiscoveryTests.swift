@@ -144,6 +144,35 @@ private func ujingService() -> UJingDiscovery {
     #expect(rejected.continuation == .failed(.rejected(1614)))
 }
 
+@Test func ujingOrdersRefreshRunningSnapshots() async throws {
+    let orders = try await ujingService().fetchRunningOrders(credential: UJingCredential(token: "demo"))
+    #expect(orders.map(\.id) == ["9007199254740993", "2"])
+    let active = try #require(orders.first)
+    #expect(active.deviceNo == "007" && active.deviceID == nil)
+    #expect(active.status == 40 && active.remainingSeconds == 125)
+    #expect(active.estimatedEndTime == active.observedAt.addingTimeInterval(125))
+    #expect(orders.last?.isPaused == true && orders.last?.estimatedEndTime == nil)
+}
+
+@Test func ujingOrdersHistoryAndDetailValidation() async throws {
+    let service = ujingService()
+    let token = try UJingCredential(token: "demo")
+    let history = try await service.fetchHistoryOrders(credential: token, page: 2)
+    let item = try #require(history.first)
+    #expect(item.deviceNo == "8" && item.deviceID == "sample-id")
+    #expect(item.createdAt != nil && item.statusRemark == "订单完成")
+    #expect(item.estimatedEndTime == nil)
+    await #expect(throws: UJingError.invalidResponse) {
+        try await service.fetchOrderDetail(orderID: item.id, credential: token)
+    }
+    await #expect(throws: UJingError.invalidInput) {
+        try await service.fetchOrderDetail(orderID: "../history", credential: token)
+    }
+    await #expect(throws: UJingError.loginRequired) {
+        try await service.fetchRunningOrders(credential: UJingCredential(token: "expired"))
+    }
+}
+
 private final class UJingProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -155,7 +184,27 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
         let auth = request.value(forHTTPHeaderField: "Authorization")
         #expect(url.host == "phoenix.ujing.online")
         let json: String
+        if url.path.hasPrefix("/api/v1/orders/") {
+            #expect(request.httpMethod == "GET")
+            #expect(auth == "Bearer demo" || auth == "Bearer expired")
+        }
         switch url.path {
+        case "/api/v1/orders/running" where auth == "Bearer expired":
+            json = #"{"code":401}"#
+        case "/api/v1/orders/running":
+            json = #"{"code":0,"data":[{"orderId":9007199254740993,"deviceNo":"007"},{"orderId":"2"}]}"#
+        case "/api/v1/orders/9007199254740993/detail":
+            json = #"{"code":0,"data":{"orderId":"9007199254740993","status":"40","remainTime":"125","isPauseStatus":0}}"#
+        case "/api/v1/orders/2/detail":
+            json = #"{"code":0,"data":{"orderId":2,"status":30,"remainTime":12,"isPauseStatus":true}}"#
+        case "/api/v1/orders/history":
+            #expect(query == ["page":"2","size":"10"])
+            json = """
+            {"code":0,"data":[{"orderId":3,"deviceNo":8,"deviceId":"sample-id","status":50,
+             "statusRemark":"订单完成","remainTime":50,"createAt":"2026-09-22T10:05:51Z"}]}
+            """
+        case "/api/v1/orders/3/detail":
+            json = #"{"code":0,"data":{"orderId":4}}"#
         case "/api/v1/captcha":
             #expect(auth == nil)
             #expect(query == ["mobile": "10000000000", "type": "1"])
