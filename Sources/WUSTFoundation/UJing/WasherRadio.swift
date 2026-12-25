@@ -32,7 +32,7 @@ private extension WasherField {
                 pending = continuation
                 self.step = step
                 timer = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                    do { try await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000) } catch { return }
                     self?.fail(step == .scan ? .notFound : .connection)
                 }
                 start()
@@ -140,7 +140,7 @@ private extension WasherField {
         peripheral = device
         timer?.cancel()
         timer = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
             guard let self, step == .scan else { return }
             self.central?.stopScan()
             finish()

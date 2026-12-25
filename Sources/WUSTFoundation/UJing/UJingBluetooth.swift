@@ -157,11 +157,11 @@ extension UJingDiscovery {
         do {
             if let order = command.order { try await link.write(order, to: .order) }
             for (i, packet) in command.packets.enumerated() {
-                if i > 0 { try await Task.sleep(for: .seconds(1)) }
+                if i > 0 { try await Task.sleep(nanoseconds: 1_000_000_000) }
                 try Task.checkCancellation()
                 try await link.write(packet, to: target.module == .nordic ? .mode : .outgoing)
             }
-            try await Task.sleep(for: .seconds(2))
+            try await Task.sleep(nanoseconds: 2_000_000_000)
             if target.module == .nordic {
                 try await finishNordic(snapshot, washer.deviceID, credential)
             }
