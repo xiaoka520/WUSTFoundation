@@ -6,11 +6,12 @@ import WUSTFoundation
 struct WUSTLaundryDemo {
     static func main() async {
         do {
-            log("胖乖生活演示。输入 1 查询洗衣机，2 测试登录，3 查询使用中洗衣机剩余时间，4 扫码设备及启动准备，0 退出。")
+            log("洗衣演示。胖乖：输入 1 查询洗衣机，2 测试登录，3 查询使用中洗衣机剩余时间，4 扫码设备及启动准备。U 净：5 查询附近洗衣房，0 退出。")
             switch readInput() {
             case "1": try await showDevices()
             case "2": try await testLogin()
             case "3": try await showRunningWashers()
+            case "5": try await showUJingStores()
             case "4":
                 guard let credential = try LaundryDemoCredentialStore().load() else {
                     log("暂无已保存的胖乖登录，请先运行菜单 2 完成登录。")
@@ -19,6 +20,8 @@ struct WUSTLaundryDemo {
                 try await LaundryDeviceStartDemo.run(credential: credential)
             default: return
             }
+        } catch let error as UJingError {
+            log(error.localizedDescription)
         } catch let error as LaundryPaymentPreparationError {
             log("该订单绑定支付方式编号：\(error.binding.method.rawValue)。")
             do { try LaundryDeviceStartDemo.saveBinding(error.binding) }
@@ -37,6 +40,62 @@ struct WUSTLaundryDemo {
             log("钥匙串操作失败（\(status)）。")
         } catch {
             log("测试未完成（\(type(of: error))）。")
+        }
+    }
+
+    private static func showUJingStores() async throws {
+        let service = UJingDiscovery()
+        log("回车查询黄家湖，或输入纬度,经度（例如 30.439405,114.268024）：")
+        guard let input = readInput() else { return }
+        let point = input.isEmpty ? ["30.439405", "114.268024"] : input.components(separatedBy: ",")
+        guard point.count == 2, let lat = Double(point[0].trimmingCharacters(in: .whitespaces)),
+              let lon = Double(point[1].trimmingCharacters(in: .whitespaces)),
+              (-90...90).contains(lat), (-180...180).contains(lon) else { throw UJingError.invalidInput }
+        log("输入门店关键词，回车查全部：")
+        guard let keyword = readInput() else { return }
+        log("输入 U 净手机号并回车发送登录短信，或输入 t 使用已有令牌，直接回车退出：")
+        guard let phone = readInput(), !phone.isEmpty else { return }
+        let credential: UJingCredential
+        if phone == "t" {
+            var buffer = [CChar](repeating: 0, count: 4096)
+            credential = try buffer.withUnsafeMutableBufferPointer { bytes in
+                guard let address = bytes.baseAddress else { throw UJingError.invalidInput }
+                defer { _ = memset(address, 0, bytes.count) }
+                guard readpassphrase("U 净令牌（不含 Bearer）：", address, bytes.count, RPP_REQUIRE_TTY) != nil
+                else { throw UJingError.invalidInput }
+                return try UJingCredential(token: String(cString: address))
+            }
+        } else {
+            try await service.sendSMSCode(to: phone)
+            guard let code = readSMSCode(), !code.isEmpty else { return }
+            credential = try await service.login(mobile: phone, code: code)
+        }
+        var page = 1
+        while true {
+            let stores = try await service.fetchNearbyStores(credential: credential, latitude: lat,
+                                                             longitude: lon, page: page, keyword: keyword)
+            log("附近 2 公里 · 第 \(page) 页 · 空闲/总数")
+            if stores.isEmpty { log("本页没有匹配的洗衣房。") }
+            for (index, store) in stores.enumerated() {
+                let distance = store.distanceMeters.map { String(format: " %.0f 米", $0) } ?? ""
+                log("\(index + 1). \(store.name)\(distance)  \(store.idleWashers)/\(store.totalWashers)")
+            }
+            log("输入序号查看机型，n 下一页，p 上一页，r 刷新，回车退出：")
+            guard let choice = readInput(), !choice.isEmpty else { return }
+            if choice == "n" { page += 1; continue }
+            if choice == "p" { page = max(1, page - 1); continue }
+            if choice == "r" { continue }
+            guard let index = Int(choice), index > 0, index <= stores.count else { log("序号无效。"); continue }
+            let store = stores[index - 1]
+            let groups = try await service.fetchMachineGroups(storeID: store.id, credential: credential)
+            log("\(store.name) · 按机型统计")
+            if groups.isEmpty { log("暂无机型数据。") }
+            for group in groups {
+                let wait = group.waitMinutes.map { "，预计等待 \($0) 分钟" } ?? ""
+                log("\(group.name)  \(group.idle)/\(group.total)\(wait)")
+            }
+            log("回车返回列表，输入 q 退出。")
+            guard readInput() == "" else { return }
         }
     }
 

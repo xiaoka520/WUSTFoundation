@@ -1,0 +1,24 @@
+# U 净附近洗衣房
+
+在包根目录用完整 Xcode 工具链运行 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift run WUSTLaundryDemo`，选择 5。坐标留空时采用武汉科技大学黄家湖校区的查询中心，其他位置按纬度、经度顺序输入。可选填店名关键词。
+
+输入手机号并回车会请求发送登录短信。也可输入 `t` 并在终端隐藏输入已有的 U 净令牌。Demo 仅在本次查询过程中使用凭据。请勿把令牌写进源码或日志。
+
+```swift
+let service = UJingDiscovery()
+let credential = try UJingCredential(token: token)
+let stores = try await service.fetchNearbyStores(credential: credential)
+if let store = stores.first {
+    let groups = try await service.fetchMachineGroups(storeID: store.id, credential: credential)
+    for group in groups {
+        print(group.name, group.idle, group.total)
+    }
+}
+```
+
+- 门店查询默认半径 2000 米，每页请求 50 家。传入 latitude、longitude、radiusMeters、page 和 keyword 可自定义查询。经纬度由调用方提供，库不申请定位权限。
+- 门店按响应顺序返回，同页按 ID 去重，汇总 storeInfo 中 category 为 1 的洗衣机。无洗衣机统计的门店会被过滤，因此本页条数不能用于判断是否还有下一页。
+- 选店后请求 devices/reserve，返回各机型的空闲数、总数和正数等待分钟数，可能包含烘干机等其他设备。两次请求的统计时间可能不同。没有逐台机号或单机剩余时间。
+- 未登录实测返回 401。已登录响应按公开实现和本地模拟数据适配，仍需真实账号核验。
+
+接口参考 [ujing-mini](https://github.com/baijuqi/ujing-mini)、[liteU 查询实现](https://github.com/jalenzz/liteU/blob/main/Sources/App/UjingClient.swift) 和 [SchedR 门店查询](https://github.com/LZXQ7/SchedR/blob/main/app/src/main/java/com/schedule/rachelding/data/ujing/UJingApi.kt)。
