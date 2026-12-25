@@ -326,7 +326,16 @@ public struct UJingDiscovery: Sendable {
         guard let http = response as? HTTPURLResponse else { throw UJingError.invalidResponse }
         if http.statusCode == 401 { throw UJingError.loginRequired }
         guard (200..<300).contains(http.statusCode) else { throw UJingError.http(http.statusCode) }
-        guard let result = try? JSONSerialization.jsonObject(with: bytes) as? Object,
+        let json = try? JSONSerialization.jsonObject(with: bytes)
+        // Some BLE endpoints return an unwrapped object or an array of packages.
+        if path.hasPrefix("ble/") {
+            if let array = json as? [Object], path == "ble/command/acquire" { return ["data": array] }
+            if let object = json as? Object, object["code"] == nil, object["data"] == nil,
+               object["command"] != nil || object["errorCode"] != nil || object["deviceStatus"] != nil {
+                return ["data": object]
+            }
+        }
+        guard let result = json as? Object,
               let code = integer(result["code"]) else {
             throw ParsingDiagnostics.failure(UJingError.invalidResponse, "\(endpoint) invalid envelope or code")
         }

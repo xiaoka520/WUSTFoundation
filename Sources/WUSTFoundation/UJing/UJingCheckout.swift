@@ -17,6 +17,8 @@ public struct UJingWasher: Sendable {
     public let canOrder: Bool
     public let reason: String?
     public let existingOrderID: String?
+    let bluetooth: WasherTarget?
+    public var supportsBluetoothStart: Bool { bluetooth != nil }
 }
 
 public struct UJingBill: Sendable {
@@ -81,7 +83,8 @@ extension UJingDiscovery {
         let existing = orderField(result["orderId"]).flatMap { $0 == "0" ? nil : $0 }
         return UJingWasher(deviceID: id, deviceNo: no, storeID: storeID, storeName: name, deviceTypeID: type,
                            programs: programs, canOrder: flag(result["createOrderEnabled"]) && existing == nil,
-                           reason: result["reason"] as? String, existingOrderID: existing)
+                           reason: result["reason"] as? String, existingOrderID: existing,
+                           bluetooth: WasherTarget(scan: result, program: data, api: self))
     }
 
     private func flag(_ value: Any?) -> Bool {

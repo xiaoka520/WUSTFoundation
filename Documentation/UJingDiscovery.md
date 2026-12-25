@@ -93,3 +93,11 @@ scanWasher 仅接收小天鹅 Ujing 设备码，按扫码结果查询洗衣模�
 fetchBill 校验订单关联设备并取服务端应付金额（分）。核对模式及金额后才可由用户明确触发 prepareAlipay。此 GET 有交易副作用，禁止预取或自动重试，不请求免密签约扣款。openCashier 的字符串只传给支付宝 SDK，不写日志、不保存。checkStatus、SDK 回调和回到前台均应查询 isPaymentConfirmed 或重新核对 payFlag。未确认时不要视作已付款。付款后可能仍需在 U 净官方客户端蓝牙启动。
 
 接口依据 [ujing-mini](https://github.com/baijuqi/ujing-mini/blob/main/app/app/src/main/java/online/ujing/mini/net/UjingApi.kt) 与 [campus-daily](https://github.com/JasonBeam/campus-daily/blob/main/Packages/Core/Sources/Core/Laundry/UjingClient.swift)。仅用模拟交易验证，未进行真实支付。
+
+## 蓝牙启动
+
+iOS 宿主需要配置 NSBluetoothAlwaysUsageDescription。扫码后先检查 washer.supportsBluetoothStart，付款成功且用户在机器旁明确确认后，调用 `try await service.startBluetoothWasher(washer, orderID: id, credential: credential)`。没有自动启动或自动重试。订单必须属于该设备且 payFlag 为 1、status 为 20。在写入前后取消或断线时，请重新查询订单并看机身状态。
+
+- Nordic（1）读取设备特征，向 U 净请求本次订单的启动指令，再回报状态。Cypress（5）接收并确认设备数据包，上报后只转发服务端返回的启动包。参考 [NordicWasher](https://github.com/baijuqi/ujing-mini/blob/main/app/app/src/main/java/online/ujing/mini/ble/NordicWasher.kt) 和 [CypressWasher](https://github.com/baijuqi/ujing-mini/blob/main/app/app/src/main/java/online/ujing/mini/ble/CypressWasher.kt)。
+- 扫描仅匹配厂商或服务广播中包含完整地址的设备（正序或倒序），随后发现指定模块的 GATT 服务。不使用地址尾号、名称或信号强度替代。匹配策略尚未在真实设备上验证，若设备不广播完整地址将无法连接。广播匹配本身不提供身份认证。
+- 只在订单回查确认后返回结果。21、22、24 表示启动过渡状态，30 为自洁，40 为运行。uncertain 表示结果未确认，应先核对状态。没有将蓝牙写入成功视为机器已经运转。
