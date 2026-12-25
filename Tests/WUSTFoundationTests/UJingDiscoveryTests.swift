@@ -83,6 +83,45 @@ private func ujingService() -> UJingDiscovery {
     }
 }
 
+@Test func ujingStoreStatisticsAndReserve1614StayIndependent() async throws {
+    let service = ujingService()
+    let credential = try UJingCredential(token: "demo")
+    await #expect(throws: UJingError.rejected(1614)) {
+        try await service.fetchMachineGroups(storeID: "stats", credential: credential)
+    }
+    let groups = try await service.fetchStoreMachineGroups(storeID: "stats", credential: credential)
+    #expect(groups.map(\.idle) == [1])
+    #expect(groups.map(\.total) == [2])
+    #expect(groups.first?.waitMinutes == nil)
+    await #expect(throws: UJingError.rejected(1614)) {
+        try await service.fetchStoreMachineGroups(storeID: "denied", credential: credential)
+    }
+}
+
+@Test func ujingStorePageLooksBeyondFilteredAndOverlappingRows() async throws {
+    let service = ujingService()
+    let credential = try UJingCredential(token: "demo")
+    let first = try await service.fetchNearbyStorePage(credential: credential, keyword: "pages")
+    #expect(first.rawCount == 3)
+    #expect(first.stores.map(\.id) == ["a"])
+    #expect(first.nextPage == 3)
+    let last = try await service.fetchNearbyStorePage(credential: credential, page: 3, keyword: "pages",
+                                                      excludingStoreIDs: ["a"])
+    #expect(last.stores.map(\.id) == ["b"])
+    #expect(last.continuation == .end)
+}
+
+@Test func ujingStorePageAvoidsRepeatsAndPreservesProbeFailure() async throws {
+    let service = ujingService()
+    let credential = try UJingCredential(token: "demo")
+    let repeated = try await service.fetchNearbyStorePage(credential: credential, keyword: "repeat")
+    #expect(repeated.nextPage == nil)
+    #expect(repeated.continuation == .unknown)
+    let rejected = try await service.fetchNearbyStorePage(credential: credential, keyword: "fail")
+    #expect(rejected.stores.map(\.id) == ["a"])
+    #expect(rejected.continuation == .failed(.rejected(1614)))
+}
+
 private final class UJingProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -107,6 +146,27 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
             json = #"{"code":0,"data":{"token":"\#(mobileID)","isTempToken":false}}"#
         case "/api/v1/stores/near" where auth == "Bearer expired":
             json = #"{"code":401}"#
+        case "/api/v1/stores/near" where ["pages", "repeat", "fail"].contains(query["keyword"] ?? ""):
+            #expect(auth == "Bearer demo")
+            #expect(query["size"] == "50")
+            let a = #"{"id":"a","name":"A","storeInfo":[{"category":1,"access":1,"num":2}]}"#
+            let b = #"{"id":"b","name":"B","storeInfo":[{"category":1,"access":0,"num":2}]}"#
+            let dryer = #"{"id":"d","storeInfo":[{"category":2,"access":1,"num":1}]}"#
+            switch (query["keyword"], query["page"]) {
+            case (_, "1"), ("repeat", "2"):
+                json = #"{"code":0,"data":{"storeList":[\#(a),\#(a),\#(dryer)]}}"#
+            case ("pages", "2"):
+                json = #"{"code":0,"data":{"storeList":[\#(dryer)]}}"#
+            case ("pages", "3"):
+                json = #"{"code":0,"data":{"storeList":[\#(a),\#(b)]}}"#
+            case ("pages", "4"):
+                json = #"{"code":0,"data":{"storeList":[]}}"#
+            case ("fail", "2"):
+                json = #"{"code":1614}"#
+            default:
+                Issue.record("Unexpected page request")
+                json = #"{"code":400}"#
+            }
         case "/api/v1/stores/near":
             let mobileID = request.value(forHTTPHeaderField: "x-mobile-id") ?? ""
             #expect(auth == (query["page"] == "2" ? "Bearer demo" : "Bearer " + mobileID))
@@ -130,7 +190,11 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
         case "/api/v1/app/washer/store/info":
             #expect(auth == "Bearer demo")
             #expect(request.httpMethod == "GET")
-            if query["storeId"] == "bad" {
+            if query["storeId"] == "stats" {
+                json = #"{"code":0,"data":{"deviceTags":[{"deviceTypeName":"滚筒","idleNum":1,"totalNum":2}]}}"#
+            } else if query["storeId"] == "denied" {
+                json = #"{"code":1614}"#
+            } else if query["storeId"] == "bad" {
                 json = #"{"code":0,"data":{"deviceTags":[{"idleNum":4,"totalNum":3}]}}"#
             } else {
                 #expect(query == ["storeId": "room-01"])
@@ -146,7 +210,9 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
             #expect(request.value(forHTTPHeaderField: "x-app-code") == "ZA")
             let mobileID = request.value(forHTTPHeaderField: "x-mobile-id") ?? ""
             #expect(auth == (query["storeId"] == "42" ? "Bearer " + mobileID : "Bearer demo"))
-            if query["storeId"] == "expired" {
+            if query["storeId"] == "stats" {
+                json = #"{"code":1614}"#
+            } else if query["storeId"] == "expired" {
                 json = #"{"code":401}"#
             } else if query["storeId"] == "rejected" {
                 json = #"{"code":1603}"#

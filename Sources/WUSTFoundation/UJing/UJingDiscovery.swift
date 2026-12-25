@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 public enum UJingError: Error, LocalizedError, Equatable {
     case invalidInput, loginRequired, verificationRequired, invalidResponse
@@ -22,6 +23,29 @@ public struct UJingStore: Identifiable, Sendable, Equatable {
     public let distanceMeters: Double?
     public let idleWashers: Int
     public let totalWashers: Int
+}
+
+public struct UJingStorePage: Sendable, Equatable {
+    public enum Continuation: Sendable, Equatable {
+        /// A later page contained a previously unseen washer store.
+        case available(page: Int)
+        case end
+        /// No new store within the bounded lookahead, or a repeated server page.
+        case unknown
+        /// Only the speculative request failed. The current stores are still usable.
+        case failed(UJingError)
+        case networkFailure(URLError.Code)
+    }
+
+    public let page: Int
+    public let rawCount: Int
+    public let stores: [UJingStore]
+    public let continuation: Continuation
+
+    public var nextPage: Int? {
+        if case .available(let page) = continuation { return page }
+        return nil
+    }
 }
 
 /// A device type at a store, not an individual machine.
@@ -94,6 +118,63 @@ public struct UJingDiscovery: Sendable {
         credential: UJingCredential, latitude: Double = 30.439405, longitude: Double = 114.268024,
         radiusMeters: Int = 2000, page: Int = 1, keyword: String = ""
     ) async throws -> [UJingStore] {
+        try await nearbyPage(credential: credential, latitude: latitude, longitude: longitude,
+                             radiusMeters: radiusMeters, page: page, keyword: keyword).stores
+    }
+
+    /// Checks up to three following pages. Pass only IDs from earlier pages of this same search.
+    public func fetchNearbyStorePage(
+        credential: UJingCredential, latitude: Double = 30.439405, longitude: Double = 114.268024,
+        radiusMeters: Int = 2000, page: Int = 1, keyword: String = "", excludingStoreIDs: Set<String> = []
+    ) async throws -> UJingStorePage {
+        func load(_ number: Int) async throws -> RawPage {
+            try Task.checkCancellation()
+            return try await nearbyPage(credential: credential, latitude: latitude, longitude: longitude,
+                                        radiusMeters: radiusMeters, page: number, keyword: keyword)
+        }
+        let current = try await load(page)
+        let stores = current.stores.filter { !excludingStoreIDs.contains($0.id) }
+        func result(_ continuation: UJingStorePage.Continuation) -> UJingStorePage {
+            UJingStorePage(page: page, rawCount: current.count, stores: stores, continuation: continuation)
+        }
+        guard current.count > 0 else { return result(.end) }
+        let seen = excludingStoreIDs.union(stores.map(\.id))
+        var fingerprints = [current.ids]
+        var candidate = page
+        do {
+            for _ in 1...3 {
+                guard candidate < Int.max else { return result(.unknown) }
+                candidate += 1
+                let next = try await load(candidate)
+                if next.count == 0 { return result(.end) }
+                if next.stores.contains(where: { !seen.contains($0.id) }) {
+                    return result(.available(page: candidate))
+                }
+                if !next.ids.isEmpty, fingerprints.contains(next.ids) { return result(.unknown) }
+                fingerprints.append(next.ids)
+            }
+        } catch let error as UJingError {
+            try Task.checkCancellation()
+            return result(.failed(error))
+        } catch let error as URLError where error.code != .cancelled {
+            try Task.checkCancellation()
+            return result(.networkFailure(error.code))
+        }
+        return result(.unknown)
+    }
+
+    private struct RawPage {
+        let count: Int
+        let ids: Set<String>
+        let stores: [UJingStore]
+    }
+
+    private func storeID(_ store: Object) -> String? {
+        (store["id"] as? String) ?? (store["id"] as? Int).map(String.init)
+    }
+
+    private func nearbyPage(credential: UJingCredential, latitude: Double, longitude: Double,
+                            radiusMeters: Int, page: Int, keyword: String) async throws -> RawPage {
         guard (-90...90).contains(latitude), (-180...180).contains(longitude),
               radiusMeters > 0, page > 0 else { throw UJingError.invalidInput }
         // The server spells longitude "lont".
@@ -106,7 +187,7 @@ public struct UJingDiscovery: Sendable {
             throw UJingError.invalidResponse
         }
         var seen = Set<String>()
-        return try stores.compactMap { store in
+        let visible: [UJingStore] = try stores.compactMap { store in
             if store["storeInfo"] == nil || store["storeInfo"] is NSNull { return nil }
             guard let items = store["storeInfo"] as? [Object] else { throw UJingError.invalidResponse }
             var idle = 0, total = 0
@@ -119,7 +200,7 @@ public struct UJingDiscovery: Sendable {
                 total += counts.total
             }
             guard total > 0 else { return nil }
-            let id = (store["id"] as? String) ?? (store["id"] as? Int).map(String.init)
+            let id = storeID(store)
             guard let id, !id.isEmpty, let name = store["name"] as? String, !name.isEmpty else {
                 throw UJingError.invalidResponse
             }
@@ -127,6 +208,7 @@ public struct UJingDiscovery: Sendable {
             let distance = number(store["distance"]).flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
             return UJingStore(id: id, name: name, distanceMeters: distance, idleWashers: idle, totalWashers: total)
         }
+        return RawPage(count: stores.count, ids: Set(stores.compactMap(storeID)), stores: visible)
     }
 
     /// Includes other equipment such as dryers when returned by the store.
@@ -139,18 +221,25 @@ public struct UJingDiscovery: Sendable {
         } catch UJingError.invalidResponse {
             // Use one consistent snapshot. A missing count is not evidence of zero availability.
             try Task.checkCancellation()
-            let info = try await request("app/washer/store/info", query: query, credential: credential)
-            guard let data = info["data"] as? Object, let tags = data["deviceTags"] as? [Object],
-                  !tags.isEmpty else {
-                throw ParsingDiagnostics.failure(UJingError.invalidResponse, "store/info data.deviceTags missing or empty")
+            return try await fetchStoreMachineGroups(storeID: storeID, credential: credential)
+        }
+    }
+
+    /// Read store statistics directly, without requesting reservation availability or wait times.
+    public func fetchStoreMachineGroups(storeID: String, credential: UJingCredential) async throws -> [UJingMachineGroup] {
+        guard !storeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw UJingError.invalidInput }
+        let query = ["storeId": storeID]
+        let info = try await request("app/washer/store/info", query: query, credential: credential)
+        guard let data = info["data"] as? Object, let tags = data["deviceTags"] as? [Object],
+              !tags.isEmpty else {
+            throw ParsingDiagnostics.failure(UJingError.invalidResponse, "store/info data.deviceTags missing or empty")
+        }
+        return try tags.map { tag in
+            guard let values = try? counts(tag["idleNum"], tag["totalNum"]) else {
+                throw ParsingDiagnostics.failure(UJingError.invalidResponse, "store/info invalid idleNum/totalNum")
             }
-            return try tags.map { tag in
-                guard let values = try? counts(tag["idleNum"], tag["totalNum"]) else {
-                    throw ParsingDiagnostics.failure(UJingError.invalidResponse, "store/info invalid idleNum/totalNum")
-                }
-                return UJingMachineGroup(name: tag["deviceTypeName"] as? String ?? "未命名机型",
-                                         idle: values.idle, total: values.total, waitMinutes: nil)
-            }
+            return UJingMachineGroup(name: tag["deviceTypeName"] as? String ?? "未命名机型",
+                                     idle: values.idle, total: values.total, waitMinutes: nil)
         }
     }
 
@@ -217,7 +306,12 @@ public struct UJingDiscovery: Sendable {
             throw ParsingDiagnostics.failure(UJingError.invalidResponse, "\(path) invalid envelope or code")
         }
         if code == 401 { throw UJingError.loginRequired }
-        guard code == 0 || code == 200 else { throw UJingError.rejected(code) }
+        guard code == 0 || code == 200 else {
+            // The path is a fixed endpoint name. Never include query items, response text or headers.
+            Logger(subsystem: "WUSTFoundation", category: "UJing")
+                .error("Rejected endpoint=\(path, privacy: .public) code=\(code, privacy: .public)")
+            throw UJingError.rejected(code)
+        }
         return result
     }
 

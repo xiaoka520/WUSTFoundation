@@ -41,3 +41,25 @@ let nearby = try await UJingDiscovery().fetchNearbyStores(credential: restored)
 ```
 
 短信登录生成的凭据会保存登录请求使用的随机 mobileID，恢复后自动用于 x-mobile-id。仅有 token 的凭据也可解码，使用当前服务实例的随机 ID。服务端是否强制绑定该 ID 尚未验证。若查询返回 loginRequired，应重新登录。
+
+## 按机型查看门店统计
+
+只展示空闲和总数时，直接调用 `try await service.fetchStoreMachineGroups(storeID: store.id, credential: credential)`。它仅请求已授权的 app/washer/store/info，从 deviceTags 读取统计，waitMinutes 为空。需要预约等待信息时仍使用原有 fetchMachineGroups。两条路径均原样抛出业务拒绝，不在 1614 后切换接口或更换身份重试。
+
+没有可靠资料说明 1614 的具体含义。旧版错误无法区分最初的 devices/reserve 请求与结构异常后发出的门店信息请求。新版系统日志可按 subsystem WUSTFoundation 和 category UJing 查找 Rejected 记录，只含固定接口路径与业务码。
+
+## 附近门店翻页
+
+```swift
+let first = try await service.fetchNearbyStorePage(credential: credential)
+if let number = first.nextPage {
+    let next = try await service.fetchNearbyStorePage(
+        credential: credential, page: number, excludingStoreIDs: Set(first.stores.map(\.id)))
+    print(next.stores.count)
+}
+```
+
+- 沿用原有搜索参数。rawCount 为当前原始条数，stores 为过滤去重后的结果。旧 fetchNearbyStores 仍只请求一页。
+- 新接口不依赖未经确认的总数字段或服务端是否按请求大小返回满页。每次额外查看最多 3 页，遇到新洗衣房才返回 .available 和 nextPage。页码可能跳过仅含其他设备或已见门店的页。当前页即使无可见门店也要检查 continuation。
+- 原始空页为 .end。重复 ID 集合或达到查看上限为 .unknown，不能断言已经到末页。后续请求失败时 .failed 或 .networkFailure 保留错误，当前页仍可展示。当前页请求失败或任务取消会抛出错误。
+- 传入同一搜索中此前各页的门店 ID，返回上一页时使用访问历史，切换搜索时清空历史。服务端数据可能变化，再次加载时结果可能与预查时不同。
