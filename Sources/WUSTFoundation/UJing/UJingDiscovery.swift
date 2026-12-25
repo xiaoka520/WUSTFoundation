@@ -32,21 +32,37 @@ public struct UJingMachineGroup: Sendable, Equatable {
     public let waitMinutes: Int?
 }
 
-public struct UJingCredential: Sendable, CustomStringConvertible {
+/// Encoded data contains a bearer token. Encrypt before storing or syncing.
+public struct UJingCredential: Codable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     fileprivate let token: String
+    fileprivate let mobileID: UUID?
+    private enum CodingKeys: String, CodingKey { case token, mobileID }
+
+    public var debugDescription: String { description }
     public var description: String { "UJingCredential(<redacted>)" }
 
     public init(token: String) throws {
+        try self.init(token: token, mobileID: nil)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(token: values.decode(String.self, forKey: .token),
+                      mobileID: values.decodeIfPresent(UUID.self, forKey: .mobileID))
+    }
+
+    fileprivate init(token: String, mobileID: UUID?) throws {
         guard !token.isEmpty, token.utf8.allSatisfy({ (33...126).contains($0) }) else {
             throw UJingError.invalidInput
         }
         self.token = token
+        self.mobileID = mobileID
     }
 }
 
 public struct UJingDiscovery: Sendable {
     private let session: URLSession
-    private let mobileID = UUID().uuidString
+    private let mobileID = UUID()
 
     public init(session: URLSession = URLSession(configuration: .ephemeral)) {
         self.session = session
@@ -66,7 +82,7 @@ public struct UJingDiscovery: Sendable {
             throw UJingError.verificationRequired
         }
         guard let token = result["token"] as? String else { throw UJingError.invalidResponse }
-        return try UJingCredential(token: token)
+        return try UJingCredential(token: token, mobileID: mobileID)
     }
 
     private static func validPhone(_ value: String) -> Bool {
@@ -183,7 +199,7 @@ public struct UJingDiscovery: Sendable {
         request.httpShouldHandleCookies = false
         request.allHTTPHeaderFields = [
             "x-app-code": credential == nil ? "ZI" : "ZA", "x-app-version": "2.4.18",
-            "x-mobile-id": mobileID, "x-mobile-brand": "apple", "Accept": "application/json",
+            "x-mobile-id": (credential?.mobileID ?? mobileID).uuidString, "x-mobile-brand": "apple", "Accept": "application/json",
             "User-Agent": "U jing/2.4.18 (iPhone; iOS 17.3; Scale/3.00)"
         ]
         if let credential { request.setValue("Bearer " + credential.token, forHTTPHeaderField: "Authorization") }

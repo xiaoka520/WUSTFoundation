@@ -9,9 +9,12 @@ private func ujingService() -> UJingDiscovery {
 }
 
 @Test func ujingDiscoveryByCampusAndStore() async throws {
+    let loginService = ujingService()
+    try await loginService.sendSMSCode(to: "10000000000")
+    let original = try await loginService.login(mobile: "10000000000", code: "123456")
+    let bytes = try JSONEncoder().encode(original)
+    let credential = try JSONDecoder().decode(UJingCredential.self, from: bytes)
     let service = ujingService()
-    try await service.sendSMSCode(to: "10000000000")
-    let credential = try await service.login(mobile: "10000000000", code: "123456")
     let stores = try await service.fetchNearbyStores(credential: credential)
     #expect(stores.map(\.id) == ["42"])
     let store = try #require(stores.first)
@@ -22,6 +25,20 @@ private func ujingService() -> UJingDiscovery {
     #expect(groups.map(\.name) == ["波轮", "滚筒"])
     #expect(groups.map(\.idle) == [3, 0])
     #expect(groups.map(\.waitMinutes) == [nil, 15])
+}
+
+@Test func ujingCredentialValidatesDecodedSecretsAndRedactsOutput() throws {
+    let decoder = JSONDecoder()
+    let credential = try decoder.decode(UJingCredential.self, from: Data(#"{"token":"fake-secret"}"#.utf8))
+    #expect(String(describing: credential) == "UJingCredential(<redacted>)")
+    #expect(String(reflecting: credential) == "UJingCredential(<redacted>)")
+    for token in ["", "invalid token", "a\r\nb", "非 ASCII"] {
+        let bytes = try JSONEncoder().encode(["token": token])
+        #expect(throws: UJingError.invalidInput) { try decoder.decode(UJingCredential.self, from: bytes) }
+    }
+    #expect(throws: DecodingError.self) {
+        try decoder.decode(UJingCredential.self, from: Data(#"{"token":"demo","mobileID":"bad"}"#.utf8))
+    }
 }
 
 @Test func ujingCustomLocationAndEmptyPage() async throws {
@@ -84,11 +101,15 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
             json = #"{"code":0}"#
         case "/api/v1/login":
             #expect(request.httpMethod == "POST")
-            json = #"{"code":0,"data":{"token":"demo","isTempToken":false}}"#
+            // Echo the synthetic login UUID as the mock token to check continuity across sessions.
+            let mobileID = request.value(forHTTPHeaderField: "x-mobile-id") ?? ""
+            #expect(UUID(uuidString: mobileID) != nil)
+            json = #"{"code":0,"data":{"token":"\#(mobileID)","isTempToken":false}}"#
         case "/api/v1/stores/near" where auth == "Bearer expired":
             json = #"{"code":401}"#
         case "/api/v1/stores/near":
-            #expect(auth == "Bearer demo")
+            let mobileID = request.value(forHTTPHeaderField: "x-mobile-id") ?? ""
+            #expect(auth == (query["page"] == "2" ? "Bearer demo" : "Bearer " + mobileID))
             #expect(query["mode"] == "BA")
             if query["page"] == "2" {
                 #expect(query["lat"] == "31.0" && query["lont"] == "115.0")
@@ -123,7 +144,8 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
         case "/api/v1/devices/reserve":
             #expect(request.httpMethod == "GET")
             #expect(request.value(forHTTPHeaderField: "x-app-code") == "ZA")
-            #expect(auth == "Bearer demo")
+            let mobileID = request.value(forHTTPHeaderField: "x-mobile-id") ?? ""
+            #expect(auth == (query["storeId"] == "42" ? "Bearer " + mobileID : "Bearer demo"))
             if query["storeId"] == "expired" {
                 json = #"{"code":401}"#
             } else if query["storeId"] == "rejected" {

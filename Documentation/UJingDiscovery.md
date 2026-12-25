@@ -28,3 +28,16 @@ if let store = stores.first {
 按 [liteU](https://github.com/jalenzz/liteU/blob/main/Sources/App/UjingClient.swift) 的方式，将附近列表的 id 作为 storeId 请求 devices/reserve。若业务成功但 devices、device 或 free/total 结构无效，使用相同登录态和门店 ID 再查询一次 app/washer/store/info，按 data.deviceTags 的 idleNum、totalNum 展示整店机型统计。该路径参考 [SchedR](https://github.com/LZXQ7/SchedR/blob/main/app/src/main/java/com/schedule/rachelding/ui/ujing/UJingViewModel.kt)，不推算等待时间。合法空数组保持为空。网络、HTTP、鉴权、业务错误直接返回。
 
 复现时仅记录 UJingError 类型及数字状态码，或 URLError.code。解析失败时可在系统控制台过滤 subsystem 为 WUSTFoundation、category 为 Parsing 的 UJingDiscovery.swift 日志，仅需其中的接口名和字段路径。不要附带完整 URL、原始错误对象、请求头、响应正文、门店 ID、位置或登录信息。
+
+## 凭据恢复与同步
+
+`UJingCredential` 支持 Codable。调用方可将登录结果整体编码后交给已有的加密存储和同步层。编码结果含明文令牌，不应记录到日志或直接写入云端。WF 不负责存储、同步或延长令牌有效期。
+
+```swift
+let bytes = try JSONEncoder().encode(credential)
+// 从加密存储或云端取回并解密后再解码
+let restored = try JSONDecoder().decode(UJingCredential.self, from: bytes)
+let nearby = try await UJingDiscovery().fetchNearbyStores(credential: restored)
+```
+
+短信登录生成的凭据会保存登录请求使用的随机 mobileID，恢复后自动用于 x-mobile-id。仅有 token 的凭据也可解码，使用当前服务实例的随机 ID。服务端是否强制绑定该 ID 尚未验证。若查询返回 loginRequired，应重新登录。
