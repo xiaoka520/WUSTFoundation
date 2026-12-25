@@ -116,13 +116,39 @@ public struct UJingDiscovery: Sendable {
     /// Includes other equipment such as dryers when returned by the store.
     public func fetchMachineGroups(storeID: String, credential: UJingCredential) async throws -> [UJingMachineGroup] {
         guard !storeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw UJingError.invalidInput }
-        let response = try await request("devices/reserve", query: ["storeId": storeID], credential: credential)
+        let query = ["storeId": storeID]
+        let response = try await request("devices/reserve", query: query, credential: credential)
+        do {
+            return try reserveGroups(response)
+        } catch UJingError.invalidResponse {
+            // Use one consistent snapshot. A missing count is not evidence of zero availability.
+            try Task.checkCancellation()
+            let info = try await request("app/washer/store/info", query: query, credential: credential)
+            guard let data = info["data"] as? Object, let tags = data["deviceTags"] as? [Object],
+                  !tags.isEmpty else {
+                throw ParsingDiagnostics.failure(UJingError.invalidResponse, "store/info data.deviceTags missing or empty")
+            }
+            return try tags.map { tag in
+                guard let values = try? counts(tag["idleNum"], tag["totalNum"]) else {
+                    throw ParsingDiagnostics.failure(UJingError.invalidResponse, "store/info invalid idleNum/totalNum")
+                }
+                return UJingMachineGroup(name: tag["deviceTypeName"] as? String ?? "未命名机型",
+                                         idle: values.idle, total: values.total, waitMinutes: nil)
+            }
+        }
+    }
+
+    private func reserveGroups(_ response: Object) throws -> [UJingMachineGroup] {
         guard let data = response["data"] as? Object, let groups = data["devices"] as? [Object] else {
-            throw UJingError.invalidResponse
+            throw ParsingDiagnostics.failure(UJingError.invalidResponse, "reserve invalid data.devices")
         }
         return try groups.map { group in
-            guard let device = group["device"] as? Object else { throw UJingError.invalidResponse }
-            let values = try counts(device["free"], device["total"])
+            guard let device = group["device"] as? Object else {
+                throw ParsingDiagnostics.failure(UJingError.invalidResponse, "reserve invalid devices[].device")
+            }
+            guard let values = try? counts(device["free"], device["total"]) else {
+                throw ParsingDiagnostics.failure(UJingError.invalidResponse, "reserve invalid free/total")
+            }
             return UJingMachineGroup(name: device["deviceTypeName"] as? String ?? "未命名机型",
                                      idle: values.idle, total: values.total,
                                      waitMinutes: integer(device["waitTime"]).flatMap { $0 > 0 ? $0 : nil })
@@ -171,7 +197,9 @@ public struct UJingDiscovery: Sendable {
         if http.statusCode == 401 { throw UJingError.loginRequired }
         guard (200..<300).contains(http.statusCode) else { throw UJingError.http(http.statusCode) }
         guard let result = try? JSONSerialization.jsonObject(with: bytes) as? Object,
-              let code = integer(result["code"]) else { throw UJingError.invalidResponse }
+              let code = integer(result["code"]) else {
+            throw ParsingDiagnostics.failure(UJingError.invalidResponse, "\(path) invalid envelope or code")
+        }
         if code == 401 { throw UJingError.loginRequired }
         guard code == 0 || code == 200 else { throw UJingError.rejected(code) }
         return result

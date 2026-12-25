@@ -22,3 +22,9 @@ if let store = stores.first {
 - 未登录实测返回 401。已登录响应按公开实现和本地模拟数据适配，仍需真实账号核验。
 
 接口参考 [ujing-mini](https://github.com/baijuqi/ujing-mini)、[liteU 查询实现](https://github.com/jalenzz/liteU/blob/main/Sources/App/UjingClient.swift) 和 [SchedR 门店查询](https://github.com/LZXQ7/SchedR/blob/main/app/src/main/java/com/schedule/rachelding/data/ujing/UJingApi.kt)。
+
+## 门店详情异常排查
+
+按 [liteU](https://github.com/jalenzz/liteU/blob/main/Sources/App/UjingClient.swift) 的方式，将附近列表的 id 作为 storeId 请求 devices/reserve。若业务成功但 devices、device 或 free/total 结构无效，使用相同登录态和门店 ID 再查询一次 app/washer/store/info，按 data.deviceTags 的 idleNum、totalNum 展示整店机型统计。该路径参考 [SchedR](https://github.com/LZXQ7/SchedR/blob/main/app/src/main/java/com/schedule/rachelding/ui/ujing/UJingViewModel.kt)，不推算等待时间。合法空数组保持为空。网络、HTTP、鉴权、业务错误直接返回。
+
+复现时仅记录 UJingError 类型及数字状态码，或 URLError.code。解析失败时可在系统控制台过滤 subsystem 为 WUSTFoundation、category 为 Parsing 的 UJingDiscovery.swift 日志，仅需其中的接口名和字段路径。不要附带完整 URL、原始错误对象、请求头、响应正文、门店 ID、位置或登录信息。

@@ -46,6 +46,26 @@ private func ujingService() -> UJingDiscovery {
     }
 }
 
+@Test func ujingIncompleteReserveUsesStoreTagsWithoutInventingCounts() async throws {
+    let groups = try await ujingService().fetchMachineGroups(
+        storeID: "room-01", credential: UJingCredential(token: "demo"))
+    #expect(groups.map(\.name) == ["波轮", "滚筒"])
+    #expect(groups.map(\.idle) == [1, 1])
+    #expect(groups.map(\.total) == [1, 1])
+    #expect(groups.allSatisfy { $0.waitMinutes == nil })
+}
+
+@Test func ujingReserveRejectionsAreNotRetriedAsStoreInfo() async throws {
+    let service = ujingService()
+    let credential = try UJingCredential(token: "demo")
+    await #expect(throws: UJingError.loginRequired) {
+        try await service.fetchMachineGroups(storeID: "expired", credential: credential)
+    }
+    await #expect(throws: UJingError.rejected(1603)) {
+        try await service.fetchMachineGroups(storeID: "rejected", credential: credential)
+    }
+}
+
 private final class UJingProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -86,9 +106,36 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
                 ]}}
                 """
             }
-        case "/api/v1/devices/reserve":
+        case "/api/v1/app/washer/store/info":
             #expect(auth == "Bearer demo")
+            #expect(request.httpMethod == "GET")
             if query["storeId"] == "bad" {
+                json = #"{"code":0,"data":{"deviceTags":[{"idleNum":4,"totalNum":3}]}}"#
+            } else {
+                #expect(query == ["storeId": "room-01"])
+                json = """
+                {"code":0,"data":{"deviceTags":[
+                  {"deviceTypeName":"波轮","idleNum":"1","totalNum":1},
+                  {"deviceTypeName":"滚筒","idleNum":1,"totalNum":"1"}
+                ]}}
+                """
+            }
+        case "/api/v1/devices/reserve":
+            #expect(request.httpMethod == "GET")
+            #expect(request.value(forHTTPHeaderField: "x-app-code") == "ZA")
+            #expect(auth == "Bearer demo")
+            if query["storeId"] == "expired" {
+                json = #"{"code":401}"#
+            } else if query["storeId"] == "rejected" {
+                json = #"{"code":1603}"#
+            } else if query["storeId"] == "room-01" {
+                json = """
+                {"code":0,"data":{"devices":[
+                  {"device":{"deviceTypeName":"波轮","free":1,"total":1}},
+                  {"device":{"deviceTypeName":"滚筒","free":null,"total":1,"waitTime":5}}
+                ]}}
+                """
+            } else if query["storeId"] == "bad" {
                 json = #"{"code":0,"data":{"devices":[{"device":{"free":4,"total":3}}]}}"#
             } else {
                 #expect(query["storeId"] == "42")
