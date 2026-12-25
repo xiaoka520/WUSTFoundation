@@ -430,6 +430,52 @@ struct WUSTLoginClientTests {
         #expect(try await client.fetchAcademicTerms().terms.map(\.id) == ["custom-term"])
     }
 
+    @Test func serviceTicketUsesLoginAgentAndCoalescesReads() async throws {
+        let client = try testClient()
+        let source = URLSession(configuration: .ephemeral)
+        defer { source.invalidateAndCancel() }
+        let jar = try #require(source.configuration.httpCookieStorage)
+        jar.setCookie(try testUndergraduateCookie())
+        jar.setCookie(try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/authserver", .name: "CASTGC", .value: "fixture", .secure: "TRUE"
+        ])))
+        _ = try await client.completeSchoolLogin(using: source, loginUserAgent: "TestLoginAgent")
+        let server = LoginTestServer.shared
+        server.update { $0.serviceLanding = SchoolLoginDestination.secondClass.serviceURL; $0.delay = 0.02 }
+        async let a = client.prepareSchoolService(.secondClass)
+        async let b = client.prepareSchoolService(.secondClass)
+        let results = try await [a, b]
+        #expect(results == [true, true])
+        #expect(try await client.prepareSchoolService(.secondClass))
+        let requests = server.requests().filter { $0.url?.path == "/authserver/login" }
+        #expect(requests.count == 1)
+        let request = try #require(requests.first)
+        #expect(request.httpMethod == "GET")
+        #expect(request.value(forHTTPHeaderField: "User-Agent") == "TestLoginAgent")
+        #expect(request.url?.query?.contains("xg.wust.edu.cn") == true)
+        server.update { $0.serviceLanding = nil }
+        #expect(try await !client.prepareSchoolService(.library))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        #expect(try await !client.prepareSchoolService(.secondClass))
+        #expect(server.count("/authserver/login") == 2)
+    }
+
+    @Test func ticketRedirectIsConfinedToTheRequestedService() throws {
+        let site = SchoolLoginDestination.library
+        let delegate = SchoolServiceTicket(service: site.serviceURL)
+        let login = try #require(SchoolServiceTicket.request(for: site, userAgent: "agent")?.url)
+        #expect(delegate.permits(URLRequest(url: site.serviceURL), from: login))
+        for target in ["http://libsys.wust.edu.cn/meta-local/opac/cas/rosetta",
+                       "https://libsys.wust.edu.cn/other", "https://xg.wust.edu.cn/",
+                       "https://libsys.wust.edu.cn:8443/meta-local/opac/cas/rosetta"] {
+            let url = try #require(URL(string: target))
+            #expect(!delegate.permits(URLRequest(url: url), from: login))
+        }
+        for other in [SchoolLoginDestination.teaching, .personalCenter, .chaoxing, .campusNotices] {
+            #expect(SchoolServiceTicket.request(for: other, userAgent: "agent") == nil)
+        }
+    }
+
     @Test func chaoxingCanUseVerifiedCASWithoutSharingSiteCookies() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LoginTestURLProtocol.self]

@@ -17,6 +17,15 @@ struct SessionManager {
         var exams: ExamForm?
     }
     var reads: VerifiedReads?
+    var loginUserAgent: String?
+    var serviceTickets: [SchoolLoginDestination: Task<Bool, Error>] = [:]
+
+    private mutating func clearTickets() {
+        loginUserAgent = nil
+        for task in serviceTickets.values { task.cancel() }
+        serviceTickets.removeAll()
+    }
+
     var verifiedSiteStudentID: String?
     var loginAvatar: (date: Date, data: Data)?
     var courseDirectory: (date: Date, uid: String, courses: [ChaoxingCourse])?
@@ -25,6 +34,7 @@ struct SessionManager {
         reads = nil
         loginAvatar = nil
         courseDirectory = nil
+        clearTickets()
         verifiedSiteStudentID = nil
         session.invalidateAndCancel()
         session = replacement
@@ -52,6 +62,7 @@ struct SessionManager {
         reads = nil
         loginAvatar = nil
         courseDirectory = nil
+        clearTickets()
         verifiedSiteStudentID = nil
         signInState = .signedOut
         teachingInvalidated = true
@@ -208,12 +219,14 @@ extension WUSTLoginClient {
     func completeSchoolLogin(
         using authenticatedSession: URLSession,
         requiringPendingReAuthID requiredID: UUID? = nil,
-        schoolLogin: SchoolLoginContinuation? = nil
+        schoolLogin: SchoolLoginContinuation? = nil,
+        loginUserAgent: String = AuthServerRequestHeaders.userAgent
     ) async throws -> WUSTLoginResult {
         let initialCookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         if verifySiteLoginWithProfile, schoolLogin != nil {
             let generation = version
             if try await adoptVerifiedSite(cookies: initialCookies, pendingID: requiredID, source: authenticatedSession) {
+                sessions.loginUserAgent = loginUserAgent
                 return .schoolAuthenticated
             }
             try checkActive(generation)
@@ -237,7 +250,7 @@ extension WUSTLoginClient {
                 try checkActive(expectedVersion)
                 if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
                 if case .reAuthRequired(let challenge) = outcome {
-                    return try await continueWithReAuth(challenge, using: authenticatedSession)
+                    return try await continueWithReAuth(challenge, using: authenticatedSession, loginUserAgent: loginUserAgent)
                 }
             } else {
                 do { try await UndergraduateAuthService().establishSession(using: authenticatedSession) }
@@ -248,6 +261,7 @@ extension WUSTLoginClient {
         }
         let cookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         let result = try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: requiredID)
+        sessions.loginUserAgent = loginUserAgent
         // Only the internal login flow can transfer third-party cookies. A second
         // teaching MFA can finish without the original schoolLogin continuation.
         if let source = authenticatedSession.configuration.httpCookieStorage,
