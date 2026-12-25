@@ -83,6 +83,25 @@ private func ujingService() -> UJingDiscovery {
     }
 }
 
+@Test func ujingNearbyCategoriesRemainAvailableWhenDetailsAreRejected() async throws {
+    let service = ujingService()
+    let credential = try UJingCredential(token: "demo")
+    let stores = try await service.fetchNearbyStores(credential: credential, keyword: "categories")
+    let store = try #require(stores.first)
+    #expect(store.idleWashers == 1 && store.totalWashers == 2)
+    #expect(store.storeInfo.map(\.category) == [1, 1, 2])
+    #expect(store.storeInfo.map(\.name) == ["波轮", nil, "烘干"])
+    #expect(store.storeInfo.map(\.idle) == [1, 0, 3])
+    #expect(store.storeInfo.map(\.total) == [1, 1, 4])
+    #expect(store.storeInfo.map(\.waitTime) == [nil, nil, 12])
+    await #expect(throws: UJingError.rejected(500)) {
+        try await service.fetchStoreMachineGroups(storeID: store.id, credential: credential)
+    }
+    await #expect(throws: UJingError.rejected(1614)) {
+        try await service.fetchMachineGroups(storeID: store.id, credential: credential)
+    }
+}
+
 @Test func ujingStoreStatisticsAndReserve1614StayIndependent() async throws {
     let service = ujingService()
     let credential = try UJingCredential(token: "demo")
@@ -103,6 +122,9 @@ private func ujingService() -> UJingDiscovery {
     let credential = try UJingCredential(token: "demo")
     let first = try await service.fetchNearbyStorePage(credential: credential, keyword: "pages")
     #expect(first.rawCount == 3)
+    let row = try #require(first.stores.first?.storeInfo.first)
+    #expect(row.isWasher && row.name == nil && row.waitTime == nil)
+    #expect(row.idle == 1 && row.total == 2)
     #expect(first.stores.map(\.id) == ["a"])
     #expect(first.nextPage == 3)
     let last = try await service.fetchNearbyStorePage(credential: credential, page: 3, keyword: "pages",
@@ -146,6 +168,16 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
             json = #"{"code":0,"data":{"token":"\#(mobileID)","isTempToken":false}}"#
         case "/api/v1/stores/near" where auth == "Bearer expired":
             json = #"{"code":401}"#
+        case "/api/v1/stores/near" where query["keyword"] == "categories":
+            #expect(auth == "Bearer demo")
+            json = """
+            {"code":0,"data":{"storeList":[{"id":"mixed","name":"示例","storeInfo":[
+              {"category":"1","name":" 波轮 ","access":"1","num":1},
+              {"category":1,"name":" ","access":0,"num":"1","waitTime":-1},
+              {"category":2,"name":"烘干","access":3,"num":4,"waitTime":"12"},
+              {"category":3,"name":"其他","num":1}
+            ]}]}}
+            """
         case "/api/v1/stores/near" where ["pages", "repeat", "fail"].contains(query["keyword"] ?? ""):
             #expect(auth == "Bearer demo")
             #expect(query["size"] == "50")
@@ -190,7 +222,9 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
         case "/api/v1/app/washer/store/info":
             #expect(auth == "Bearer demo")
             #expect(request.httpMethod == "GET")
-            if query["storeId"] == "stats" {
+            if query == ["storeId": "mixed"] {
+                json = #"{"code":500}"#
+            } else if query["storeId"] == "stats" {
                 json = #"{"code":0,"data":{"deviceTags":[{"deviceTypeName":"滚筒","idleNum":1,"totalNum":2}]}}"#
             } else if query["storeId"] == "denied" {
                 json = #"{"code":1614}"#
@@ -210,7 +244,7 @@ private final class UJingProtocol: URLProtocol, @unchecked Sendable {
             #expect(request.value(forHTTPHeaderField: "x-app-code") == "ZA")
             let mobileID = request.value(forHTTPHeaderField: "x-mobile-id") ?? ""
             #expect(auth == (query["storeId"] == "42" ? "Bearer " + mobileID : "Bearer demo"))
-            if query["storeId"] == "stats" {
+            if query == ["storeId": "mixed"] || query["storeId"] == "stats" {
                 json = #"{"code":1614}"#
             } else if query["storeId"] == "expired" {
                 json = #"{"code":401}"#

@@ -23,6 +23,20 @@ public struct UJingStore: Identifiable, Sendable, Equatable {
     public let distanceMeters: Double?
     public let idleWashers: Int
     public let totalWashers: Int
+    /// Valid storeInfo rows in server order, including other equipment at this store.
+    public let storeInfo: [UJingStoreInfo]
+}
+
+/// A category or group reported by stores/near. Multiple rows may share a category.
+public struct UJingStoreInfo: Sendable, Equatable {
+    /// This category is not a deviceTypeId.
+    public let category: Int
+    public let name: String?
+    public let idle: Int
+    public let total: Int
+    /// Raw waitTime if supplied. The nearby endpoint's time unit is unconfirmed.
+    public let waitTime: Int?
+    public var isWasher: Bool { category == 1 }
 }
 
 public struct UJingStorePage: Sendable, Equatable {
@@ -190,14 +204,23 @@ public struct UJingDiscovery: Sendable {
         let visible: [UJingStore] = try stores.compactMap { store in
             if store["storeInfo"] == nil || store["storeInfo"] is NSNull { return nil }
             guard let items = store["storeInfo"] as? [Object] else { throw UJingError.invalidResponse }
-            var idle = 0, total = 0
-            for item in items {
+            let rows: [UJingStoreInfo] = try items.compactMap { item in
                 guard let category = integer(item["category"]) else { throw UJingError.invalidResponse }
-                guard category == 1 else { continue }
-                let counts = try counts(item["access"], item["num"])
-                guard total <= Int.max - counts.total else { throw UJingError.invalidResponse }
-                idle += counts.idle
-                total += counts.total
+                guard let values = try? counts(item["access"], item["num"]) else {
+                    // Never undercount washers. Other equipment did not affect the original summary.
+                    if category == 1 { throw UJingError.invalidResponse }
+                    return nil
+                }
+                let name = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return UJingStoreInfo(category: category, name: name?.isEmpty == true ? nil : name,
+                                      idle: values.idle, total: values.total,
+                                      waitTime: integer(item["waitTime"]).flatMap { $0 >= 0 ? $0 : nil })
+            }
+            var idle = 0, total = 0
+            for row in rows where row.isWasher {
+                guard total <= Int.max - row.total else { throw UJingError.invalidResponse }
+                idle += row.idle
+                total += row.total
             }
             guard total > 0 else { return nil }
             let id = storeID(store)
@@ -206,7 +229,8 @@ public struct UJingDiscovery: Sendable {
             }
             guard seen.insert(id).inserted else { return nil }
             let distance = number(store["distance"]).flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
-            return UJingStore(id: id, name: name, distanceMeters: distance, idleWashers: idle, totalWashers: total)
+            return UJingStore(id: id, name: name, distanceMeters: distance, idleWashers: idle,
+                              totalWashers: total, storeInfo: rows)
         }
         return RawPage(count: stores.count, ids: Set(stores.compactMap(storeID)), stores: visible)
     }

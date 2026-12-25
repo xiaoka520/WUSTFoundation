@@ -9,9 +9,9 @@ let service = UJingDiscovery()
 let credential = try UJingCredential(token: token)
 let stores = try await service.fetchNearbyStores(credential: credential)
 if let store = stores.first {
-    let groups = try await service.fetchMachineGroups(storeID: store.id, credential: credential)
-    for group in groups {
-        print(group.name, group.idle, group.total)
+    for row in store.storeInfo where row.isWasher {
+        if let name = row.name { print(name) }
+        print(row.idle, row.total)
     }
 }
 ```
@@ -22,6 +22,12 @@ if let store = stores.first {
 - 未登录实测返回 401。已登录响应按公开实现和本地模拟数据适配，仍需真实账号核验。
 
 接口参考 [ujing-mini](https://github.com/baijuqi/ujing-mini)、[liteU 查询实现](https://github.com/jalenzz/liteU/blob/main/Sources/App/UjingClient.swift) 和 [SchedR 门店查询](https://github.com/LZXQ7/SchedR/blob/main/app/src/main/java/com/schedule/rachelding/data/ujing/UJingApi.kt)。
+
+## 从附近列表直接读取分类
+
+fetchNearbyStores 和 fetchNearbyStorePage 都返回带 storeInfo 的门店。展示分类无需追加网络请求。每行保留 category、可选 name、idle（access）和 total（num）。按服务端顺序展示，同类可能出现多行，不能把 category 当作唯一 ID 或 deviceTypeId。仅有一条未命名的洗衣分类时可只展示门店汇总。其他设备缺少有效数量时跳过该行，洗衣分类数量无效仍报告解析错误。
+
+[SchedR 的列表解析](https://github.com/LZXQ7/SchedR/blob/main/app/src/main/java/com/schedule/rachelding/ui/ujing/UJingViewModel.kt#L2379-L2384) 使用 name、access、num。[liteU 的汇总](https://github.com/jalenzz/liteU/blob/main/Sources/Shared/Models.swift#L101-L107) 使用 category 1。未确认附近列表是否提供 waitTime 或其单位，仅透传实际存在的非负整数，缺失为 nil，不应按分钟展示。测试中的 waitTime 是合成数据。
 
 ## 门店详情异常排查
 
@@ -44,7 +50,7 @@ let nearby = try await UJingDiscovery().fetchNearbyStores(credential: restored)
 
 ## 按机型查看门店统计
 
-只展示空闲和总数时，直接调用 `try await service.fetchStoreMachineGroups(storeID: store.id, credential: credential)`。它仅请求已授权的 app/washer/store/info，从 deviceTags 读取统计，waitMinutes 为空。需要预约等待信息时仍使用原有 fetchMachineGroups。两条路径均原样抛出业务拒绝，不在 1614 后切换接口或更换身份重试。
+需要额外的 deviceTags 机型明细时，可单独调用 `try await service.fetchStoreMachineGroups(storeID: store.id, credential: credential)`。它仅请求已授权的 app/washer/store/info，从 deviceTags 读取统计，waitMinutes 为空。需要预约等待信息时仍使用原有 fetchMachineGroups。两条路径均原样抛出业务拒绝，不在 1614 后切换接口或更换身份重试。
 
 没有可靠资料说明 1614 的具体含义。旧版错误无法区分最初的 devices/reserve 请求与结构异常后发出的门店信息请求。新版系统日志可按 subsystem WUSTFoundation 和 category UJing 查找 Rejected 记录，只含固定接口路径与业务码。
 
