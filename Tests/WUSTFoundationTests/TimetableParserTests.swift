@@ -128,7 +128,43 @@ struct TimetableParserTests {
         #expect(time.sections == [1, 3, 4])
     }
 
-    @Test(arguments: ["1-2周[01-02节]", "1-2(周)[01-02节", "1-9(单周)[01-02节]"])
+    @Test func localizedTimeAndWeekParity() throws {
+        let odd = TimetableHTML.course(time: "１－６，９（单周） ［０１、０３－０４节］")
+        let even = TimetableHTML.course(time: "1–5,8~10(双周)[03—04节]")
+        let table = try TimetableHTML.parse([odd, even, "", "", "", "", ""])
+        #expect(table.meetings.count == 2)
+        let monday = try #require(table.meetings.first { $0.weekday == .monday })
+        #expect(monday.weeks == [1, 3, 5, 9])
+        #expect(monday.sections == [1, 3, 4])
+        #expect(table.meetings.first { $0.weekday == .tuesday }?.weeks == [2, 4, 8, 10])
+    }
+
+    @Test func timeFailureDiagnostics() async {
+        let cases: [(String, TimetableTimeDiagnostic.Field, TimetableTimeDiagnostic.Reason)] = [
+            ("1，,3(周)[01节]", .weeks, .emptySegment),
+            ("1-31(周)[01节]", .weeks, .outOfBounds),
+            ("2(单周)[01节]", .weeks, .emptyParity),
+            ("1(周)[12-13节]", .sections, .outOfBounds),
+            ("1(周)[03-01节]", .sections, .invalidRange),
+            ("1(周)[private-text-value-here节]", .sections, .invalidRange),
+            ("1(周)[private节]", .sections, .invalidNumber)
+        ]
+        for (text, field, reason) in cases {
+            await confirmation("One structural diagnostic") { received in
+                TimetableTimeDiagnostic.$report.withValue({ actualField, actualReason in
+                    #expect(actualField == field)
+                    #expect(actualReason == reason)
+                    received()
+                }) {
+                    #expect(throws: TimetableError.invalidNumberList) {
+                        try TimetableTimeParser().parse(from: text, maxWeek: 30, maxSection: 12)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test(arguments: ["1-2周[01-02节]", "1-2(周)[01-02节", "1-9(未知周)[01-02节]"])
     func unsupportedTimeFormatsThrow(_ text: String) {
         #expect(throws: TimetableError.invalidTimeFormat) {
             try TimetableTimeParser().parse(from: text, maxWeek: 30, maxSection: 12)

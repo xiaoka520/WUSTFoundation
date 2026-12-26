@@ -1,69 +1,55 @@
 import Foundation
 
+/// The observer receives schema constants only, never course data or the original text.
+public enum TimetableTimeDiagnostic {
+    public enum Field: String, Sendable { case weeks, sections, time }
+    public enum Reason: String, Sendable {
+        case unsupportedFormat, emptySegment, invalidNumber, invalidRange, outOfBounds, emptyParity
+    }
+
+    @TaskLocal public static var report: (@Sendable (Field, Reason) -> Void)?
+}
+
 struct TimetableTimeParser {
+    private enum Parity {
+        case odd, even
+
+        func includes(_ week: Int) -> Bool {
+            week.isMultiple(of: 2) == (self == .even)
+        }
+    }
+
+    private func failure(_ field: TimetableTimeDiagnostic.Field, _ reason: TimetableTimeDiagnostic.Reason) -> TimetableError {
+        TimetableTimeDiagnostic.report?(field, reason)
+        let error: TimetableError = field == .time ? .invalidTimeFormat : .invalidNumberList
+        return ParsingDiagnostics.failure(error, "field=\(field.rawValue) reason=\(reason.rawValue)")
+    }
+
     func parseNumberList(
         from text: String,
-        upperBound: Int
+        upperBound: Int,
+        field: TimetableTimeDiagnostic.Field = .weeks
     ) throws -> [Int] {
-        guard upperBound > 0,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw TimetableError.invalidNumberList
-        }
         var result = Set<Int>()
-        let segments = text.split(
-            separator: ",",
-            omittingEmptySubsequences: false
-        )
-        for segment in segments {
+        for segment in text.split(separator: ",", omittingEmptySubsequences: false) {
             let part = segment.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !part.isEmpty else {
-                throw TimetableError.invalidNumberList
-            }
-            let bounds = part.split(
-                separator: "-",
-                omittingEmptySubsequences: false
-            )
+            guard !part.isEmpty else { throw failure(field, .emptySegment) }
+            let bounds = part.split(separator: "-", omittingEmptySubsequences: false)
+            guard (1...2).contains(bounds.count) else { throw failure(field, .invalidRange) }
 
-            switch bounds.count {
-            case 1:
-                let valueText = bounds[0].trimmingCharacters(
-                    in: .whitespacesAndNewlines
-                )
-                guard !valueText.isEmpty,
-                    valueText.allSatisfy({ character in character.isNumber })
-                else {
-                    throw TimetableError.invalidNumberList
+            func number(_ bound: Substring) throws -> Int {
+                let digits = bound.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !digits.isEmpty, digits.allSatisfy(\.isNumber), let value = Int(digits) else {
+                    throw failure(field, .invalidNumber)
                 }
-                guard let value = Int(valueText), value >= 1,
-                    value <= upperBound
-                else {
-                    throw TimetableError.invalidNumberList
-                }
-                result.insert(value)
-            case 2:
-                let startText = bounds[0].trimmingCharacters(
-                    in: .whitespacesAndNewlines
-                )
-                let endText = bounds[1].trimmingCharacters(
-                    in: .whitespacesAndNewlines
-                )
-                guard !startText.isEmpty,
-                      !endText.isEmpty,
-                      startText.allSatisfy({ character in character.isNumber }),
-                      endText.allSatisfy({ character in character.isNumber }) else {
-                    throw TimetableError.invalidNumberList
-                }
-                guard let start = Int(startText),
-                      let end = Int(endText),
-                      start >= 1,
-                      start <= end,
-                      end <= upperBound else {
-                    throw TimetableError.invalidNumberList
-                }
-                result.formUnion(start...end)
-            default:
-                throw TimetableError.invalidNumberList
+                guard value >= 1, value <= upperBound else { throw failure(field, .outOfBounds) }
+                return value
             }
+
+            let start = try number(bounds[0])
+            let end = bounds.count == 2 ? try number(bounds[1]) : start
+            guard start <= end else { throw failure(field, .invalidRange) }
+            result.formUnion(start...end)
         }
         return result.sorted()
     }
@@ -73,15 +59,35 @@ struct TimetableTimeParser {
         maxWeek: Int,
         maxSection: Int
     ) throws -> (weeks: [Int], sections: [Int]) {
-        let cleanedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = cleanedText.components(separatedBy: "(周)[")
-        guard parts.count == 2, parts[1].hasSuffix("节]") else {
-            throw TimetableError.invalidTimeFormat
+        let normalized = text.folding(options: .widthInsensitive, locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "、", with: ",")
+            .replacingOccurrences(of: "–", with: "-")
+            .replacingOccurrences(of: "—", with: "-")
+            .replacingOccurrences(of: "~", with: "-")
+        guard let marker = normalized.firstIndex(of: "("),
+              let close = normalized[marker...].firstIndex(of: ")") else {
+            throw failure(.time, .unsupportedFormat)
         }
-        let weekText = parts[0]
-        let sectionText = String(parts[1].dropLast(2))
-        let weeks = try parseNumberList(from: weekText, upperBound: maxWeek)
-        let sections = try parseNumberList(from: sectionText, upperBound: maxSection)
-        return (weeks: weeks, sections: sections)
+        let parity: Parity?
+        switch normalized[marker...close] {
+        case "(周)": parity = nil
+        case "(单周)": parity = .odd
+        case "(双周)": parity = .even
+        default: throw failure(.time, .unsupportedFormat)
+        }
+        let weekText = String(normalized[..<marker])
+        let sectionsText = normalized[normalized.index(after: close)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sectionsText.hasPrefix("["), sectionsText.hasSuffix("节]") else {
+            throw failure(.time, .unsupportedFormat)
+        }
+        var weeks = try parseNumberList(from: weekText, upperBound: maxWeek)
+        if let parity {
+            weeks = weeks.filter(parity.includes)
+            guard !weeks.isEmpty else { throw failure(.weeks, .emptyParity) }
+        }
+        let sections = try parseNumberList(from: String(sectionsText.dropFirst().dropLast(2)),
+                                           upperBound: maxSection, field: .sections)
+        return (weeks, sections)
     }
 }
