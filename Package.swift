@@ -31,7 +31,7 @@ let package = Package(
             dependencies: [
                 .product(name: "SwiftSoup", package: "SwiftSoup")
             ],
-            resources: [.copy("Educg/Resources/EducgCaptcha.mlpackage")],
+            resources: [.copy("CampusCard/CampusCrypto.js"), .copy("Educg/Resources/EducgCaptcha.mlpackage")],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency")
             ],
