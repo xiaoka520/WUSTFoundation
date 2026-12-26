@@ -37,4 +37,4 @@ if choice.isMeter {
 
 ## 协议与实现
 
-全部请求通过 URLSession 发往学校一校通 HTTPS 服务。登录时按 PC 端协议获取公钥上下文，以 SM4 解开平台包装，使用 SM2 C1C3C2 加密师生表单，提交 id 和 params。SM2、SM3、SM4 均由 Swift 实现，随机数使用系统 SecRandomCopyBytes。不加载脚本或网页，不执行自动刷新或绑卡。实现限用于一校通互操作，未经过独立安全审计。
+全部请求通过 URLSession 发往学校一卡通 HTTPS 服务。登录时按 PC 端协议获取公钥上下文，以 SM4 解开平台包装，使用 SM2 C1C3C2 加密师生表单，提交 id 和 params。SM2、SM3、SM4 均由 Swift 实现，随机数使用系统 SecRandomCopyBytes。不加载脚本或网页，不执行自动刷新或绑卡。实现限用于一卡通互操作，未经过独立安全审计。
