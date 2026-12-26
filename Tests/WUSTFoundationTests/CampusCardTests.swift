@@ -98,6 +98,24 @@ struct CampusCardTests {
         await #expect(throws: CampusCardError.loginRequired) { try await expired.defaultElectricityPath() }
     }
 
+    @Test func restoreMeterBookmarkWithoutBinding() async throws {
+        let original = CampusCardClient(token: "path", session: session)
+        let path = try await original.defaultElectricityPath()
+        #expect(path.first?.bookmark == nil)
+        let bookmark = try #require(path.last?.bookmark)
+        let saved = try JSONEncoder().encode(bookmark)
+        let decoded = try JSONDecoder().decode(CampusElectricityLocation.Bookmark.self, from: saved)
+        let next = CampusCardClient(token: "unbound", session: session)
+        let restored = try await next.electricityPath(for: decoded)
+        let meter = try #require(restored.last)
+        #expect(meter != path.last)
+        #expect(meter.name == "001")
+        #expect(try await next.electricity(at: meter).quantity == 1)
+        let unknown = try JSONDecoder().decode(CampusElectricityLocation.Bookmark.self,
+            from: Data(#"{"address":"001","fields":{"area":"1","level":"L","room":"unknown"}}"#.utf8))
+        await #expect(throws: CampusCardError.invalidSelection) { try await next.electricityPath(for: unknown) }
+    }
+
     @Test func bindElectricityVerifiesSchoolDefault() async throws {
         let client = CampusCardClient(token: "bind", session: session)
         let areas = try await client.electricityLocations()

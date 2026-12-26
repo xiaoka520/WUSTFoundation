@@ -52,6 +52,16 @@ public struct CampusElectricityLocation: Sendable, Hashable, Identifiable {
     public var isMeter: Bool { next == nil }
     public var id: Self { self }
 
+    /// A bookmark identifies a meter, not a login. Resolve it with the active client before use.
+    public struct Bookmark: Codable, Sendable, Equatable {
+        public let address: String
+        fileprivate let fields: [String: String]
+    }
+
+    public var bookmark: Bookmark? {
+        isMeter ? Bookmark(address: address, fields: fields) : nil
+    }
+
     // Config and the picker can return different display names or skip different levels.
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.owner == rhs.owner && lhs.fields == rhs.fields
@@ -231,6 +241,24 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
                                              address: (parent?.address ?? "") + item.name,
                                              owner: owner, fields: path, names: names, next: next)
         }
+    }
+
+    /// Resolve only server-offered choices. Never bind, guess by display name or reuse an old owner.
+    public func electricityPath(for bookmark: CampusElectricityLocation.Bookmark) async throws -> [CampusElectricityLocation] {
+        var path: [CampusElectricityLocation] = []
+        while path.count < CampusElectricityLocation.Kind.allCases.count {
+            try Task.checkCancellation()
+            let choices = try await electricityLocations(under: path.last)
+            guard let match = choices.first(where: {
+                $0.fields.allSatisfy { bookmark.fields[$0.key] == $0.value }
+            }) else { throw CampusCardError.invalidSelection }
+            path.append(match)
+            if match.isMeter {
+                guard match.fields == bookmark.fields else { throw CampusCardError.invalidSelection }
+                return path
+            }
+        }
+        throw CampusCardError.invalidSelection
     }
 
     /// Read a terminal selection without changing the school's default binding.
