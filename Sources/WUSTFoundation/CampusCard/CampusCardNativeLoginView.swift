@@ -4,6 +4,20 @@ import ImageIO
 
 @MainActor
 public struct CampusCardNativeLoginView: View {
+    /// The host can style the form while this view owns the challenge and login lifecycle.
+    public struct Fields {
+        @Binding public var account: String
+        @Binding public var password: String
+        @Binding public var captcha: String
+        public let image: Image?
+        public let message: String?
+        public let busy: Bool
+        public let canSubmit: Bool
+        public let reload: @MainActor () -> Void
+        public let submit: @MainActor () -> Void
+    }
+
+    private var content: ((Fields) -> AnyView)?
     @State private var account: String
     @State private var password = ""
     @State private var captcha = ""
@@ -18,7 +32,40 @@ public struct CampusCardNativeLoginView: View {
         self.onSignedIn = onSignedIn
     }
 
+    public init<Content: View>(
+        account: String = "", onSignedIn: @escaping @MainActor (CampusCardClient) -> Void,
+        @ViewBuilder content: @escaping (Fields) -> Content
+    ) {
+        self.init(account: account, onSignedIn: onSignedIn)
+        self.content = { AnyView(content($0)) }
+    }
+
+    private var canSubmit: Bool {
+        challenge != nil && !password.isEmpty && !account.isEmpty && !captcha.isEmpty && operation == nil
+    }
+
     public var body: some View {
+        Group {
+            if let content {
+                content(Fields(account: $account, password: $password, captcha: $captcha,
+                               image: image, message: message, busy: operation != nil, canSubmit: canSubmit,
+                               reload: { run(submit: false) }, submit: { run(submit: true) }))
+            } else {
+                defaultForm
+            }
+        }
+        .onAppear { if challenge == nil { run(submit: false) } }
+        .onDisappear {
+            operation?.cancel()
+            operation = nil
+            password = ""
+            captcha = ""
+            challenge = nil
+            image = nil
+        }
+    }
+
+    private var defaultForm: some View {
         Form {
             Section("一卡通登录") {
                 TextField("学工号", text: $account).disableAutocorrection(true)
@@ -48,26 +95,17 @@ public struct CampusCardNativeLoginView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(challenge == nil || password.isEmpty || account.isEmpty || captcha.isEmpty)
+                .disabled(!canSubmit)
                 if let message { Text(message).foregroundStyle(.red).font(.callout) }
             } footer: {
                 Text("登录即同意一校通用户协议和隐私声明")
             }
         }
         .disabled(operation != nil)
-        .onAppear { if challenge == nil { run(submit: false) } }
-        .onDisappear {
-            operation?.cancel()
-            operation = nil
-            password = ""
-            captcha = ""
-            challenge = nil
-            image = nil
-        }
     }
 
     private func run(submit: Bool) {
-        guard operation == nil else { return }
+        guard operation == nil, !submit || canSubmit else { return }
         message = nil
         operation = Task {
             defer { if !Task.isCancelled { operation = nil } }
