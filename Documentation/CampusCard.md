@@ -16,24 +16,6 @@ let meter = try await client.electricity()
 
 客户端仅在内存中使用。电费和卡余额复用同一客户端。退出或切换账号时丢弃客户端及旧结果，取消进行中的请求。仅在 `CampusCardError.loginRequired` 时提示重新登录一校通，不触发学校 CAS。不保存或记录密码、验证码、令牌或请求正文。
 
-## 协议与依赖
+## 协议与实现
 
-全部请求通过 URLSession 发往学校一校通 HTTPS 服务。登录时按 PC 端协议获取公钥上下文，以 SM2 C1C3C2 封装师生表单，提交 id 和 params。JSCore 仅执行本地加密库，使用 SecRandomCopyBytes 提供随机数。没有网页、远程脚本、自动刷新或绑卡操作。
-
-CampusCrypto.js 包含 MIT 许可及以下依赖。需要重新生成时，在空目录中安装依赖，保存下方入口为 crypto-entry.js，构建后将许可证和版本头保留在生成文件前。
-
-```sh
-npm install --ignore-scripts sm-crypto-v2@2.0.2 @noble/ciphers@1.3.0 @noble/curves@1.9.8 @noble/hashes@1.8.2 esbuild@0.25.12
-node_modules/.bin/esbuild crypto-entry.js --bundle --global-name=CardCrypto --outfile=CampusCrypto.js
-```
-
-```js
-import {sm2, sm4} from 'sm-crypto-v2'
-export function unwrap(bytes) {
-  return sm4.decrypt(bytes, Array.from('w687-9+3C_H&je_5', c => c.charCodeAt(0)), {output:'array'})
-}
-export function seal(bytes, key) {
-  if (!sm2.verifyPublicKey(key)) throw Error('invalid key')
-  return sm2.doEncrypt(bytes, key, 1)
-}
-```
+全部请求通过 URLSession 发往学校一校通 HTTPS 服务。登录时按 PC 端协议获取公钥上下文，以 SM4 解开平台包装，使用 SM2 C1C3C2 加密师生表单，提交 id 和 params。SM2、SM3、SM4 均由 Swift 实现，随机数使用系统 SecRandomCopyBytes。不加载脚本或网页，不执行自动刷新或绑卡。实现限用于一校通互操作，未经过独立安全审计。
