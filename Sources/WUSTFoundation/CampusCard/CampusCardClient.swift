@@ -9,14 +9,14 @@ public enum CampusCardError: LocalizedError, Equatable {
         switch self {
         case .invalidSelection: "请重新选择电表"
         case .loginFailed: "登录失败，请检查学工号、校园卡密码和验证码"
-        case .loginRequired: "请登录一校通服务平台"
+        case .loginRequired: "请登录一卡通服务平台"
         case .serviceDisabled: "电费查询暂未开放"
         case .missingRoom: "未获取到已绑定的房间"
         case .missingBalance: "未获取到校园卡余额"
         case .missingReading: "未获取到电表读数"
-        case .invalidResponse: "一校通返回的数据格式异常"
-        case .rejected: "一校通未能完成查询"
-        case .httpStatus(let status): "一校通请求失败（HTTP \(status)）"
+        case .invalidResponse: "一卡通返回的数据格式异常"
+        case .rejected: "一卡通未能完成查询"
+        case .httpStatus(let status): "一卡通请求失败（HTTP \(status)）"
         }
     }
 }

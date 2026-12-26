@@ -110,7 +110,7 @@ public struct CampusCardNativeLoginView: View {
                 .disabled(!canSubmit)
                 if let message { Text(message).foregroundStyle(.red).font(.callout) }
             } footer: {
-                Text("登录即同意一校通用户协议和隐私声明")
+                Text("登录即同意一卡通用户协议和隐私声明")
             }
         }
         .disabled(operation != nil)
