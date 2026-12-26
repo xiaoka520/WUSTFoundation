@@ -82,6 +82,22 @@ struct CampusCardTests {
         await #expect(throws: CampusCardError.missingRoom) { try await client.electricity() }
     }
 
+    @Test func defaultPathMatchesPickerWithoutRebinding() async throws {
+        let client = CampusCardClient(token: "path", session: session)
+        let path = try await client.defaultElectricityPath()
+        #expect(path.map(\.kind) == [.area, .level, .room])
+        #expect(path.map(\.isMeter) == [false, false, true])
+        #expect(path.last?.address == "东区照明一层001室")
+        let levels = try await client.electricityLocations(under: path.first)
+        let rooms = try await client.electricityLocations(under: levels.first)
+        #expect(path.last == rooms.first)
+        #expect(Set(path + rooms).count == 3)
+        let unbound = CampusCardClient(token: "unbound", session: session)
+        #expect(try await unbound.defaultElectricityPath().isEmpty)
+        let expired = CampusCardClient(token: "expired", session: session)
+        await #expect(throws: CampusCardError.loginRequired) { try await expired.defaultElectricityPath() }
+    }
+
     @Test func bindElectricityVerifiesSchoolDefault() async throws {
         let client = CampusCardClient(token: "bind", session: session)
         let areas = try await client.electricityLocations()
@@ -194,6 +210,10 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             if token == "bind" { return reply(Data(#"{"success":true}"#.utf8)) }
             result = "null"
         case "/server/utilities/config":
+            if token == "path" {
+                result = #"{"location":{"area":1,"areaName":"东区","level":"L","levelName":"照明一层","room":"001","roomName":"001室"}}"#
+                break
+            }
             if token == "expiredAfterBind" { return reply(Data(), status: 401) }
             if token == "bind" {
                 result = #"{"location":{"area":"1","level":"L","room":"001","unit":null}}"#
@@ -211,7 +231,7 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
                 #expect(fields["area"] == "" && fields["level"] == "")
                 let next = token == "cycle" ? "area" : "unit"
                 result = #"{"locationType":"area","nextLocationType":"\#(next)","end":false,"locationList":[{"id":1,"name":"东区"},{"id":2,"name":"西区"}]}"#
-            case "unit":
+            case "unit", "level":
                 #expect(fields["level"] == "")
                 result = #"{"locationType":"level","nextLocationType":"room","end":false,"locationList":[{"id":"L","name":"照明一层"}]}"#
             case "room":
