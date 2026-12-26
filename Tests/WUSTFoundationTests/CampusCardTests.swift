@@ -1,0 +1,101 @@
+import Foundation
+import Testing
+@testable import WUSTFoundation
+
+struct CampusCardTests {
+    private var session: URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CardProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    @Test func nativeLoginAndBoundMeter() async throws {
+        let challenge = try await CampusCardLogin.challenge(session: session)
+        let client = try await challenge.login(account: "student", password: "test-only", captcha: "1234")
+        #expect(try await client.cardBalance() == 0)
+        let meter = try await client.electricity()
+        #expect(meter.address == "宿舍一楼")
+        #expect(meter.cardBalance == 12)
+        #expect(meter.quantity == Decimal(string: "62.07"))
+        #expect(meter.balance == nil)
+        #expect(meter.estimatedBalance == Decimal(string: "35.38"))
+    }
+
+    @Test func preservesRealZeroAndRejectsInvalidReadings() async throws {
+        let meter = try await CampusCardClient(token: "zero", session: session).electricity()
+        #expect(meter.balance == 0 && meter.estimatedBalance == nil && meter.cardBalance == 15)
+        let invalid = CampusCardClient(token: "invalid", session: session)
+        await #expect(throws: CampusCardError.missingBalance) { try await invalid.cardBalance() }
+        await #expect(throws: CampusCardError.missingReading) { try await invalid.electricity() }
+    }
+
+    @Test func expiredSessionAndUnboundRoom() async {
+        let expired = CampusCardClient(token: "expired", session: session)
+        await #expect(throws: CampusCardError.loginRequired) { try await expired.cardBalance() }
+        let unbound = CampusCardClient(token: "unbound", session: session)
+        await #expect(throws: CampusCardError.missingRoom) { try await unbound.electricity() }
+    }
+}
+
+private final class CardProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        let token = request.value(forHTTPHeaderField: "Authorization")
+        #expect(url.host == "ykt.wust.edu.cn" && url.scheme == "https")
+        #expect(request.value(forHTTPHeaderField: "V8-Language") == "zh-CN")
+        func reply(_ data: Data, status: Int = 200) {
+            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        if token == "expired" { return reply(Data(), status: 401) }
+        if url.path == "/server/home/imgCode" {
+            #expect(request.httpMethod == "GET" && token == nil)
+            #expect(url.query?.hasPrefix("id=") == true)
+            return reply(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!)
+        }
+        #expect(request.httpMethod == "POST")
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count > 0 { body = Data(buffer.prefix(count)) }
+        }
+        let result: String
+        switch url.path {
+        case "/server/auth/getEncrypt":
+            #expect(String(decoding: body, as: UTF8.self) == #"{"pc":true}"#)
+            // Synthetic wrapped public key, generated offline.
+            result = #"{"id":"fixture","publicKey":"7fabUR3XkV9VeiqhO41gbINUBejstc1SgyUM51dh3iuPp1MPfaNnZUQh+/ebVC22UoM2rhMvZ/9sCNy4oWzzSz56RdiXMcw4YaT8XaZWdHwvWwQUOnmI8GGj6xOhrL1hvCWEBbBvBkNPUCVvRXPc69xN+3Jhi68HH2YvX8fjhz2PCjz2MYBLHYvmp1WcLPR2"}"#
+        case "/server/auth/host/pcauth":
+            let fields = try? JSONDecoder().decode([String:String].self, from: body)
+            #expect(fields?.count == 2 && fields?["id"] == "fixture")
+            #expect(fields?["params"]?.allSatisfy(\.isHexDigit) == true)
+            #expect(token == nil)
+            result = #"{"accessToken":"valid"}"#
+        case "/server/user/info":
+            #expect(token == "valid" || token == "invalid")
+            result = token == "invalid" ? #"{"user":{"balance":"12***"}}"# : #"{"user":{"balance":"0.00"}}"#
+        case "/server/utilities/typeList":
+            result = #"[{"utilityType":"electric","enable":true}]"#
+        case "/server/utilities/config":
+            result = token == "unbound" ? "{}" : #"{"location":{"room":"001","area":2,"unit":"","buildingName":"宿舍","levelName":"一楼"}}"#
+        case "/server/utilities/account":
+            let fields = try? JSONDecoder().decode([String:String].self, from: body)
+            #expect(fields == ["appId":"electric","utilityType":"electric","area":"2","bigArea":"","room":"001","building":"","level":"","unit":"","subArea":""])
+            switch token {
+            case "invalid": result = #"{"balance":15,"templateList":[{"code":"quantity","value":5,"unit":"元"}]}"#
+            case "zero": result = #"{"templateList":[{"code":"balance","value":0,"unit":"元"},{"code":"ykt_balance","value":15,"unit":"元"}]}"#
+            default: result = #"{"balance":"12.00","templateList":[{"code":"quantity","value":"62.07","unit":"度"},{"code":"price","value":0.57,"unit":"元/度"},{"code":"balance","value":null,"unit":"元"}]}"#
+            }
+        default: return reply(Data(), status: 404)
+        }
+        reply(Data("{\"success\":true,\"resultData\":\(result)}".utf8))
+    }
+}
