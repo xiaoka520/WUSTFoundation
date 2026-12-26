@@ -25,11 +25,11 @@ public struct CampusCardNativeLoginView: View {
     @State private var image: Image?
     @State private var message: String?
     @State private var operation: Task<Void, Never>?
-    private let onSignedIn: @MainActor (CampusCardClient) -> Void
+    private let onAuthenticated: @MainActor (CampusCardClient, String, String) -> Void
 
     public init(account: String = "", onSignedIn: @escaping @MainActor (CampusCardClient) -> Void) {
         _account = State(initialValue: account)
-        self.onSignedIn = onSignedIn
+        self.onAuthenticated = { client, _, _ in onSignedIn(client) }
     }
 
     public init<Content: View>(
@@ -37,6 +37,18 @@ public struct CampusCardNativeLoginView: View {
         @ViewBuilder content: @escaping (Fields) -> Content
     ) {
         self.init(account: account, onSignedIn: onSignedIn)
+        self.content = { AnyView(content($0)) }
+    }
+
+    /// For hosts offering local credential storage. Only passes the exact submitted
+    /// account and password after a successful login, never during challenge refresh.
+    public init<Content: View>(
+        account: String = "",
+        onAuthenticated: @escaping @MainActor (_ client: CampusCardClient, _ account: String, _ password: String) -> Void,
+        @ViewBuilder content: @escaping (Fields) -> Content
+    ) {
+        _account = State(initialValue: account)
+        self.onAuthenticated = onAuthenticated
         self.content = { AnyView(content($0)) }
     }
 
@@ -111,10 +123,12 @@ public struct CampusCardNativeLoginView: View {
             defer { if !Task.isCancelled { operation = nil } }
             if submit, let challenge {
                 do {
-                    let client = try await challenge.login(account: account, password: password, captcha: captcha)
+                    let submittedAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let submittedPassword = password
+                    let client = try await challenge.login(account: submittedAccount, password: submittedPassword, captcha: captcha)
                     try Task.checkCancellation()
                     password = ""
-                    onSignedIn(client)
+                    onAuthenticated(client, submittedAccount, submittedPassword)
                     return
                 } catch {
                     guard !Task.isCancelled else { return }

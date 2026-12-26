@@ -14,7 +14,9 @@ let meter = try await client.electricity()
 
 两个查询各自处理错误。未绑定房间也能单查卡余额。如果首页余额不可用，可展示电表响应中的 `meter.cardBalance`。电费按 `meter.address` 区分，`quantity` 单位为度，`price` 单位为元/度。优先显示实返 `balance`，缺失时可将 `estimatedBalance` 标为「估算」。缺失与 0 要分开。
 
-客户端仅在内存中使用。电费和卡余额复用同一客户端。退出或切换账号时丢弃客户端及旧结果，取消进行中的请求。仅在 `CampusCardError.loginRequired` 时提示重新登录一校通，不触发学校 CAS。不保存或记录密码、验证码、令牌或请求正文。
+客户端仅在内存中使用。电费和卡余额复用同一客户端。退出或切换账号时丢弃客户端及旧结果，取消进行中的请求。仅在 `CampusCardError.loginRequired` 时处理会话失效，不触发学校 CAS。WF 不持久化密码、验证码或令牌。
+
+宿主需要记住密码时，可使用 `CampusCardNativeLoginView(account:onAuthenticated:content:)`。登录成功后回调提供客户端及本次提交的账号、密码。仅在用户启用后存到本机钥匙串，退出时清除。按需恢复使用新 challenge 的 `login(account:password:)`，由宿主合并并限制重试。不要记录凭据或请求正文。
 
 ## 手动选择电表
 
