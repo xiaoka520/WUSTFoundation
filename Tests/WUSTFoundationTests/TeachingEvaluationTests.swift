@@ -13,6 +13,11 @@ struct TeachingEvaluationTests {
     @Test func batchLinkAndErrors() throws {
         let html = table("序号|学年学期|评价分类|评价批次|开始时间|结束时间|操作",
             "1|term|学生评价|期末|12-01|12-10|<!--<a href='/jsxsd/xspj/xspj_list.do?wrong'>分类</a>--><a href='/jsxsd/xspj/xspj_list.do?pj0502id=batch'>进入评价</a>")
+        let empty = table("序号|学年学期|评价分类|评价批次|开始时间|结束时间|操作", "未查询到数据！")
+        #expect(try EvaluationPage.batches(empty).isEmpty)
+        #expect(throws: TeachingEvaluationError.invalidPage) {
+            try EvaluationPage.batches(empty.replacingOccurrences(of: "未查询到数据", with: "系统异常"))
+        }
         let batch = try #require(EvaluationPage.batches(html).first)
         #expect(batch.listURL?.query == "pj0502id=batch")
         #expect(throws: TeachingEvaluationError.unavailable) {
