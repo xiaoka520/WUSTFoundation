@@ -24,12 +24,28 @@
 | 学校通知 | 校园、教务、学工、科研、研究生院五个通知源，支持分页、详情纯文本和 PDF 附件 | [学校通知](Documentation/Notices.md) |
 | 图书馆 | 只读查询借阅、即将到期、滞纳金、请求与书单，按需尝试 CAS 会话恢复 | [图书馆](Documentation/Library.md) |
 | 校车 | 查询门户校车时刻表，按需尝试恢复门户会话 | [校车时刻表](Documentation/CampusShuttle.md) |
+| 一卡通（YKT） | 使用学工号和校园卡密码独立登录，支持图形验证码识别与手动输入、会话恢复、按需换发令牌和校园卡余额查询 | [一卡通接入](Documentation/CampusCard.md)、[验证码识别](Documentation/CampusCardCaptcha.md) |
+| 宿舍电费 | 查询照明与空调电表的剩余电量、单价和电费余额，支持逐级选房、跨会话恢复电表书签和设置学校默认电表 | [选房与查电](Documentation/CampusCard.md#手动选择电表)、[设置默认电表](Documentation/CampusCard.md#保存学校默认电表) |
 
 个人中心已在官方网页核对，原生完整链路仍待验收。图书馆真实账号静默换票与借阅、校车真实门户会话仍待验收。
 
+## 一卡通与宿舍电费
+
+一卡通使用独立账号会话，无需学校 CAS。首次登录后，卡余额和电表查询共用同一个 `CampusCardClient`。未绑定宿舍也能单独查卡余额。
+
+```swift
+let challenge = try await CampusCardLogin.challenge()
+let client = try await challenge.login(account: studentID, password: campusCardPassword)
+let balance = try await client.cardBalance()
+let meter = try await client.electricity()
+```
+
+`electricity()` 读取学校默认表，`electricity(at:)` 只读查询所选电表。只有显式调用 `bindElectricity(at:)` 才会修改学校默认表。已实测分别查询照明和空调电表、切换默认表并恢复原绑定。
+
+学校未返回电费金额时，`meter.balance` 为 `nil`。若有剩余电量和单价，可将 `meter.estimatedBalance` 标为估算金额。校园卡余额与电费金额分开显示。
+
 ## 待支持
 
-- 一卡通余额、宿舍照明与空调电费查询
 - 研究生教务、学校日历与调休安排
 - [watchOS 核心功能](Documentation/WatchOSPlan.md)
 
