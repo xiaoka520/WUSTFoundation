@@ -453,6 +453,11 @@ extension WUSTLoginClient {
                 sessions.invalidateTeaching()
                 throw WUSTLoginClientError.notAuthenticated
             }
+            // Several queries load student info before their own page. Preserve
+            // its public error while invalidating the same teaching session.
+            if case StudentInfoServiceError.authenticationRequired = error {
+                sessions.invalidateTeaching()
+            }
             throw error
         }
     }

@@ -806,6 +806,21 @@ struct WUSTLoginClientTests {
         guard case .loginRequired = try await client.ensureSession() else { Issue.record("Old task revived session"); return }
     }
 
+    @Test func studentInfoExpiryDuringTermLookupInvalidatesTeaching() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        LoginTestServer.shared.update { $0.studentInfoStatus = 401 }
+        do {
+            _ = try await client.fetchAcademicTerms()
+            Issue.record("Expected student info to require authentication")
+        } catch StudentInfoServiceError.authenticationRequired {}
+        #expect(LoginTestServer.shared.count("/jsxsd/xskb/xskb_list.do") == 0)
+        guard case .loginRequired = try await client.ensureSession() else {
+            Issue.record("A successful blank page check must not revive an expired session")
+            return
+        }
+    }
+
     @Test func studentInfoReadReturnsServerIdentityAndKeepsSession() async throws {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])

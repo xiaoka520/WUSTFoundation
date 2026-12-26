@@ -16,6 +16,7 @@ final class LoginTestServer: @unchecked Sendable {
         var teachingCASStatus: Int?
         var serviceLanding: URL?
         var delay: TimeInterval = 0
+        var studentInfoStatus = 200
         var studentID = "test-account"
         var academicTermIDs = ["2027-2028-1", "2026-2027-2", "2026-2027-1", "2025-2026-2", "2025-2026-1"]
         var selectedTermID: String? = "2026-2027-1"
@@ -69,6 +70,7 @@ final class LoginTestServer: @unchecked Sendable {
             text = scenario.blankPageBody
             status = scenario.blankPageStatus
         case ("bkjx.wust.edu.cn", "/jsxsd/grxx/xsxx"):
+            status = scenario.studentInfoStatus
             var rows = Array(repeating: Array(repeating: "synthetic", count: 5), count: 50)
             rows[2] = ["院系：示例院系", "专业：示例专业", "", "班级：示例班级", "学号：" + scenario.studentID]
             text = "<table id='xjkpTable'><tbody>" + rows.map { "<tr>" + $0.map { "<td>" + $0 + "</td>" }.joined() + "</tr>" }.joined() + "</tbody></table>"
