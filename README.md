@@ -24,28 +24,13 @@
 | 学校通知 | 校园、教务、学工、科研、研究生院五个通知源，支持分页、详情纯文本和 PDF 附件 | [学校通知](Documentation/Notices.md) |
 | 图书馆 | 只读查询借阅、即将到期、滞纳金、请求与书单，按需尝试 CAS 会话恢复 | [图书馆](Documentation/Library.md) |
 | 校车 | 查询门户校车时刻表，按需尝试恢复门户会话 | [校车时刻表](Documentation/CampusShuttle.md) |
-| 一卡通（YKT） | 使用学工号和校园卡密码独立登录，支持图形验证码识别与手动输入、会话恢复、按需换发令牌和校园卡余额查询 | [一卡通接入](Documentation/CampusCard.md)、[验证码识别](Documentation/CampusCardCaptcha.md) |
-| 宿舍电费 | 查询照明与空调电表的剩余电量、单价和电费余额，支持逐级选房、跨会话恢复电表书签和设置学校默认电表 | [选房与查电](Documentation/CampusCard.md#手动选择电表)、[设置默认电表](Documentation/CampusCard.md#保存学校默认电表) |
+| 一卡通 | 学工号和校园卡密码登录、图形验证码识别与手动输入、会话恢复与按需续期、校园卡余额查询 | [一卡通接入](Documentation/CampusCard.md)、[验证码识别](Documentation/CampusCardCaptcha.md) |
+| 宿舍电费 | 查询照明与空调电表的剩余电量、单价和余额，金额缺失时可估算。支持逐级选房、恢复电表书签和设置学校默认表 | [选房与查电](Documentation/CampusCard.md#手动选择电表)、[设置默认电表](Documentation/CampusCard.md#保存学校默认电表) |
 | 胖乖生活登录与洗衣查询 | 短信或官方网页登录、凭据复用、门店和空闲洗衣机查询、使用中订单与剩余时间 | [胖乖生活登录与洗衣查询](Documentation/LaundryLogin.md) |
 | 胖乖设备扫码与洗衣下单 | 解析设备二维码、读取详情和模式、创建洗衣订单、准备一卡通预支付、查询订单状态 | [扫码与支付接入](Documentation/LaundryDeviceStart.md) |
 | 胖乖热水与饮水 | 沐浴热水器与饮水机解锁，饮水状态查询和结束用水，沐浴热水后付费订单和一卡通收银台接入 | [设备服务](Sources/WUSTFoundation/Laundry/ShowerUnlockService.swift)、[热水后付费](Documentation/ShowerPayment.md) |
 
 个人中心已在官方网页核对，原生完整链路仍待验收。图书馆真实账号静默换票与借阅、校车真实门户会话、胖乖实际支付与设备运行仍待验收。
-
-## 一卡通与宿舍电费
-
-一卡通使用独立账号会话，无需学校 CAS。首次登录后，卡余额和电表查询共用同一个 `CampusCardClient`。未绑定宿舍也能单独查卡余额。
-
-```swift
-let challenge = try await CampusCardLogin.challenge()
-let client = try await challenge.login(account: studentID, password: campusCardPassword)
-let balance = try await client.cardBalance()
-let meter = try await client.electricity()
-```
-
-`electricity()` 读取学校默认表，`electricity(at:)` 只读查询所选电表。只有显式调用 `bindElectricity(at:)` 才会修改学校默认表。已实测分别查询照明和空调电表、切换默认表并恢复原绑定。
-
-学校未返回电费金额时，`meter.balance` 为 `nil`。若有剩余电量和单价，可将 `meter.estimatedBalance` 标为估算金额。校园卡余额与电费金额分开显示。
 
 ## 待支持
 
