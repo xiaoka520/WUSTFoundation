@@ -34,6 +34,25 @@ struct CampusCardTests {
         #expect(meter.estimatedBalance == Decimal(string: "35.38"))
     }
 
+    @Test func reuseAndRotateSession() async throws {
+        let challenge = try await CampusCardLogin.challenge(session: session)
+        let client = try await challenge.login(account: "student", password: "test-only", captcha: "1234")
+        let saved = try JSONEncoder().encode(client.snapshot)
+        let restored = try JSONDecoder().decode(CampusCardSessionSnapshot.self, from: saved)
+        let resumed = CampusCardClient(snapshot: restored, session: session)
+        #expect(try await resumed.cardBalance() == 0)
+        let rotated = try await resumed.renewed()
+        #expect(try await rotated.cardBalance() == 16)
+        await #expect(throws: CampusCardError.loginRequired) { try await rotated.renewed() }
+        await #expect(throws: CampusCardError.loginRequired) {
+            try await CampusCardClient(token: "expired", session: session).renewed()
+        }
+        let bad = Data(#"{"accessToken":"bad\nheader"}"#.utf8)
+        #expect(throws: CampusCardError.invalidResponse) {
+            try JSONDecoder().decode(CampusCardSessionSnapshot.self, from: bad)
+        }
+    }
+
     @Test func preservesRealZeroAndRejectsInvalidReadings() async throws {
         let meter = try await CampusCardClient(token: "zero", session: session).electricity()
         #expect(meter.balance == 0 && meter.estimatedBalance == nil && meter.cardBalance == 15)
@@ -123,8 +142,17 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             #expect(fields?.count == 2 && fields?["id"] == "fixture")
             #expect(fields?["params"]?.allSatisfy(\.isHexDigit) == true)
             #expect(token == nil)
-            result = #"{"accessToken":"valid"}"#
+            result = #"{"accessToken":"valid","refreshToken":"first"}"#
+        case "/server/auth/updateToken":
+            #expect(token == nil)
+            let fields = try? JSONDecoder().decode([String:String].self, from: body)
+            if fields == ["refreshToken":"second"] {
+                return reply(Data(#"{"success":false,"message":"token过期"}"#.utf8))
+            }
+            #expect(fields == ["refreshToken":"first"])
+            result = #"{"accessToken":"rotated","refreshToken":"second"}"#
         case "/server/user/info":
+            if token == "rotated" { result = #"{"user":{"balance":16}}"#; break }
             #expect(token == "valid" || token == "invalid")
             result = token == "invalid" ? #"{"user":{"balance":"12***"}}"# : #"{"user":{"balance":"0.00"}}"#
         case "/server/utilities/typeList":

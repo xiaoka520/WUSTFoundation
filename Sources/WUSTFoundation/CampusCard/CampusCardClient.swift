@@ -67,17 +67,60 @@ private struct LocationPage: Decodable {
     let locationList: [Item]
 }
 
-/// One in-memory PC login. Discard the client on logout or account switch.
+/// Sensitive PC credentials. Store only in the account's protected Keychain item.
+public struct CampusCardSessionSnapshot: Codable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    fileprivate let accessToken: String
+    fileprivate let refreshToken: String?
+    public var description: String { "CampusCardSessionSnapshot" }
+    public var debugDescription: String { description }
+
+    init(accessToken: String, refreshToken: String? = nil) {
+        self.accessToken = accessToken
+        self.refreshToken = refreshToken
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let access = try values.decode(String.self, forKey: .accessToken)
+        let refresh = try values.decodeIfPresent(String.self, forKey: .refreshToken)
+        func valid(_ value: String) -> Bool {
+            !value.isEmpty && value.utf8.allSatisfy { (33...126).contains($0) }
+        }
+        guard valid(access), refresh.map(valid) ?? true else { throw CampusCardError.invalidResponse }
+        self.init(accessToken: access, refreshToken: refresh)
+    }
+}
+
+/// One PC session. Discard the client and snapshot on logout or account switch.
 public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     private let owner = UUID()
-    private let token: String
+    public let snapshot: CampusCardSessionSnapshot
     private let session: URLSession
     public var description: String { "CampusCardClient" }
     public var debugDescription: String { description }
 
     init(token: String, session: URLSession = URLSession(configuration: .ephemeral)) {
-        self.token = token
+        self.init(snapshot: .init(accessToken: token), session: session)
+    }
+
+    /// Restore without a network request. A business query validates the access token.
+    public init(snapshot: CampusCardSessionSnapshot) {
+        self.init(snapshot: snapshot, session: URLSession(configuration: .ephemeral))
+    }
+
+    init(snapshot: CampusCardSessionSnapshot, session: URLSession) {
+        self.snapshot = snapshot
         self.session = session
+    }
+
+    /// One on-demand exchange after loginRequired. Persist the returned pair together.
+    public func renewed() async throws -> Self {
+        guard let refresh = snapshot.refreshToken else { throw CampusCardError.loginRequired }
+        try Task.checkCancellation()
+        let next: CampusCardSessionSnapshot = try await CampusCardHTTP(session: session)
+            .post("auth/updateToken", ["refreshToken": refresh])
+        guard next.refreshToken != nil else { throw CampusCardError.invalidResponse }
+        return Self(snapshot: next, session: session)
     }
 
     /// Independent of dormitory binding. A missing or masked balance is never zero.
@@ -176,7 +219,7 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     }
 
     private func post<T: Decodable>(_ path: String, _ body: [String: String] = [:]) async throws -> T {
-        try await CampusCardHTTP(session: session).post(path, body, token: token)
+        try await CampusCardHTTP(session: session).post(path, body, token: snapshot.accessToken)
     }
 }
 
@@ -222,12 +265,16 @@ struct CampusCardHTTP: Sendable {
 
 private struct Envelope<T: Decodable>: Decodable {
     let data: T
-    enum Keys: CodingKey { case success, resultData, code }
+    enum Keys: CodingKey { case success, resultData, code, message }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         guard try container.decode(Bool.self, forKey: .success) else {
             let code = try? container.decode(Scalar.self, forKey: .code)
-            throw code?.text == "401" ? CampusCardError.loginRequired : CampusCardError.rejected
+            let message = try? container.decode(String.self, forKey: .message)
+            if code?.text == "401" || message?.lowercased() == "token过期" {
+                throw CampusCardError.loginRequired
+            }
+            throw CampusCardError.rejected
         }
         data = try container.decode(T.self, forKey: .resultData)
     }
