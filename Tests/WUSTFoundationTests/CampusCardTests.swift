@@ -3,6 +3,19 @@ import Testing
 @testable import WUSTFoundation
 
 struct CampusCardTests {
+    @Test func standardCipherVectors() throws {
+        let digest = CardSM2.decodeHex("66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0")
+        #expect(CardSM3.hash(Array("abc".utf8)) == digest)
+        let key = try #require(CardSM2.decodeHex("0123456789abcdeffedcba9876543210"))
+        let block = try #require(CardSM2.decodeHex("681edf34d206965e86b3e94f536e4246"))
+        #expect(CardSM4.decrypt(block, keys: CardSM4.decryptionKeys(key)) == key)
+        var invalid = [UInt8](repeating: 0, count: 65)
+        invalid[0] = 4
+        #expect(throws: CampusCardError.invalidResponse) {
+            try CardSM2.encrypt([1], publicKey: invalid)
+        }
+    }
+
     private var session: URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CardProtocol.self]
