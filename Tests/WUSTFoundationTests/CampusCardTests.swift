@@ -82,6 +82,31 @@ struct CampusCardTests {
         await #expect(throws: CampusCardError.missingRoom) { try await client.electricity() }
     }
 
+    @Test func bindElectricityVerifiesSchoolDefault() async throws {
+        let client = CampusCardClient(token: "bind", session: session)
+        let areas = try await client.electricityLocations()
+        let area = try #require(areas.first)
+        await #expect(throws: CampusCardError.invalidSelection) { try await client.bindElectricity(at: area) }
+        let levels = try await client.electricityLocations(under: area)
+        let rooms = try await client.electricityLocations(under: levels.first)
+        let room = try #require(rooms.first)
+        let other = CampusCardClient(token: "another", session: session)
+        await #expect(throws: CampusCardError.invalidSelection) { try await other.bindElectricity(at: room) }
+        try await client.bindElectricity(at: room)
+    }
+
+    @Test func bindingRefusalAndUnconfirmedWrite() async throws {
+        for (token, expected) in [("denyBind", CampusCardError.rejected), ("wrongDefault", .bindingUnconfirmed),
+                                  ("expiredAfterBind", .bindingUnconfirmed)] {
+            let client = CampusCardClient(token: token, session: session)
+            let areas = try await client.electricityLocations()
+            let levels = try await client.electricityLocations(under: areas.first)
+            let rooms = try await client.electricityLocations(under: levels.first)
+            let room = try #require(rooms.first)
+            await #expect(throws: expected) { try await client.bindElectricity(at: room) }
+        }
+    }
+
     @Test func rejectPartialStaleAndCyclicSelections() async throws {
         let client = CampusCardClient(token: "unbound", session: session)
         let areas = try await client.electricityLocations()
@@ -157,7 +182,24 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             result = token == "invalid" ? #"{"user":{"balance":"12***"}}"# : #"{"user":{"balance":"0.00"}}"#
         case "/server/utilities/typeList":
             result = #"[{"utilityType":"electric","enable":true}]"#
+        case "/server/utilities/bind":
+            #expect(["bind", "denyBind", "wrongDefault", "expiredAfterBind"].contains(token ?? ""))
+            let fields = try? JSONDecoder().decode([String:String].self, from: body)
+            #expect(fields == ["utilityType":"electric", "appId":"electric",
+                               "bigArea":"", "bigAreaName":"", "area":"1", "areaName":"东区",
+                               "building":"", "buildingName":"", "unit":"", "unitName":"",
+                               "level":"L", "levelName":"照明一层", "room":"001", "roomName":"001",
+                               "subArea":"", "subAreaName":""])
+            if token == "denyBind" { return reply(Data(#"{"success":false}"#.utf8)) }
+            if token == "bind" { return reply(Data(#"{"success":true}"#.utf8)) }
+            result = "null"
         case "/server/utilities/config":
+            if token == "expiredAfterBind" { return reply(Data(), status: 401) }
+            if token == "bind" {
+                result = #"{"location":{"area":"1","level":"L","room":"001","unit":null}}"#
+                break
+            }
+            #expect(token != "denyBind")
             result = token == "unbound" ? "{}" : #"{"location":{"room":"001","area":2,"unit":"","buildingName":"宿舍","levelName":"一楼"}}"#
         case "/server/utilities/location":
             let fields = (try? JSONDecoder().decode([String:String].self, from: body)) ?? [:]

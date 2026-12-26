@@ -1,12 +1,13 @@
 import Foundation
 
 public enum CampusCardError: LocalizedError, Equatable {
-    case invalidSelection
+    case invalidSelection, bindingUnconfirmed
     case loginRequired, serviceDisabled, missingRoom, missingBalance, missingReading
     case loginFailed, invalidResponse, rejected, httpStatus(Int)
 
     public var errorDescription: String? {
         switch self {
+        case .bindingUnconfirmed: "未能确认默认电表，请刷新查看学校当前设置"
         case .invalidSelection: "请重新选择电表"
         case .loginFailed: "登录失败，请检查学工号、校园卡密码和验证码"
         case .loginRequired: "请登录一卡通服务平台"
@@ -53,6 +54,7 @@ public struct CampusElectricityLocation: Sendable, Hashable, Identifiable {
 
     fileprivate let owner: UUID
     fileprivate let fields: [String: String]
+    fileprivate let names: [String: String]
     fileprivate let next: Kind?
 }
 
@@ -193,9 +195,11 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
             }
             var path = fields
             path[key] = id
+            var names = parent?.names ?? [:]
+            names[key] = item.name
             return CampusElectricityLocation(kind: page.locationType, name: item.name,
                                              address: (parent?.address ?? "") + item.name,
-                                             owner: owner, fields: path, next: next)
+                                             owner: owner, fields: path, names: names, next: next)
         }
     }
 
@@ -203,6 +207,41 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     public func electricity(at location: CampusElectricityLocation) async throws -> CampusElectricityReading {
         guard location.owner == owner, location.isMeter else { throw CampusCardError.invalidSelection }
         return try await meter(location.fields, address: location.address)
+    }
+
+    /// Changes the school-side default. Submit once, then verify the full location via config.
+    /// If the outcome is uncertain, read the default again instead of replaying the write.
+    public func bindElectricity(at location: CampusElectricityLocation) async throws {
+        guard location.owner == owner, location.isMeter, location.fields["room"] != nil else {
+            throw CampusCardError.invalidSelection
+        }
+        var body = Self.locationBody(location.fields)
+        for kind in CampusElectricityLocation.Kind.allCases {
+            body[kind.rawValue + "Name"] = location.names[kind.rawValue] ?? ""
+        }
+        try Task.checkCancellation()
+        let http = CampusCardHTTP(session: session)
+        do {
+            let _: ResponseStatus = try await http.response("utilities/bind", body, token: snapshot.accessToken)
+        } catch CampusCardError.loginRequired {
+            throw CampusCardError.loginRequired
+        } catch CampusCardError.rejected {
+            throw CampusCardError.rejected
+        } catch {
+            try Task.checkCancellation()
+            throw CampusCardError.bindingUnconfirmed
+        }
+
+        // A failure after the server accepted the write must not trigger a login-and-retry.
+        do {
+            let config: Config = try await post("utilities/config", Self.electric)
+            guard let saved = config.location, CampusElectricityLocation.Kind.allCases.allSatisfy({
+                (saved[$0.rawValue]?.text ?? "") == (location.fields[$0.rawValue] ?? "")
+            }) else { throw CampusCardError.bindingUnconfirmed }
+        } catch {
+            try Task.checkCancellation()
+            throw CampusCardError.bindingUnconfirmed
+        }
     }
 
     private static func locationBody(_ fields: [String: String]) -> [String: String] {
@@ -247,6 +286,11 @@ struct CampusCardHTTP: Sendable {
     }
 
     func post<T: Decodable>(_ path: String, _ body: some Encodable, token: String? = nil) async throws -> T {
+        let envelope: Envelope<T> = try await response(path, body, token: token)
+        return envelope.data
+    }
+
+    fileprivate func response<T: Decodable>(_ path: String, _ body: some Encodable, token: String?) async throws -> T {
         let raw = try await send(path, body: JSONEncoder().encode(body), token: token)
         let decoder = JSONDecoder()
         do {
@@ -254,7 +298,7 @@ struct CampusCardHTTP: Sendable {
             if let wrapped = try decoder.decode(Wrapper.self, from: raw).data {
                 data = try CampusCardCipher().unwrap(wrapped)
             }
-            return try decoder.decode(Envelope<T>.self, from: data).data
+            return try decoder.decode(T.self, from: data)
         } catch is DecodingError {
             throw CampusCardError.invalidResponse
         }
@@ -263,9 +307,8 @@ struct CampusCardHTTP: Sendable {
     private struct Wrapper: Decodable { let data: String? }
 }
 
-private struct Envelope<T: Decodable>: Decodable {
-    let data: T
-    enum Keys: CodingKey { case success, resultData, code, message }
+private struct ResponseStatus: Decodable {
+    enum Keys: CodingKey { case success, code, message }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         guard try container.decode(Bool.self, forKey: .success) else {
@@ -276,6 +319,15 @@ private struct Envelope<T: Decodable>: Decodable {
             }
             throw CampusCardError.rejected
         }
+    }
+}
+
+private struct Envelope<T: Decodable>: Decodable {
+    let data: T
+    enum Keys: CodingKey { case resultData }
+    init(from decoder: Decoder) throws {
+        _ = try ResponseStatus(from: decoder)
+        let container = try decoder.container(keyedBy: Keys.self)
         data = try container.decode(T.self, forKey: .resultData)
     }
 }
