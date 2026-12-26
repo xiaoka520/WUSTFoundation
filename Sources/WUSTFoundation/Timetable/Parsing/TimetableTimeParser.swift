@@ -35,7 +35,6 @@ struct TimetableTimeParser {
             let part = segment.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !part.isEmpty else { throw failure(field, .emptySegment) }
             let bounds = part.split(separator: "-", omittingEmptySubsequences: false)
-            guard (1...2).contains(bounds.count) else { throw failure(field, .invalidRange) }
 
             func number(_ bound: Substring) throws -> Int {
                 let digits = bound.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,6 +45,19 @@ struct TimetableTimeParser {
                 return value
             }
 
+            // Two endpoints denote a range. Longer section lists enumerate each
+            // period explicitly, so gaps must survive and weeks stay strict.
+            if bounds.count > 2 {
+                guard field == .sections else { throw failure(field, .invalidRange) }
+                var previous = 0
+                for bound in bounds {
+                    let value = try number(bound)
+                    guard value >= previous else { throw failure(field, .invalidRange) }
+                    result.insert(value)
+                    previous = value
+                }
+                continue
+            }
             let start = try number(bounds[0])
             let end = bounds.count == 2 ? try number(bounds[1]) : start
             guard start <= end else { throw failure(field, .invalidRange) }

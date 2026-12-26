@@ -128,6 +128,24 @@ struct TimetableParserTests {
         #expect(time.sections == [1, 3, 4])
     }
 
+    @Test func enumeratedSectionsPreserveGapsAndDeduplicateRows() throws {
+        let course = TimetableHTML.course(time: "1-12(周)[05-06-07-08节]")
+        let row = TimetableHTML.page(cells: ["", "", "", "", "", course, ""])
+        let html = row.replacingOccurrences(of: "<tr><th>备注", with:
+            "<tr><th>第四大节</th>" + String(repeating: "<td><div class='kbcontent'></div></td>", count: 5)
+            + "<td><div class='kbcontent'>\(course)</div></td><td><div class='kbcontent'></div></td></tr><tr><th>备注")
+        let table = try TimetableParser().parse(from: html, term: TimetableHTML.term, maxWeek: 30, maxSection: 12)
+        #expect(table.meetings.count == 1)
+        #expect(table.meetings.first?.sections == [5, 6, 7, 8])
+        let parser = TimetableTimeParser()
+        for list in ["01-12", "01-02-03-04-05-06-07-08-09-10-11-12"] {
+            let time = try parser.parse(from: "1(周)[\(list)节]", maxWeek: 30, maxSection: 12)
+            #expect(time.sections == Array(1...12))
+        }
+        let gaps = try parser.parse(from: "1(周)[01-02-02-05-06,06-07节]", maxWeek: 30, maxSection: 12)
+        #expect(gaps.sections == [1, 2, 5, 6, 7])
+    }
+
     @Test func localizedTimeAndWeekParity() throws {
         let odd = TimetableHTML.course(time: "１－６，９（单周） ［０１、０３－０４节］")
         let even = TimetableHTML.course(time: "1–5,8~10(双周)[03—04节]")
@@ -146,7 +164,10 @@ struct TimetableParserTests {
             ("2(单周)[01节]", .weeks, .emptyParity),
             ("1(周)[12-13节]", .sections, .outOfBounds),
             ("1(周)[03-01节]", .sections, .invalidRange),
-            ("1(周)[private-text-value-here节]", .sections, .invalidRange),
+            ("1(周)[01-03-02节]", .sections, .invalidRange),
+            ("1(周)[01-02-13节]", .sections, .outOfBounds),
+            ("1(周)[01--03节]", .sections, .invalidNumber),
+            ("1(周)[private-text-value-here节]", .sections, .invalidNumber),
             ("1(周)[private节]", .sections, .invalidNumber)
         ]
         for (text, field, reason) in cases {
