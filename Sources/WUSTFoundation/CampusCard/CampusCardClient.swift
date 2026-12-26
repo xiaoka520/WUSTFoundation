@@ -1,11 +1,13 @@
 import Foundation
 
 public enum CampusCardError: LocalizedError, Equatable {
+    case invalidSelection
     case loginRequired, serviceDisabled, missingRoom, missingBalance, missingReading
     case loginFailed, invalidResponse, rejected, httpStatus(Int)
 
     public var errorDescription: String? {
         switch self {
+        case .invalidSelection: "请重新选择电表"
         case .loginFailed: "登录失败，请检查学工号、校园卡密码和验证码"
         case .loginRequired: "请登录一校通服务平台"
         case .serviceDisabled: "电费查询暂未开放"
@@ -37,8 +39,37 @@ public struct CampusElectricityReading: Sendable, Equatable {
     }
 }
 
+/// A server-provided choice. Each choice carries its ancestors and belongs to one login.
+public struct CampusElectricityLocation: Sendable, Hashable, Identifiable {
+    public enum Kind: String, Decodable, CaseIterable, Sendable {
+        case bigArea, area, building, unit, level, room, subArea
+    }
+
+    public let kind: Kind
+    public let name: String
+    public let address: String
+    public var isMeter: Bool { next == nil }
+    public var id: Self { self }
+
+    fileprivate let owner: UUID
+    fileprivate let fields: [String: String]
+    fileprivate let next: Kind?
+}
+
+private struct LocationPage: Decodable {
+    struct Item: Decodable {
+        let id: Scalar
+        let name: String
+    }
+    let locationType: CampusElectricityLocation.Kind
+    let nextLocationType: String?
+    let end: Bool
+    let locationList: [Item]
+}
+
 /// One in-memory PC login. Discard the client on logout or account switch.
 public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    private let owner = UUID()
     private let token: String
     private let session: URLSession
     public var description: String { "CampusCardClient" }
@@ -56,23 +87,92 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
         return value
     }
 
-    /// Reads only the current bound meter. No binding changes or payment requests.
-    public func electricity() async throws -> CampusElectricityReading {
+    private static let electric = ["utilityType": "electric", "appId": "electric"]
+
+    private func checkElectricity() async throws {
         let types: [Utility] = try await post("utilities/typeList")
         guard types.contains(where: { $0.utilityType == "electric" && $0.enable == true }) else {
             throw CampusCardError.serviceDisabled
         }
-        var body = ["utilityType": "electric", "appId": "electric"]
-        let config: Config = try await post("utilities/config", body)
+    }
+
+    /// Query the bound meter without changing any selection or binding.
+    public func electricity() async throws -> CampusElectricityReading {
+        try await checkElectricity()
+        let config: Config = try await post("utilities/config", Self.electric)
         guard let location = config.location, let room = location["room"]?.text,
               !room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw CampusCardError.missingRoom
         }
-        let fields = ["bigArea", "area", "building", "unit", "level", "room", "subArea"]
-        for key in fields { body[key] = location[key]?.text ?? "" }
-        let address = fields.compactMap { location[$0 + "Name"]?.text }.joined()
-        let account: Account = try await post("utilities/account", body)
-        return try account.reading(address: address.isEmpty ? room : address)
+        let keys = CampusElectricityLocation.Kind.allCases.map(\.rawValue)
+        let address = keys.compactMap { location[$0 + "Name"]?.text }.joined()
+        var fields = [String: String]()
+        for key in keys { fields[key] = location[key]?.text }
+        return try await meter(fields, address: address.isEmpty ? room : address)
+    }
+
+    /// Start with nil. Pass a returned nonterminal choice to load its children.
+    /// The server can skip levels (e.g. requesting unit may return level).
+    public func electricityLocations(
+        under parent: CampusElectricityLocation? = nil
+    ) async throws -> [CampusElectricityLocation] {
+        typealias Kind = CampusElectricityLocation.Kind
+        let requested: Kind
+        if let parent {
+            guard parent.owner == owner, let next = parent.next else { throw CampusCardError.invalidSelection }
+            requested = next
+        } else {
+            try await checkElectricity()
+            requested = .bigArea
+        }
+        let fields = parent?.fields ?? [:]
+        var body = Self.locationBody(fields)
+        body["locationType"] = requested.rawValue
+        let page: LocationPage = try await post("utilities/location", body)
+        let key = page.locationType.rawValue
+        guard fields[key] == nil else { throw CampusCardError.invalidResponse }
+        let next: Kind?
+        if page.end {
+            next = nil
+        } else {
+            guard let value = page.nextLocationType.flatMap(Kind.init(rawValue:)),
+                  value != page.locationType, fields[value.rawValue] == nil else {
+                throw CampusCardError.invalidResponse
+            }
+            next = value
+        }
+
+        var seen = Set<String>()
+        return try page.locationList.map { item in
+            guard let id = item.id.text, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  seen.insert(id).inserted, !item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw CampusCardError.invalidResponse
+            }
+            var path = fields
+            path[key] = id
+            return CampusElectricityLocation(kind: page.locationType, name: item.name,
+                                             address: (parent?.address ?? "") + item.name,
+                                             owner: owner, fields: path, next: next)
+        }
+    }
+
+    /// Read a terminal selection without changing the school's default binding.
+    public func electricity(at location: CampusElectricityLocation) async throws -> CampusElectricityReading {
+        guard location.owner == owner, location.isMeter else { throw CampusCardError.invalidSelection }
+        return try await meter(location.fields, address: location.address)
+    }
+
+    private static func locationBody(_ fields: [String: String]) -> [String: String] {
+        var body = electric
+        for kind in CampusElectricityLocation.Kind.allCases {
+            body[kind.rawValue] = fields[kind.rawValue] ?? ""
+        }
+        return body
+    }
+
+    private func meter(_ fields: [String: String], address: String) async throws -> CampusElectricityReading {
+        let account: Account = try await post("utilities/account", Self.locationBody(fields))
+        return try account.reading(address: address)
     }
 
     private func post<T: Decodable>(_ path: String, _ body: [String: String] = [:]) async throws -> T {

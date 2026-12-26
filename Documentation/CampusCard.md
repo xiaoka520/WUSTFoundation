@@ -16,6 +16,23 @@ let meter = try await client.electricity()
 
 客户端仅在内存中使用。电费和卡余额复用同一客户端。退出或切换账号时丢弃客户端及旧结果，取消进行中的请求。仅在 `CampusCardError.loginRequired` 时提示重新登录一校通，不触发学校 CAS。不保存或记录密码、验证码、令牌或请求正文。
 
+## 手动选择电表
+
+首次调用 `try await client.electricityLocations()`。列表显示每个选项的 `name`，标题使用实际返回的 `kind`。学校可以跳过空层级，例如直接返回校区，或从楼栋跳到楼层。请勿自行拼接房号或推算另一块电表的编号。
+
+```swift
+// choice 为用户从上次结果中选中的 CampusElectricityLocation
+if choice.isMeter {
+    let reading = try await client.electricity(at: choice)
+    // 展示 reading.address 和电表读数
+} else {
+    let children = try await client.electricityLocations(under: choice)
+    // 展示下一级，空数组表示此处暂无可选项
+}
+```
+
+每个选项携带所属路径，只在当前客户端有效。上一级改选时清空下级选项并丢弃旧请求结果。保留最终选项可刷新当前电表，切回默认时调用 `client.electricity()`。手选流程只读服务开关、地址列表及所选电表，不要求先成功读取默认房间，也不会修改绑定。服务端是否允许未绑定用户查询取决于学校权限。
+
 ## 协议与实现
 
 全部请求通过 URLSession 发往学校一校通 HTTPS 服务。登录时按 PC 端协议获取公钥上下文，以 SM4 解开平台包装，使用 SM2 C1C3C2 加密师生表单，提交 id 和 params。SM2、SM3、SM4 均由 Swift 实现，随机数使用系统 SecRandomCopyBytes。不加载脚本或网页，不执行自动刷新或绑卡。实现限用于一校通互操作，未经过独立安全审计。

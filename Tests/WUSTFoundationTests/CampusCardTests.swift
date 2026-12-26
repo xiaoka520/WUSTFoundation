@@ -42,6 +42,38 @@ struct CampusCardTests {
         await #expect(throws: CampusCardError.missingReading) { try await invalid.electricity() }
     }
 
+    @Test func selectMeterWithoutBindingAndChangeParent() async throws {
+        let client = CampusCardClient(token: "unbound", session: session)
+        let areas = try await client.electricityLocations()
+        #expect(areas.map(\.kind) == [.area, .area])
+        for area in areas {
+            let levels = try await client.electricityLocations(under: area)
+            let level = try #require(levels.first)
+            #expect(level.kind == .level && !level.isMeter)
+            let rooms = try await client.electricityLocations(under: level)
+            let room = try #require(rooms.first)
+            #expect(room.isMeter && room.address == area.name + "照明一层001")
+            let reading = try await client.electricity(at: room)
+            #expect(reading.address == room.address)
+            #expect(reading.quantity == (area.name == "东区" ? 1 : 2))
+            await #expect(throws: CampusCardError.invalidSelection) {
+                try await client.electricityLocations(under: room)
+            }
+        }
+        await #expect(throws: CampusCardError.missingRoom) { try await client.electricity() }
+    }
+
+    @Test func rejectPartialStaleAndCyclicSelections() async throws {
+        let client = CampusCardClient(token: "unbound", session: session)
+        let areas = try await client.electricityLocations()
+        let area = try #require(areas.first)
+        await #expect(throws: CampusCardError.invalidSelection) { try await client.electricity(at: area) }
+        let other = CampusCardClient(token: "another", session: session)
+        await #expect(throws: CampusCardError.invalidSelection) { try await other.electricityLocations(under: area) }
+        let cyclic = CampusCardClient(token: "cycle", session: session)
+        await #expect(throws: CampusCardError.invalidResponse) { try await cyclic.electricityLocations() }
+    }
+
     @Test func expiredSessionAndUnboundRoom() async {
         let expired = CampusCardClient(token: "expired", session: session)
         await #expect(throws: CampusCardError.loginRequired) { try await expired.cardBalance() }
@@ -99,8 +131,33 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             result = #"[{"utilityType":"electric","enable":true}]"#
         case "/server/utilities/config":
             result = token == "unbound" ? "{}" : #"{"location":{"room":"001","area":2,"unit":"","buildingName":"宿舍","levelName":"一楼"}}"#
+        case "/server/utilities/location":
+            let fields = (try? JSONDecoder().decode([String:String].self, from: body)) ?? [:]
+            #expect(fields.count == 10 && fields["utilityType"] == "electric" && fields["appId"] == "electric")
+            #expect(fields["bigArea"] == "" && fields["building"] == "" && fields["unit"] == "")
+            #expect(fields["room"] == "" && fields["subArea"] == "")
+            switch fields["locationType"] {
+            case "bigArea":
+                #expect(fields["area"] == "" && fields["level"] == "")
+                let next = token == "cycle" ? "area" : "unit"
+                result = #"{"locationType":"area","nextLocationType":"\#(next)","end":false,"locationList":[{"id":1,"name":"东区"},{"id":2,"name":"西区"}]}"#
+            case "unit":
+                #expect(fields["level"] == "")
+                result = #"{"locationType":"level","nextLocationType":"room","end":false,"locationList":[{"id":"L","name":"照明一层"}]}"#
+            case "room":
+                #expect(fields["level"] == "L")
+                result = #"{"locationType":"room","end":true,"nextLocationType":null,"locationList":[{"id":"001","name":"001"}]}"#
+            default: return reply(Data(), status: 400)
+            }
         case "/server/utilities/account":
             let fields = try? JSONDecoder().decode([String:String].self, from: body)
+            if token == "unbound" {
+                let area = fields?["area"] ?? ""
+                #expect(["1", "2"].contains(area))
+                #expect(fields == ["appId":"electric","utilityType":"electric","area":area,"bigArea":"","room":"001","building":"","level":"L","unit":"","subArea":""])
+                result = #"{"templateList":[{"code":"quantity","value":"\#(area)","unit":"度"}]}"#
+                break
+            }
             #expect(fields == ["appId":"electric","utilityType":"electric","area":"2","bigArea":"","room":"001","building":"","level":"","unit":"","subArea":""])
             switch token {
             case "invalid": result = #"{"balance":15,"templateList":[{"code":"quantity","value":5,"unit":"元"}]}"#
