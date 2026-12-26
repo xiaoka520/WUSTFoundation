@@ -85,7 +85,10 @@ enum EvaluationPage {
             for row in try table.select("tr") {
                 let cells = try row.select("td").array()
                 if cells.isEmpty { continue }
-                if cells.count == 1, try cells[0].text().contains("暂无数据") { continue }
+                if cells.count == 1 {
+                    let message = try cells[0].text()
+                    if message.contains("暂无数据") || message.contains("未查询到数据") { continue }
+                }
                 guard cells.count == headers.count else { throw invalid }
                 results.append(cells)
             }
