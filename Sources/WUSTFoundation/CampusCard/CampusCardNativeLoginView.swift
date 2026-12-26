@@ -133,6 +133,14 @@ public struct CampusCardNativeLoginView: View {
                 }
                 image = Image(decorative: cgImage, scale: 1)
                 challenge = next
+                do {
+                    let code = try await next.recognizedCaptcha()
+                    try Task.checkCancellation()
+                    captcha = code
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    // Keep the same challenge and image for manual correction or refresh.
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 message = message ?? error.localizedDescription
