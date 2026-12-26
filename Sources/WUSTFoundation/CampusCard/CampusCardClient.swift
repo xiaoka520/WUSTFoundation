@@ -52,6 +52,16 @@ public struct CampusElectricityLocation: Sendable, Hashable, Identifiable {
     public var isMeter: Bool { next == nil }
     public var id: Self { self }
 
+    // Config and the picker can return different display names or skip different levels.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.owner == rhs.owner && lhs.fields == rhs.fields
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(owner)
+        hasher.combine(fields)
+    }
+
     fileprivate let owner: UUID
     fileprivate let fields: [String: String]
     fileprivate let names: [String: String]
@@ -143,17 +153,37 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
 
     /// Query the bound meter without changing any selection or binding.
     public func electricity() async throws -> CampusElectricityReading {
+        guard let meter = try await defaultElectricityPath().last else { throw CampusCardError.missingRoom }
+        return try await electricity(at: meter)
+    }
+
+    /// Read the school's current default as a picker path, or [] if there is no bound room.
+    /// A failed request throws, so it cannot be mistaken for permission to bind a new default.
+    public func defaultElectricityPath() async throws -> [CampusElectricityLocation] {
         try await checkElectricity()
         let config: Config = try await post("utilities/config", Self.electric)
         guard let location = config.location, let room = location["room"]?.text,
-              !room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw CampusCardError.missingRoom
-        }
-        let keys = CampusElectricityLocation.Kind.allCases.map(\.rawValue)
-        let address = keys.compactMap { location[$0 + "Name"]?.text }.joined()
+              !room.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+
+        let kinds = CampusElectricityLocation.Kind.allCases
+        let selected = kinds.filter { !(location[$0.rawValue]?.text ?? "").isEmpty }
         var fields = [String: String]()
-        for key in keys { fields[key] = location[key]?.text }
-        return try await meter(fields, address: address.isEmpty ? room : address)
+        var names = [String: String]()
+        var address = ""
+        var path = [CampusElectricityLocation]()
+        for kind in kinds {
+            let key = kind.rawValue
+            let name = location[key + "Name"]?.text ?? ""
+            address += name
+            guard let id = location[key]?.text, !id.isEmpty else { continue }
+            fields[key] = id
+            names[key] = name
+            let next = selected.dropFirst(path.count + 1).first
+            path.append(CampusElectricityLocation(kind: kind, name: name.isEmpty ? id : name,
+                                                  address: address.isEmpty ? id : address,
+                                                  owner: owner, fields: fields, names: names, next: next))
+        }
+        return path
     }
 
     /// Start with nil. Pass a returned nonterminal choice to load its children.

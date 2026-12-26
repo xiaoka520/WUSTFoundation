@@ -20,6 +20,10 @@ let meter = try await client.electricity()
 
 宿主需要记住密码时，可使用 `CampusCardNativeLoginView(account:onAuthenticated:content:)`。登录成功后回调提供客户端及本次提交的账号、密码。仅在用户启用后存到本机钥匙串，退出时清除。仅在没有可用令牌时使用新 challenge 的 `login(account:password:)`，由宿主合并并限制重试。不要记录凭据或请求正文。
 
+## 默认表和手动添加的电表
+
+`try await client.defaultElectricityPath()` 读取学校当前默认表的完整选择路径。将非空路径放在列表首位，其后追加手动选择的路径。同一客户端内用末级选项是否相等去重，不依赖显示名称。返回空数组表示没有绑定房间，网络或登录错误会抛出异常。刷新及加载已有默认表均无需调用绑定接口。
+
 ## 手动选择电表
 
 首次调用 `try await client.electricityLocations()`。列表显示每个选项的 `name`，标题使用实际返回的 `kind`。学校可以跳过空层级，例如直接返回校区，或从楼栋跳到楼层。请勿自行拼接房号或推算另一块电表的编号。
