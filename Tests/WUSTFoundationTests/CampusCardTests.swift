@@ -87,6 +87,16 @@ struct CampusCardTests {
         }
     }
 
+    @Test func pickupEmptyHistoryIsNotAServiceFailure() async throws {
+        #expect(try await CampusCardClient(token: "no-history", session: session).pickupRecords().isEmpty)
+        await #expect(throws: CampusCardError.rejected) {
+            try await CampusCardClient(token: "unavailable", session: session).pickupRecords()
+        }
+        await #expect(throws: CampusCardError.loginRequired) {
+            try await CampusCardClient(token: "unauthorized", session: session).pickupRecords()
+        }
+    }
+
     @Test func pickupValidationAndRejection() async throws {
         let client = CampusCardClient(token: "reject-pickup", session: session)
         for phone in ["  ", "012345678901"] {
@@ -368,6 +378,9 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             #expect(fields == ["idSerial":"00042"])
             result = token == "empty" ? "null" : #"[{"publishTime":"2026-12-27","address":"服务台","contactUsername":"联系人","tel":"01234567890"}]"#
         case "/server/card/pickupList":
+            if token == "no-history" { return reply(Data(#"{"success":false,"message":"没有查询到历史记录"}"#.utf8)) }
+            if token == "unavailable" { return reply(Data(#"{"success":false,"message":"服务维护"}"#.utf8)) }
+            if token == "unauthorized" { return reply(Data(#"{"success":false,"code":401,"message":"没有查询到历史记录"}"#.utf8)) }
             #expect(token == "finder" || token == "empty")
             #expect(String(decoding: body, as: UTF8.self) == "{}")
             result = token == "empty" ? "[]" : #"[{"publishTime":"2026-12-27","username":"失主","idSerial":"00123"}]"#

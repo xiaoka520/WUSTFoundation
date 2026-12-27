@@ -51,11 +51,6 @@ extension CampusCardClient {
         return notices ?? []
     }
 
-    public func pickupRecords() async throws -> [CampusCardPickupRecord] {
-        let records: [CampusCardPickupRecord]? = try await post("card/pickupList")
-        return records ?? []
-    }
-
     /// Publishes pickup contact details to the card owner. Submit once after confirmation.
     public func registerFoundCard(
         ownerName: String, ownerID: String, address: String, phone: String

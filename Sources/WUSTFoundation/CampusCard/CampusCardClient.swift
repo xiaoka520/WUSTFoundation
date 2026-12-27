@@ -331,6 +331,12 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
         try await CampusCardHTTP(session: session).post(path, payload, token: snapshot.accessToken)
     }
 
+    public func pickupRecords() async throws -> [CampusCardPickupRecord] {
+        let response: PickupResponse = try await CampusCardHTTP(session: session)
+            .response("card/pickupList", [String: String](), token: snapshot.accessToken)
+        return response.records
+    }
+
     func postForStatus(_ path: String, _ body: [String: String]) async throws {
         let _: ResponseStatus = try await CampusCardHTTP(session: session)
             .response(path, body, token: snapshot.accessToken)
@@ -394,6 +400,22 @@ private struct ResponseStatus: Decodable {
                 throw CampusCardError.loginRequired
             }
             throw CampusCardError.rejected
+        }
+    }
+}
+
+// Only pickupList reports a normal empty history as a failed request.
+private struct PickupResponse: Decodable {
+    let records: [CampusCardPickupRecord]
+    init(from decoder: Decoder) throws {
+        do {
+            records = try Envelope<[CampusCardPickupRecord]?>(from: decoder).data ?? []
+        } catch CampusCardError.rejected {
+            let fields = try decoder.container(keyedBy: ResponseStatus.Keys.self)
+            guard try fields.decodeIfPresent(String.self, forKey: .message) == "没有查询到历史记录" else {
+                throw CampusCardError.rejected
+            }
+            records = []
         }
     }
 }
