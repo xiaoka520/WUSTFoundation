@@ -1,12 +1,20 @@
 import Foundation
 
 public enum CampusCardError: LocalizedError, Equatable {
+    case invalidTransactionPage
+    case invalidFoundCardRegistration
+    case invalidPaymentLimits, invalidCardPassword, passwordCheckFailed
     case invalidSelection, bindingUnconfirmed
     case loginRequired, serviceDisabled, missingRoom, missingBalance, missingReading
     case loginFailed, invalidResponse, rejected, httpStatus(Int)
 
     public var errorDescription: String? {
         switch self {
+        case .invalidTransactionPage: "页码应从 1 开始，每页条数必须为正数"
+        case .invalidFoundCardRegistration: "请填写失主姓名、学工号、领卡地址和联系电话，并检查各项长度"
+        case .invalidPaymentLimits: "请输入非负的消费限额，最多保留两位小数且不超过 30 个字符"
+        case .invalidCardPassword: "请输入六位校园卡密码"
+        case .passwordCheckFailed: "校园卡密码验证未通过"
         case .bindingUnconfirmed: "未能确认默认电表，请刷新查看学校当前设置"
         case .invalidSelection: "请重新选择电表"
         case .loginFailed: "登录失败，请检查学工号、校园卡密码和验证码"
@@ -16,7 +24,7 @@ public enum CampusCardError: LocalizedError, Equatable {
         case .missingBalance: "未获取到校园卡余额"
         case .missingReading: "未获取到电表读数"
         case .invalidResponse: "一卡通返回的数据格式异常"
-        case .rejected: "一卡通未能完成查询"
+        case .rejected: "一卡通未能完成请求"
         case .httpStatus(let status): "一卡通请求失败（HTTP \(status)）"
         }
     }
@@ -80,7 +88,7 @@ public struct CampusElectricityLocation: Sendable, Hashable, Identifiable {
 
 private struct LocationPage: Decodable {
     struct Item: Decodable {
-        let id: Scalar
+        let id: CampusCardScalar
         let name: String
     }
     let locationType: CampusElectricityLocation.Kind
@@ -315,20 +323,30 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
         return try account.reading(address: address)
     }
 
-    private func post<T: Decodable>(_ path: String, _ body: [String: String] = [:]) async throws -> T {
-        try await CampusCardHTTP(session: session).post(path, body, token: snapshot.accessToken)
+    func post<T: Decodable>(_ path: String, _ body: [String: String] = [:]) async throws -> T {
+        try await post(path, payload: body)
+    }
+
+    func post<T: Decodable>(_ path: String, payload: some Encodable) async throws -> T {
+        try await CampusCardHTTP(session: session).post(path, payload, token: snapshot.accessToken)
+    }
+
+    func postForStatus(_ path: String, _ body: [String: String]) async throws {
+        let _: ResponseStatus = try await CampusCardHTTP(session: session)
+            .response(path, body, token: snapshot.accessToken)
     }
 }
 
 struct CampusCardHTTP: Sendable {
     let session: URLSession
 
-    func send(_ path: String, body: Data? = nil, token: String? = nil) async throws -> Data {
+    func send(_ path: String, body: Data? = nil, token: String? = nil, transactionID: String? = nil) async throws -> Data {
         let url = URL(string: "https://ykt.wust.edu.cn/server/\(path)")!
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpShouldHandleCookies = false
         request.setValue("zh-CN", forHTTPHeaderField: "V8-Language")
         request.setValue(token, forHTTPHeaderField: "Authorization")
+        request.setValue(transactionID, forHTTPHeaderField: "transactionId")
         if let body {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -348,8 +366,8 @@ struct CampusCardHTTP: Sendable {
         return envelope.data
     }
 
-    fileprivate func response<T: Decodable>(_ path: String, _ body: some Encodable, token: String?) async throws -> T {
-        let raw = try await send(path, body: JSONEncoder().encode(body), token: token)
+    fileprivate func response<T: Decodable>(_ path: String, _ body: some Encodable, token: String?, transactionID: String? = nil) async throws -> T {
+        let raw = try await send(path, body: JSONEncoder().encode(body), token: token, transactionID: transactionID)
         let decoder = JSONDecoder()
         do {
             var data = raw
@@ -370,7 +388,7 @@ private struct ResponseStatus: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         guard try container.decode(Bool.self, forKey: .success) else {
-            let code = try? container.decode(Scalar.self, forKey: .code)
+            let code = try? container.decode(CampusCardScalar.self, forKey: .code)
             let message = try? container.decode(String.self, forKey: .message)
             if code?.text == "401" || message?.lowercased() == "token过期" {
                 throw CampusCardError.loginRequired
@@ -390,7 +408,7 @@ private struct Envelope<T: Decodable>: Decodable {
     }
 }
 
-private struct Scalar: Decodable {
+struct CampusCardScalar: Decodable {
     let text: String?
     init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer()
@@ -411,7 +429,7 @@ private struct Scalar: Decodable {
 }
 
 private struct UserInfo: Decodable {
-    struct User: Decodable { let balance: Scalar? }
+    struct User: Decodable { let balance: CampusCardScalar? }
     let user: User?
 }
 private struct Utility: Decodable {
@@ -419,16 +437,16 @@ private struct Utility: Decodable {
     let enable: Bool?
 }
 private struct Config: Decodable {
-    let location: [String: Scalar]?
+    let location: [String: CampusCardScalar]?
 }
 
 private struct Account: Decodable {
     struct Item: Decodable {
         let code: String?
         let unit: String?
-        let value: Scalar?
+        let value: CampusCardScalar?
     }
-    let balance: Scalar?
+    let balance: CampusCardScalar?
     let templateList: [Item]?
 
     func reading(address: String) throws -> CampusElectricityReading {
@@ -440,5 +458,128 @@ private struct Account: Decodable {
         guard quantity != nil || amount != nil else { throw CampusCardError.missingReading }
         return CampusElectricityReading(address: address, quantity: quantity, price: value("price", "元/度"),
                                         balance: amount, cardBalance: balance?.number ?? value("ykt_balance", "元"))
+    }
+}
+
+// MARK: - Payment settings
+
+public enum CampusCardPaymentCard: String, Sendable {
+    case physical = "1"
+    case virtual = "2"
+}
+
+/// Both limits are expressed in yuan.
+public struct CampusCardPaymentLimits: Sendable, Equatable {
+    public let perTransaction: Decimal
+    public let daily: Decimal
+}
+
+public struct CampusCardPaymentSettings: Sendable, Equatable {
+    /// nil when the service hides the setting for this account.
+    public let facePayEnabled: Bool?
+    public let physicalCard: CampusCardPaymentLimits?
+    public let virtualCard: CampusCardPaymentLimits?
+}
+
+extension CampusCardClient {
+    public func paymentSettings() async throws -> CampusCardPaymentSettings {
+        let info: PaymentInfo = try await post("user/info")
+        let config: PayConfig = try await post("user/payConfig")
+        let user = info.user
+        return try CampusCardPaymentSettings(
+            facePayEnabled: config.facePayDisable == true ? nil : config.facePayEnable,
+            physicalCard: user.limits(user.cardStatus, user.maxAmtCard, user.maxAmtTotalCard),
+            virtualCard: user.limits(user.qrcodeStatus, user.maxAmtQrcode, user.maxAmtTotalQrcode)
+        )
+    }
+
+    /// Replaces both limits for the selected card in yuan. No automatic retry.
+    public func updatePaymentLimits(
+        for card: CampusCardPaymentCard, perTransaction: Decimal, daily: Decimal
+    ) async throws {
+        func amount(_ value: Decimal) throws -> String {
+            let text = NSDecimalNumber(decimal: value).stringValue
+            guard value.isFinite, text.count <= 30,
+                  text.range(of: #"^[0-9]+(?:\.[0-9]{1,2})?$"#, options: .regularExpression) != nil
+            else { throw CampusCardError.invalidPaymentLimits }
+            return text
+        }
+        let body = try ["type": card.rawValue, "maxAmt": amount(perTransaction), "maxAmtTotal": amount(daily)]
+        try await postForStatus("user/updateLimit", body)
+    }
+
+    /// Verify the campus card password once before enabling face payments.
+    public func enableFacePay(password: String) async throws {
+        guard password.utf16.count == 6 else { throw CampusCardError.invalidCardPassword }
+        let http = CampusCardHTTP(session: session)
+        let token = snapshot.accessToken
+        let context: CampusCardEncryptionContext = try await http.post("auth/getEncrypt", ["pc": true], token: token)
+        let payload = try JSONEncoder().encode(["password": password])
+        let params = try CampusCardCipher().seal(payload, publicKey: context.publicKey)
+        do {
+            let _: ResponseStatus = try await http.response(
+                "user/password/check", ["id": context.id, "params": params], token: token
+            )
+        } catch CampusCardError.rejected {
+            throw CampusCardError.passwordCheckFailed
+        }
+        try await setFacePay(true)
+    }
+
+    /// Call only after the user confirms disabling face payments.
+    public func disableFacePay() async throws {
+        try await setFacePay(false)
+    }
+
+    private func setFacePay(_ enabled: Bool) async throws {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let id: String = try await post("consume/transaction", ["datetime": formatter.string(from: Date())])
+        guard !id.isEmpty, id.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw CampusCardError.invalidResponse
+        }
+        try Task.checkCancellation()
+        let _: ResponseStatus = try await CampusCardHTTP(session: session).response(
+            "user/updateFacePay", ["facePayEnable": enabled], token: snapshot.accessToken, transactionID: id
+        )
+    }
+}
+
+private struct PayConfig: Decodable {
+    let facePayDisable, facePayEnable: Bool?
+}
+
+private struct PaymentInfo: Decodable {
+    let user: User
+
+    struct User: Decodable {
+        let cardStatus, qrcodeStatus: CardStatus?
+        let maxAmtCard, maxAmtTotalCard, maxAmtQrcode, maxAmtTotalQrcode: CampusCardScalar?
+
+        func limits(_ status: CardStatus?, _ single: CampusCardScalar?, _ total: CampusCardScalar?) throws -> CampusCardPaymentLimits? {
+            guard status?.visible == true else { return nil }
+            guard let perTransaction = single?.number, let daily = total?.number else {
+                throw CampusCardError.invalidResponse
+            }
+            return CampusCardPaymentLimits(perTransaction: perTransaction, daily: daily)
+        }
+    }
+
+    /// The PC page tests the status directly for JavaScript truthiness.
+    struct CardStatus: Decodable {
+        let visible: Bool
+
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if let flag = try? value.decode(Bool.self) {
+                visible = flag
+            } else if let number = try? value.decode(Int.self) {
+                visible = number != 0
+            } else {
+                visible = try !value.decode(String.self).isEmpty
+            }
+        }
     }
 }

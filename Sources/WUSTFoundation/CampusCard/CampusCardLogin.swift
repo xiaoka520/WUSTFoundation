@@ -43,7 +43,7 @@ public struct CampusCardLogin: Sendable {
         let user = account.trimmingCharacters(in: .whitespacesAndNewlines)
         let code = captcha.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !user.isEmpty, !password.isEmpty, !code.isEmpty else { throw CampusCardError.loginFailed }
-        let context: EncryptionContext = try await http.post("auth/getEncrypt", ["pc": true])
+        let context: CampusCardEncryptionContext = try await http.post("auth/getEncrypt", ["pc": true])
         let credentials = Credentials(codeId: id, code: code, userCode: user, password: password)
         let params = try CampusCardCipher().seal(JSONEncoder().encode(credentials), publicKey: context.publicKey)
         let result: CampusCardSessionSnapshot
@@ -55,9 +55,10 @@ public struct CampusCardLogin: Sendable {
         return CampusCardClient(snapshot: result, session: http.session)
     }
 
-    private struct EncryptionContext: Decodable { let id, publicKey: String }
     private struct Credentials: Encodable {
         let codeId, code, userCode, password: String
         let mer = 0
     }
 }
+
+struct CampusCardEncryptionContext: Decodable { let id, publicKey: String }
