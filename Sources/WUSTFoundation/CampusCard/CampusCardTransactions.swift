@@ -85,10 +85,10 @@ public struct CampusCardTransactionPage: Sendable, Equatable {
 private struct TradeQuery: Encodable {
     let fromDate, toDate: String
     let tradeType: FilterCode
-    let accType: FilterCode?
+    let accType: FilterCode
     let pageNo, pageSize: Int
 
-    init(range: ClosedRange<Date>?, type: CampusCardTradeType, account: CampusCardBalanceAccount?,
+    init(range: ClosedRange<Date>?, type: CampusCardTradeType, account: CampusCardBalanceAccount,
          page: Int, pageSize: Int) throws {
         guard page > 0, pageSize > 0 else { throw CampusCardError.invalidTransactionPage }
         var calendar = Calendar(identifier: .gregorian)
@@ -110,7 +110,7 @@ private struct TradeQuery: Encodable {
         fromDate = formatter.string(from: dates.lowerBound)
         toDate = formatter.string(from: dates.upperBound)
         tradeType = type.type
-        accType = account?.typeCode
+        accType = account.typeCode
         pageNo = page - 1
         self.pageSize = pageSize
     }
@@ -143,12 +143,11 @@ private struct TradeResponse: Decodable {
         let summary, txDate: String?
         let `in`, delay: Flag?
 
-        func transaction(ledger: Bool) throws -> CampusCardTransaction {
-            guard var amount = amt.number else { throw CampusCardError.invalidResponse }
-            if ledger {
-                guard let incoming = self.in?.value else { throw CampusCardError.invalidResponse }
-                amount = incoming ? abs(amount) : -abs(amount)
+        func transaction() throws -> CampusCardTransaction {
+            guard let value = amt.number, let incoming = self.in?.value else {
+                throw CampusCardError.invalidResponse
             }
+            let amount = incoming ? abs(value) : -abs(value)
             return CampusCardTransaction(
                 merchantName: merchantName, date: date, amount: amount,
                 balance: balance?.number, summary: summary, createdAt: txDate,
@@ -159,42 +158,23 @@ private struct TradeResponse: Decodable {
 }
 
 extension CampusCardClient {
-    public func transactionTypes() async throws -> [CampusCardTradeType] {
-        try await post("user/tradeListType")
-    }
-
     public func balanceFilters() async throws -> CampusCardBalanceFilters {
         try await post("user/tradeListConfig", payload: ["balance": true])
     }
 
     /// The first page is 1. Dates are inclusive in China Standard Time, defaulting to this month.
-    public func transactions(
-        type: CampusCardTradeType, in range: ClosedRange<Date>? = nil,
-        page: Int = 1, pageSize: Int = 10
-    ) async throws -> CampusCardTransactionPage {
-        try await tradePage(type: type, account: nil, range: range, page: page, pageSize: pageSize)
-    }
-
     /// Use the account and trade type returned together by balanceFilters().
     public func balanceTransactions(
         account: CampusCardBalanceAccount, type: CampusCardTradeType, in range: ClosedRange<Date>? = nil,
         page: Int = 1, pageSize: Int = 10
     ) async throws -> CampusCardTransactionPage {
-        try await tradePage(type: type, account: account, range: range, page: page, pageSize: pageSize)
-    }
-
-    private func tradePage(
-        type: CampusCardTradeType, account: CampusCardBalanceAccount?, range: ClosedRange<Date>?,
-        page: Int, pageSize: Int
-    ) async throws -> CampusCardTransactionPage {
         let query = try TradeQuery(range: range, type: type, account: account, page: page, pageSize: pageSize)
-        let path = account == nil ? "user/tradeListByPage" : "user/balanceTradeList"
-        let result: TradeResponse = try await post(path, payload: query)
+        let result: TradeResponse = try await post("user/balanceTradeList", payload: query)
         guard let count = result.totalCount.text.flatMap(Int.init), count >= 0 else {
             throw CampusCardError.invalidResponse
         }
         return try CampusCardTransactionPage(
-            records: result.list.map { try $0.transaction(ledger: account != nil) },
+            records: result.list.map { try $0.transaction() },
             totalCount: count, page: page, pageSize: pageSize
         )
     }

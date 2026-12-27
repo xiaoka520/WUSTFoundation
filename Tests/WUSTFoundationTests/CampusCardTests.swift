@@ -24,18 +24,19 @@ struct CampusCardTests {
 
     @Test func transactionDateRangeAndPaging() async throws {
         let client = CampusCardClient(token: "trades", session: session)
-        let types = try await client.transactionTypes()
-        let type = try #require(types.first)
-        #expect(type.code == "00" && type.name == "全部")
+        let filters = try await client.balanceFilters()
+        let account = try #require(filters.accounts.first)
+        let type = try #require(filters.tradeTypes.first)
+        #expect(type.code == "0" && type.name == "全部")
         let start = try #require(ISO8601DateFormatter().date(from: "2026-01-31T15:59:00Z"))
         let range = start...start.addingTimeInterval(60)
-        let result = try await client.transactions(type: type, in: range, page: 2, pageSize: 2)
+        let result = try await client.balanceTransactions(account: account, type: type, in: range, page: 2, pageSize: 2)
         #expect(result.page == 2 && result.totalCount == 5 && result.hasMore)
         #expect(result.records.map(\.amount) == [-1.25, 2])
-        let last = try await client.transactions(type: type, in: range, page: 3, pageSize: 2)
+        let last = try await client.balanceTransactions(account: account, type: type, in: range, page: 3, pageSize: 2)
         #expect(!last.hasMore && last.records.first?.amount == 0)
         await #expect(throws: CampusCardError.invalidTransactionPage) {
-            try await client.transactions(type: type, page: 0)
+            try await client.balanceTransactions(account: account, type: type, page: 0)
         }
     }
 
@@ -54,12 +55,13 @@ struct CampusCardTests {
 
     @Test func transactionEmptyAndMalformedResponses() async throws {
         let client = CampusCardClient(token: "empty-trades", session: session)
-        let types = try await client.transactionTypes()
-        let type = try #require(types.first)
-        let empty = try await client.transactions(type: type)
+        let filters = try await client.balanceFilters()
+        let account = try #require(filters.accounts.first)
+        let type = try #require(filters.tradeTypes.first)
+        let empty = try await client.balanceTransactions(account: account, type: type)
         #expect(empty.records.isEmpty && !empty.hasMore)
         await #expect(throws: CampusCardError.invalidResponse) {
-            try await client.transactions(type: type, page: 2)
+            try await client.balanceTransactions(account: account, type: type, page: 2)
         }
     }
 
@@ -359,40 +361,36 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             if token == "rotated" { result = #"{"user":{"balance":16}}"#; break }
             #expect(token == "valid" || token == "invalid")
             result = token == "invalid" ? #"{"user":{"balance":"12***"}}"# : #"{"user":{"balance":"0.00"}}"#
-        case "/server/user/tradeListType":
-            #expect(token == "trades" || token == "empty-trades")
-            result = #"[{"type":"00","name":"全部"}]"#
-        case "/server/user/tradeListByPage":
+        case "/server/user/tradeListConfig":
+            #expect(String(decoding: body, as: UTF8.self) == #"{"balance":true}"#)
+            result = #"{"accTypes":[{"typeCode":"01","typeName":"账户","balance":"0.00"}],"tradeTypes":[{"type":0,"name":"全部"}]}"#
+        case "/server/user/balanceTradeList":
             let fields = try? JSONSerialization.jsonObject(with: body) as? [String:Any]
             let page = fields?["pageNo"] as? Int
-            #expect(fields?["accType"] == nil && fields?["tradeType"] as? String == "00")
+            #expect(fields?["accType"] as? String == "01" && fields?["tradeType"] as? Int == 0)
+            if token == "ledger" {
+                #expect(page == 0 && fields?["pageSize"] as? Int == 10)
+                result = #"""
+                {"list":[
+                    {"merchantName":"餐厅","date":"2026-02-02","amt":"3.00","in":"0","balance":"12.25","delay":1,
+                     "journo":"00123","summary":"消费","txDate":"2026-02-01 10:00:00"},
+                    {"merchantName":"充值","date":"2026-02-01","amt":"5","in":1,"delay":false},
+                    {"merchantName":"餐厅","date":"2026-02-01","amt":"-2","in":0}
+                ],"totalCount":3}
+                """#
+                break
+            }
             if token == "empty-trades" {
                 result = page == 0 ? #"{"list":[],"totalCount":0}"# :
-                    #"{"list":[{"merchantName":"商户","date":"2026-02-01","amt":"***"}],"totalCount":1}"#
+                    #"{"list":[{"merchantName":"商户","date":"2026-02-01","in":0,"amt":"***"}],"totalCount":1}"#
                 break
             }
             #expect(token == "trades" && fields?["pageSize"] as? Int == 2)
             #expect(fields?["fromDate"] as? String == "2026-01-31" && fields?["toDate"] as? String == "2026-02-01")
             #expect(page == 1 || page == 2)
             result = page == 1
-                ? #"{"list":[{"merchantName":"餐厅","date":"2026-02-01","amt":"-1.25"},{"merchantName":"充值","date":"2026-01-31","amt":2}],"totalCount":"5"}"#
-                : #"{"list":[{"merchantName":"商户","date":"2026-01-31","amt":0}],"totalCount":5}"#
-        case "/server/user/tradeListConfig":
-            #expect(token == "ledger" && String(decoding: body, as: UTF8.self) == #"{"balance":true}"#)
-            result = #"{"accTypes":[{"typeCode":"01","typeName":"账户","balance":"0.00"}],"tradeTypes":[{"type":0,"name":"全部"}]}"#
-        case "/server/user/balanceTradeList":
-            let fields = try? JSONSerialization.jsonObject(with: body) as? [String:Any]
-            #expect(token == "ledger" && fields?["accType"] as? String == "01")
-            #expect(fields?["tradeType"] as? Int == 0 && fields?["pageNo"] as? Int == 0)
-            #expect(fields?["pageSize"] as? Int == 10)
-            result = #"""
-            {"list":[
-                {"merchantName":"餐厅","date":"2026-02-02","amt":"3.00","in":"0","balance":"12.25","delay":1,
-                 "journo":"00123","summary":"消费","txDate":"2026-02-01 10:00:00"},
-                {"merchantName":"充值","date":"2026-02-01","amt":"5","in":1,"delay":false},
-                {"merchantName":"餐厅","date":"2026-02-01","amt":"-2","in":0}
-            ],"totalCount":3}
-            """#
+                ? #"{"list":[{"merchantName":"餐厅","date":"2026-02-01","in":0,"amt":"-1.25"},{"merchantName":"充值","date":"2026-01-31","in":1,"amt":2}],"totalCount":"5"}"#
+                : #"{"list":[{"merchantName":"商户","date":"2026-01-31","in":0,"amt":0}],"totalCount":5}"#
         case "/server/card/lossList":
             #expect(token == "finder" || token == "empty")
             let fields = try? JSONDecoder().decode([String:String].self, from: body)

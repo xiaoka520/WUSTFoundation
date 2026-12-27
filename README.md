@@ -25,7 +25,7 @@
 | 图书馆 | 只读查询借阅、即将到期、滞纳金、请求与书单，按需尝试 CAS 会话恢复 | [图书馆](Documentation/Library.md) |
 | 校车 | 查询门户校车时刻表，按需尝试恢复门户会话 | [校车时刻表](Documentation/CampusShuttle.md) |
 | 一卡通 | 学工号和校园卡密码登录、图形验证码识别与手动输入、会话恢复与按需续期、校园卡余额查询、人脸支付开关、实体卡和虚拟卡消费限额、丢卡查询、捡卡登记和记录 | [一卡通接入](Documentation/CampusCard.md)、[失物招领](Documentation/CampusCard.md#卡片失物招领)、[支付设置](Documentation/CampusCard.md#支付设置)、[验证码识别](Documentation/CampusCardCaptcha.md) |
-| 一卡通消费查询 | 按日期和交易类型分页查询交易记录，按账户查看余额明细、交易单号与延时扣款标记 | [消费查询](Documentation/CampusCard.md#消费查询) |
+| 一卡通余额明细 | 按账户、日期和交易类型分页查看余额明细、交易单号与延时扣款标记 | [余额明细](Documentation/CampusCard.md#余额明细) |
 | 宿舍电费 | 查询照明与空调电表的剩余电量、单价和余额，金额缺失时可估算。支持逐级选房、恢复电表书签和设置学校默认表 | [选房与查电](Documentation/CampusCard.md#手动选择电表)、[设置默认电表](Documentation/CampusCard.md#保存学校默认电表) |
 
 个人中心已在官方网页核对，原生完整链路仍待验收。图书馆真实账号静默换票与借阅、校车真实门户会话仍待验收。
