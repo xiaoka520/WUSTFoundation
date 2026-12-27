@@ -34,9 +34,19 @@ struct CampusCardCaptchaQualityTests {
         let intact = try #require(Bundle.module.url(forResource: "reference", withExtension: "png", subdirectory: "CampusCardCaptcha"))
         #expect(try recognizer.hasSuspectedClipping(imageData: Data(contentsOf: clipped)))
         #expect(try !recognizer.hasSuspectedClipping(imageData: Data(contentsOf: intact)))
-        for bounds in [(20, 0, 10, 20), (50, 26, 10, 14), (0, 10, 8, 20), (114, 8, 6, 18)] {
-            #expect(try recognizer.hasSuspectedClipping(imageData: Self.png([bounds])))
+        for name in ["minor-bottom", "fragmented-stroke", "minor-side"] {
+            let url = try #require(Bundle.module.url(forResource: name, withExtension: "png", subdirectory: "CampusCardCaptcha"))
+            #expect(try !recognizer.hasSuspectedClipping(imageData: Data(contentsOf: url)))
         }
+        let peers = [(45, 6, 14, 24), (70, 6, 14, 24), (95, 6, 14, 24)]
+        for bounds in [(20, 0, 10, 12), (20, 28, 10, 12), (0, 10, 8, 20), (112, 8, 8, 18)] {
+            #expect(try recognizer.hasSuspectedClipping(imageData: Self.png([bounds] + peers)))
+        }
+        // A complete flat cap, rounded cap or thin upright may meet an image edge.
+        #expect(try !recognizer.hasSuspectedClipping(imageData: Self.png([(20, 0, 10, 20)])))
+        #expect(try !recognizer.hasSuspectedClipping(imageData: Self.png([(0, 8, 3, 24)] + peers)))
+        let roundedCap = [(24, 0, 4, 1), (22, 1, 8, 1), (21, 2, 10, 1), (20, 3, 12, 9)]
+        #expect(try !recognizer.hasSuspectedClipping(imageData: Self.png(roundedCap + peers)))
         #expect(try !recognizer.hasSuspectedClipping(imageData: Self.png([(20, 3, 10, 20)])))
         #expect(try !recognizer.hasSuspectedClipping(imageData: Self.png([(0, 0, 120, 1), (20, 3, 10, 20)])))
         #expect(try !recognizer.hasSuspectedClipping(imageData: Self.png([(20, 2, 8, 18), (23, 0, 1, 2)])))
@@ -46,7 +56,8 @@ struct CampusCardCaptchaQualityTests {
     }
 
     @Test func refreshHasNoDiscardLimitAndStopsOnCancellationOrRequestError() async throws {
-        let bad = try Self.png([(20, 0, 10, 20)])
+        let badURL = try #require(Bundle.module.url(forResource: "clipped", withExtension: "png", subdirectory: "CampusCardCaptcha"))
+        let bad = try Data(contentsOf: badURL)
         let good = try Self.png([(20, 3, 10, 20)])
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CardQualityProtocol.self]
