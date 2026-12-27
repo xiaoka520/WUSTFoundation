@@ -53,7 +53,7 @@ public struct CampusCardNativeLoginView: View {
     }
 
     private var canSubmit: Bool {
-        challenge != nil && !password.isEmpty && !account.isEmpty && !captcha.isEmpty && operation == nil
+        challenge != nil && CampusCardLogin.isValidPassword(password) && !account.isEmpty && !captcha.isEmpty && operation == nil
     }
 
     public var body: some View {
@@ -81,7 +81,14 @@ public struct CampusCardNativeLoginView: View {
         Form {
             Section("一卡通登录") {
                 TextField("学工号", text: $account).disableAutocorrection(true)
-                SecureField("校园卡密码", text: $password)
+                SecureField("6 位数字校园卡密码", text: $password)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                    .onChange(of: password) { _, value in
+                        let digits = CampusCardLogin.passwordInput(value)
+                        if value != digits { password = digits }
+                    }
                 HStack {
                     TextField("图形验证码", text: $captcha).disableAutocorrection(true)
                     Button {

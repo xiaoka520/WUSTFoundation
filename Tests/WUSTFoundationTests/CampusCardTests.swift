@@ -138,20 +138,29 @@ struct CampusCardTests {
             try await rejected.enableFacePay(password: "123456")
         }
         let client = CampusCardClient(token: "enable", session: session)
-        for password in ["", "abc!123"] {
+        for password in ["", "12345", "1234567", "a12345", "１２３４５６", "١٢٣٤٥٦"] {
             await #expect(throws: CampusCardError.invalidCardPassword) {
                 try await client.enableFacePay(password: password)
             }
         }
-        for password in ["a", "A!2", "ab3!🙂Z"] {
-            try await client.enableFacePay(password: password)
-        }
+        try await client.enableFacePay(password: "012345")
         try await CampusCardClient(token: "disable", session: session).disableFacePay()
+    }
+
+    @Test func campusCardPasswordFormat() async throws {
+        #expect(CampusCardLogin.passwordInput("0A1！２٣23456") == "012345")
+        #expect(CampusCardLogin.isValidPassword("000001"))
+        let challenge = try await CampusCardLogin.challenge(session: session)
+        for password in ["", "12345", "1234567", "A12345", "１２３４５６", "١٢٣٤٥٦"] {
+            await #expect(throws: CampusCardError.invalidCardPassword) {
+                _ = try await challenge.login(account: "student", password: password, captcha: "1234")
+            }
+        }
     }
 
     @Test func nativeLoginAndBoundMeter() async throws {
         let challenge = try await CampusCardLogin.challenge(session: session)
-        let client = try await challenge.login(account: "student", password: "test-only", captcha: "1234")
+        let client = try await challenge.login(account: "student", password: "012345", captcha: "1234")
         #expect(try await client.cardBalance() == 0)
         let meter = try await client.electricity()
         #expect(meter.address == "宿舍一楼")
@@ -163,7 +172,7 @@ struct CampusCardTests {
 
     @Test func reuseAndRotateSession() async throws {
         let challenge = try await CampusCardLogin.challenge(session: session)
-        let client = try await challenge.login(account: "student", password: "test-only", captcha: "1234")
+        let client = try await challenge.login(account: "student", password: "012345", captcha: "1234")
         let saved = try JSONEncoder().encode(client.snapshot)
         let restored = try JSONDecoder().decode(CampusCardSessionSnapshot.self, from: saved)
         let resumed = CampusCardClient(snapshot: restored, session: session)

@@ -7,6 +7,15 @@ public struct CampusCardLogin: Sendable {
     private let id: String
     private let http: CampusCardHTTP
 
+    /// Keep the leading zeroes of a typed or pasted campus card PIN.
+    public static func passwordInput(_ text: String) -> String {
+        String(text.lazy.filter { "0123456789".contains($0) }.prefix(6))
+    }
+
+    public static func isValidPassword(_ password: String) -> Bool {
+        password.utf8.count == 6 && password.utf8.allSatisfy { (48...57).contains($0) }
+    }
+
     public static func challenge() async throws -> Self {
         try await challenge(session: URLSession(configuration: .ephemeral))
     }
@@ -33,6 +42,7 @@ public struct CampusCardLogin: Sendable {
 
     /// One explicit login using CNN recognition. No automatic password retries or CAS login.
     public func login(account: String, password: String) async throws -> CampusCardClient {
+        guard Self.isValidPassword(password) else { throw CampusCardError.invalidCardPassword }
         let code = try await recognizedCaptcha()
         try Task.checkCancellation()
         return try await login(account: account, password: password, captcha: code)
@@ -42,7 +52,8 @@ public struct CampusCardLogin: Sendable {
     public func login(account: String, password: String, captcha: String) async throws -> CampusCardClient {
         let user = account.trimmingCharacters(in: .whitespacesAndNewlines)
         let code = captcha.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !user.isEmpty, !password.isEmpty, !code.isEmpty else { throw CampusCardError.loginFailed }
+        guard Self.isValidPassword(password) else { throw CampusCardError.invalidCardPassword }
+        guard !user.isEmpty, !code.isEmpty else { throw CampusCardError.loginFailed }
         let context: CampusCardEncryptionContext = try await http.post("auth/getEncrypt", ["pc": true])
         let credentials = Credentials(codeId: id, code: code, userCode: user, password: password)
         let params = try CampusCardCipher().seal(JSONEncoder().encode(credentials), publicKey: context.publicKey)

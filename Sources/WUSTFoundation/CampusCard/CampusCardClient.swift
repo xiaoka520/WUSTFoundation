@@ -13,7 +13,7 @@ public enum CampusCardError: LocalizedError, Equatable {
         case .invalidTransactionPage: "页码应从 1 开始，每页条数必须为正数"
         case .invalidFoundCardRegistration: "请填写失主姓名、学工号、领卡地址和联系电话，并检查各项长度"
         case .invalidPaymentLimits: "请输入非负的消费限额，最多保留两位小数且不超过 30 个字符"
-        case .invalidCardPassword: "校园卡密码应为 1 至 6 个字符"
+        case .invalidCardPassword: "校园卡密码应为 6 位数字（0–9）"
         case .passwordCheckFailed: "校园卡密码验证未通过"
         case .bindingUnconfirmed: "未能确认默认电表，请刷新查看学校当前设置"
         case .invalidSelection: "请重新选择电表"
@@ -542,7 +542,7 @@ extension CampusCardClient {
 
     /// Verify the campus card password once before enabling face payments.
     public func enableFacePay(password: String) async throws {
-        guard (1...6).contains(password.count) else { throw CampusCardError.invalidCardPassword }
+        guard CampusCardLogin.isValidPassword(password) else { throw CampusCardError.invalidCardPassword }
         let http = CampusCardHTTP(session: session)
         let token = snapshot.accessToken
         let context: CampusCardEncryptionContext = try await http.post("auth/getEncrypt", ["pc": true], token: token)
