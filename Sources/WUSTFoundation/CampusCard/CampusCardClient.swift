@@ -13,7 +13,7 @@ public enum CampusCardError: LocalizedError, Equatable {
         case .invalidTransactionPage: "页码应从 1 开始，每页条数必须为正数"
         case .invalidFoundCardRegistration: "请填写失主姓名、学工号、领卡地址和联系电话，并检查各项长度"
         case .invalidPaymentLimits: "请输入非负的消费限额，最多保留两位小数且不超过 30 个字符"
-        case .invalidCardPassword: "请输入六位校园卡密码"
+        case .invalidCardPassword: "校园卡密码应为 1 至 6 个字符"
         case .passwordCheckFailed: "校园卡密码验证未通过"
         case .bindingUnconfirmed: "未能确认默认电表，请刷新查看学校当前设置"
         case .invalidSelection: "请重新选择电表"
@@ -506,13 +506,23 @@ public struct CampusCardPaymentSettings: Sendable, Equatable {
 extension CampusCardClient {
     public func paymentSettings() async throws -> CampusCardPaymentSettings {
         let info: PaymentInfo = try await post("user/info")
-        let config: PayConfig = try await post("user/payConfig")
-        let user = info.user
-        return try CampusCardPaymentSettings(
-            facePayEnabled: config.facePayDisable == true ? nil : config.facePayEnable,
-            physicalCard: user.limits(user.cardStatus, user.maxAmtCard, user.maxAmtTotalCard),
-            virtualCard: user.limits(user.qrcodeStatus, user.maxAmtQrcode, user.maxAmtTotalQrcode)
+        return try await CampusCardPaymentSettings(
+            facePayEnabled: facePayEnabled(),
+            physicalCard: info.user.limits(for: .physical),
+            virtualCard: info.user.limits(for: .virtual)
         )
+    }
+
+    /// Read only the face payment switch. A hidden switch returns nil.
+    public func facePayEnabled() async throws -> Bool? {
+        let config: PayConfig = try await post("user/payConfig")
+        return config.facePayDisable == true ? nil : config.facePayEnable
+    }
+
+    /// Read only the requested card's limits without querying face payment.
+    public func paymentLimits(for card: CampusCardPaymentCard) async throws -> CampusCardPaymentLimits? {
+        let info: PaymentInfo = try await post("user/info")
+        return try info.user.limits(for: card)
     }
 
     /// Replaces both limits for the selected card in yuan. No automatic retry.
@@ -532,7 +542,7 @@ extension CampusCardClient {
 
     /// Verify the campus card password once before enabling face payments.
     public func enableFacePay(password: String) async throws {
-        guard password.utf16.count == 6 else { throw CampusCardError.invalidCardPassword }
+        guard (1...6).contains(password.count) else { throw CampusCardError.invalidCardPassword }
         let http = CampusCardHTTP(session: session)
         let token = snapshot.accessToken
         let context: CampusCardEncryptionContext = try await http.post("auth/getEncrypt", ["pc": true], token: token)
@@ -580,7 +590,14 @@ private struct PaymentInfo: Decodable {
         let cardStatus, qrcodeStatus: CardStatus?
         let maxAmtCard, maxAmtTotalCard, maxAmtQrcode, maxAmtTotalQrcode: CampusCardScalar?
 
-        func limits(_ status: CardStatus?, _ single: CampusCardScalar?, _ total: CampusCardScalar?) throws -> CampusCardPaymentLimits? {
+        func limits(for card: CampusCardPaymentCard) throws -> CampusCardPaymentLimits? {
+            switch card {
+            case .physical: try limits(cardStatus, maxAmtCard, maxAmtTotalCard)
+            case .virtual: try limits(qrcodeStatus, maxAmtQrcode, maxAmtTotalQrcode)
+            }
+        }
+
+        private func limits(_ status: CardStatus?, _ single: CampusCardScalar?, _ total: CampusCardScalar?) throws -> CampusCardPaymentLimits? {
             guard status?.visible == true else { return nil }
             guard let perTransaction = single?.number, let daily = total?.number else {
                 throw CampusCardError.invalidResponse

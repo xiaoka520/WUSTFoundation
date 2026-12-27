@@ -111,6 +111,10 @@ struct CampusCardTests {
 
     @Test func paymentSettingsVisibilityAndAmounts() async throws {
         let settings = try await CampusCardClient(token: "settings", session: session).paymentSettings()
+        let client = CampusCardClient(token: "settings", session: session)
+        #expect(try await client.facePayEnabled() == settings.facePayEnabled)
+        #expect(try await client.paymentLimits(for: .physical) == settings.physicalCard)
+        #expect(try await client.paymentLimits(for: .virtual) == settings.virtualCard)
         #expect(settings.facePayEnabled == false)
         #expect(settings.physicalCard == CampusCardPaymentLimits(perTransaction: 0, daily: 200))
         #expect(settings.virtualCard == CampusCardPaymentLimits(perTransaction: 12.25, daily: 80))
@@ -133,7 +137,15 @@ struct CampusCardTests {
         await #expect(throws: CampusCardError.passwordCheckFailed) {
             try await rejected.enableFacePay(password: "123456")
         }
-        try await CampusCardClient(token: "enable", session: session).enableFacePay(password: "123456")
+        let client = CampusCardClient(token: "enable", session: session)
+        for password in ["", "abc!123"] {
+            await #expect(throws: CampusCardError.invalidCardPassword) {
+                try await client.enableFacePay(password: password)
+            }
+        }
+        for password in ["a", "A!2", "ab3!🙂Z"] {
+            try await client.enableFacePay(password: password)
+        }
         try await CampusCardClient(token: "disable", session: session).disableFacePay()
     }
 
