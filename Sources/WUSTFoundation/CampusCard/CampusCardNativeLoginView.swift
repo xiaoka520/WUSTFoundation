@@ -85,7 +85,7 @@ public struct CampusCardNativeLoginView: View {
                     #if os(iOS)
                     .keyboardType(.numberPad)
                     #endif
-                    .onChange(of: password) { _, value in
+                    .onChange(of: password) { value in
                         let digits = CampusCardLogin.passwordInput(value)
                         if value != digits { password = digits }
                     }
