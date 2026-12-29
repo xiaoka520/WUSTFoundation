@@ -5,6 +5,8 @@ public actor WUSTLoginClient {
     /// Save per account/device and pass back on the next client to reuse its school fingerprint.
     public nonisolated let deviceIdentifier: String
     let username: String
+    /// Confirm ownership before attaching a client to an account or exporting its cookies.
+    public nonisolated func belongs(to account: String) -> Bool { username == account }
     let otp: OTPManager
     let automaticOTPSleep: @Sendable (TimeInterval) async throws -> Void
     public static let otpHost = "auth.wust.edu.cn"
@@ -20,7 +22,9 @@ public actor WUSTLoginClient {
     var loggingOut = false
     private var operation: (id: UUID, kind: OperationKind, task: Task<WUSTLoginResult, Error>)?
 
-    enum OperationKind { case check, login }
+    // A fresh CAS credential request can be shared. Cookie adoption, OTP submission
+    // and other one-shot operations must never consume another operation's result.
+    enum OperationKind { case check, credential, login }
 
     /// - Parameter otpSecretStore: where a *confirmed* OTP secret is kept. Default is the
     ///   Keychain, isolated by school host and this account. Inject `InMemoryOTPSecretStore`
@@ -119,15 +123,34 @@ public actor WUSTLoginClient {
         cancelOnCallerCancellation: Bool = false,
         body: @escaping @Sendable () async throws -> WUSTLoginResult
     ) async throws -> WUSTLoginResult {
+        try Task.checkCancellation()
         guard !loggingOut else { throw WUSTLoginClientError.operationInProgress }
+        if kind == .credential && sessions.signInState != .signedOut {
+            // An existing account must first be checked using its original cookie jar.
+            // Even a failed business check may not silently replace it with another login.
+            return try await ensureSession()
+        }
         if let active = operation {
-            guard kind == .check && active.kind == .check else {
-                throw WUSTLoginClientError.operationInProgress
-            }
-            return try await active.task.value
+            guard kind != .login && active.kind == kind else { throw WUSTLoginClientError.operationInProgress }
+            let result = try await active.task.value
+            try Task.checkCancellation()
+            return result
+        }
+        if kind == .credential, let pending = authentication.pendingReAuth {
+            throw AuthServerLoginError.reAuthRequired(pending.challenge)
         }
         let id = UUID()
-        let task = Task { try await body() }
+        let task = Task {
+            do {
+                let result = try await body()
+                try Task.checkCancellation()
+                return result
+            } catch {
+                // URLSession may surface a cancelled task as URLError.cancelled.
+                try Task.checkCancellation()
+                throw error
+            }
+        }
         operation = (id, kind, task)
         defer { if operation?.id == id { operation = nil } }
         return try await withTaskCancellationHandler {

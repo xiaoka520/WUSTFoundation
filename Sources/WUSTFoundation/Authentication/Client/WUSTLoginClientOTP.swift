@@ -287,7 +287,7 @@ extension WUSTLoginClient {
             current.importedOTP = nil
             authentication.pendingReAuth = current
             do {
-                return try await completeSchoolLogin(using: current.session, requiringPendingReAuthID: id, schoolLogin: current.schoolLogin,
+                return try await completeSchoolLogin(using: current.session, requiringPendingReAuthID: id, destination: current.destination,
                                                      loginUserAgent: current.loginUserAgent)
             } catch {
                 try Task.checkCancellation()

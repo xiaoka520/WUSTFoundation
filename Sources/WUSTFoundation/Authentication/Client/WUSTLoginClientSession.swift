@@ -254,11 +254,11 @@ extension WUSTLoginClient {
     func completeSchoolLogin(
         using authenticatedSession: URLSession,
         requiringPendingReAuthID requiredID: UUID? = nil,
-        schoolLogin: SchoolLoginContinuation? = nil,
+        destination: SchoolLoginDestination = .teaching,
         loginUserAgent: String = AuthServerRequestHeaders.userAgent
     ) async throws -> WUSTLoginResult {
         let initialCookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
-        if verifySiteLoginWithProfile, schoolLogin != nil {
+        if verifySiteLoginWithProfile, destination != .teaching {
             let generation = version
             if try await adoptVerifiedSite(cookies: initialCookies, pendingID: requiredID, source: authenticatedSession,
                                            loginUserAgent: loginUserAgent) {
@@ -275,30 +275,20 @@ extension WUSTLoginClient {
             $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() == "bkjx.wust.edu.cn" &&
                 LoginSessionDiagnostic.scope($0).appliesToStudentInfo
         }
-        if (hasPortalSession || schoolLogin != nil) && !hasTeachingCookie {
+        if (hasPortalSession || destination != .teaching) && !hasTeachingCookie {
             let expectedVersion = version
             if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
-            if let schoolLogin {
-                // Both password + OTP and passkey use the same second service and validators.
-                // Do not infer school identity from a portal cookie or discard the portal jar.
-                let outcome = try await schoolLogin(SchoolLoginDestination.teaching.serviceURL, authenticatedSession)
-                try checkActive(expectedVersion)
-                if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
-                if case .reAuthRequired(let challenge) = outcome {
-                    return try await continueWithReAuth(challenge, using: authenticatedSession, loginUserAgent: loginUserAgent)
-                }
-            } else {
-                do { try await UndergraduateAuthService().establishSession(using: authenticatedSession, userAgent: loginUserAgent) }
-                catch where Self.canDeferTeachingSession(error) { }
-            }
+            // The first CAS submission has already succeeded. A second service may
+            // receive a new ticket, but must never resubmit the password or passkey.
+            do { try await UndergraduateAuthService().establishSession(using: authenticatedSession, userAgent: loginUserAgent) }
+            catch where Self.canDeferTeachingSession(error) { }
             try checkActive(expectedVersion)
             if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
         }
         let cookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         let result = try await validateUndergraduateWebSession(cookies, loginUserAgent: loginUserAgent,
                                                                 requiringPendingReAuthID: requiredID)
-        // Only the internal login flow can transfer third-party cookies. A second
-        // teaching MFA can finish without the original schoolLogin continuation.
+        // Only the internal login flow can transfer third-party cookies.
         if let source = authenticatedSession.configuration.httpCookieStorage,
            let target = sessions.session.configuration.httpCookieStorage {
             ChaoxingInbox.copySessionCookies(from: source, to: target)

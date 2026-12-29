@@ -575,7 +575,7 @@ struct WUSTLoginClientTests {
         let ticket = try #require(HTTPCookie(properties: [.domain: "auth.wust.edu.cn", .path: "/authserver",
                                                          .name: "CASTGC", .value: "test", .secure: "TRUE"]))
         source.configuration.httpCookieStorage?.setCookie(ticket)
-        _ = try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+        _ = try await client.completeSchoolLogin(using: source, destination: .personalCenter)
         let other = try testClient(username: "other-account")
         await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
             try await other.tryChaoxingSSO(from: client)
@@ -626,7 +626,7 @@ struct WUSTLoginClientTests {
         let server = LoginTestServer.shared
         let image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
         server.update { $0.profileImage = image }
-        _ = try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+        _ = try await client.completeSchoolLogin(using: source, destination: .personalCenter)
         #expect(try await client.fetchStudentAvatar() == Data(base64Encoded: image))
         #expect(server.count("/personalInfo/UserData/user/queryUserData") == 0)
         #expect(try await client.fetchStudentAvatar() == nil)
@@ -643,12 +643,12 @@ struct WUSTLoginClientTests {
         let server = LoginTestServer.shared
         for image in ["", "invalid!"] {
             server.update { $0.profileImage = image }
-            _ = try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+            _ = try await client.completeSchoolLogin(using: source, destination: .personalCenter)
             #expect(try await client.fetchStudentAvatar() == nil)
         }
         #expect(server.count("/personalInfo/UserData/user/queryUserData") == 2)
         server.update { $0.profileImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" }
-        _ = try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+        _ = try await client.completeSchoolLogin(using: source, destination: .personalCenter)
         try await client.logout()
         await #expect(throws: WUSTLoginClientError.notAuthenticated) { try await client.fetchStudentAvatar() }
     }
@@ -685,10 +685,7 @@ struct WUSTLoginClientTests {
                                          verifySiteLoginWithProfile: true)
         let source = URLSession(configuration: config)
         defer { source.invalidateAndCancel() }
-        let result = try await client.completeSchoolLogin(using: source) { _, _ in
-            Issue.record("Unexpected teaching login")
-            return .completed
-        }
+        let result = try await client.completeSchoolLogin(using: source, destination: .personalCenter)
         #expect(result.isSignedIn && !result.isTeachingReady)
         #expect(await client.verifiedSiteStudentID == "test-account")
         _ = try await client.fetchIdentityQRCode()
@@ -702,7 +699,7 @@ struct WUSTLoginClientTests {
         #expect(await client.verifiedSiteStudentID == nil)
         server.update { $0.studentID = "another-account" }
         await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
-            try await client.completeSchoolLogin(using: source) { _, _ in .completed }
+            try await client.completeSchoolLogin(using: source, destination: .personalCenter)
         }
         #expect(await client.verifiedSiteStudentID == nil)
     }
@@ -866,6 +863,38 @@ struct WUSTLoginClientTests {
         await #expect(throws: UndergraduateAuthServiceError.invalidResponse) { try await client.ensureSession() }
         LoginTestServer.shared.update { $0.blankPageBody = "" }
         #expect(isAuthenticated(try await client.ensureSession()))
+    }
+
+    @Test func simultaneousCredentialRequestsShareOneAccountLogin() async throws {
+        let client = try testClient()
+        #expect(client.belongs(to: "test-account"))
+        #expect(!client.belongs(to: "another"))
+        try await confirmation("one credential operation") { called in
+            try await withThrowingTaskGroup(of: Bool.self) { group in
+                for _ in 0..<3 {
+                    group.addTask {
+                        try await client.run(kind: .credential) {
+                            called()
+                            try await Task.sleep(for: .milliseconds(30))
+                            return .schoolAuthenticated
+                        }.isSignedIn
+                    }
+                }
+                for try await signedIn in group { #expect(signedIn) }
+            }
+        }
+    }
+
+    @Test func existingSchoolLoginDoesNotSubmitAnotherCredential() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        #expect(try await client.loginWithAuthServer(password: "unused", destination: .library).isSignedIn)
+        let result = try await client.loginWithPasskey(binding: .init(userID: "fixture", deviceID: "fixture")) { _ in
+            Issue.record("A valid session must not invoke the authenticator")
+            throw CancellationError()
+        }
+        #expect(result.isSignedIn)
+        #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.host == "bkjx.wust.edu.cn" })
     }
 
     @Test func concurrentChecksShareOneRequest() async throws {

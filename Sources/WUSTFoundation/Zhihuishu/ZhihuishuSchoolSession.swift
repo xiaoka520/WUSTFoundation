@@ -41,9 +41,9 @@ public actor ZhihuishuSchoolSession {
 
     deinit { session.invalidateAndCancel() }
 
-    func signInThroughSchool(_ school: URLSession, submit: ZhihuishuSchoolSSO.Submit? = nil) async throws {
+    func signInThroughSchool(_ school: URLSession, loginUserAgent: String? = nil) async throws {
         let generation = version
-        let credential = try await ZhihuishuSchoolSSO.exchange(studentID: studentID, school: school, candidate: session, submit: submit)
+        let credential = try await ZhihuishuSchoolSSO.exchange(studentID: studentID, school: school, candidate: session, loginUserAgent: loginUserAgent)
         try check(generation)
         try await completePassport(credential, generation: generation)
         courseVerification = ProcessInfo.processInfo.systemUptime

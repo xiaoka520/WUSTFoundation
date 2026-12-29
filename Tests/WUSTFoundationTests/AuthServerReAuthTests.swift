@@ -382,7 +382,7 @@ struct AuthServerReAuthTests {
         #expect(await client.pendingReAuthChallenge == nil)
     }
 
-    @Test func automaticOTPUsesTheSharedSchoolContinuationAfterPortalVerification() async throws {
+    @Test func automaticOTPOnlyExchangesTicketsAfterPortalVerification() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ReAuthProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -395,16 +395,12 @@ struct AuthServerReAuthTests {
         let challenge = AuthServerReAuthChallenge(service: SchoolLoginDestination.campusShuttle.serviceURL,
             isMultifactor: true, availableMethods: template.availableMethods, currentMethod: .otp,
             accountHint: nil, reason: .multifactor, userID: template.userID)
-        let calls = DelayRecorder()
         await #expect(throws: UndergraduateAuthServiceError.teachingCookieNotReceived) {
-            try await client.finishCredentialLogin(.reAuthRequired(challenge), using: session, schoolLogin: { service, transport in
-                #expect(service == SchoolLoginDestination.teaching.serviceURL)
-                #expect(transport === session)
-                calls.append(1)
-                return .completed
-            })
+            try await client.finishCredentialLogin(.reAuthRequired(challenge), using: session, destination: .campusShuttle)
         }
-        #expect(calls.values == [1])
+        let requests = ReAuthServer.shared.requests()
+        #expect(requests.filter { $0 == "GET /authserver/login" }.count == 2)
+        #expect(!requests.contains("POST /authserver/login"))
         #expect(ReAuthServer.shared.submittedOTPCodes().count == 1)
         #expect(await client.automaticReAuthFailure?.stage == .completeLogin)
         await client.cancelReAuthLogin()

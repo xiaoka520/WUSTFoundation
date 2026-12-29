@@ -6,7 +6,13 @@ import Testing
 private final class ShuttlePasskeyProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var targets: [String] = []
-    static func reset() { lock.withLock { targets = [] } }
+    nonisolated(unsafe) private static var ticketRequests: [String] = []
+    nonisolated(unsafe) private static var onConfirmation: (@Sendable () -> Void)?
+    static func reset() { lock.withLock { targets = []; ticketRequests = []; onConfirmation = nil } }
+    static func holdConfirmation(_ callback: @escaping @Sendable () -> Void) {
+        lock.withLock { onConfirmation = callback }
+    }
+    static var exchanges: [String] { lock.withLock { ticketRequests } }
     static var services: [String] { lock.withLock { targets } }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -24,6 +30,13 @@ private final class ShuttlePasskeyProtocol: URLProtocol, @unchecked Sendable {
                 final = URL(string: service)!
                 data = Data("<html>service landing</html>".utf8)
             } else {
+                if !Self.services.isEmpty {
+                    let notify = Self.lock.withLock {
+                        Self.ticketRequests.append(service)
+                        return Self.onConfirmation
+                    }
+                    if let notify { notify(); return }
+                }
                 data = Data("""
                 <form id="pwdFromId" method="post" action="/authserver/login">
                 <input id="pwdEncryptSalt" value="0123456789abcdef">
@@ -72,17 +85,22 @@ struct ShuttlePasskeySessionTests {
         }
         let teaching = SchoolLoginDestination.teaching.serviceURL.absoluteString
         let target = destination.serviceURL.absoluteString
-        #expect(ShuttlePasskeyProtocol.services == (destination == .teaching ? [teaching] : [target, teaching]))
+        #expect(ShuttlePasskeyProtocol.services == [target])
+        #expect(ShuttlePasskeyProtocol.exchanges == (destination == .teaching ? [] : [teaching]))
     }
     @Test func cancellationDuringSchoolConfirmationDoesNotAdoptThePortalSession() async throws {
         let client = try client()
-        await #expect(throws: CancellationError.self) {
-            try await client.loginWithPasskey(binding: .init(userID: "fixture-user", deviceID: "fixture-device"),
-                destination: .campusShuttle, authenticate: { request in
-                    if !ShuttlePasskeyProtocol.services.isEmpty { throw CancellationError() }
-                    return try Self.assertion(request)
-                })
+        let (events, sender) = AsyncStream<Void>.makeStream()
+        ShuttlePasskeyProtocol.holdConfirmation { sender.finish() }
+        let task = Task {
+            defer { sender.finish() }
+            return try await client.loginWithPasskey(binding: .init(userID: "fixture-user", deviceID: "fixture-device"),
+                destination: .campusShuttle, authenticate: { try Self.assertion($0) })
         }
+        for await _ in events {}
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(ShuttlePasskeyProtocol.exchanges.count == 1)
         #expect(ShuttlePasskeyProtocol.services == [SchoolLoginDestination.campusShuttle.serviceURL.absoluteString])
         await #expect(throws: WUSTLoginClientError.notAuthenticated) { try await client.fetchStudentInfo() }
     }

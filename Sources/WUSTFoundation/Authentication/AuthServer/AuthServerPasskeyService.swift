@@ -99,7 +99,7 @@ struct AuthServerPasskeyService {
             loginURL: preparation.loginURL, service: preparation.service)
     }
 
-    func makeSubmission(binding: AuthServerPasskeyBinding, using session: URLSession, userAgent: String,
+    private func makeSubmission(binding: AuthServerPasskeyBinding, using session: URLSession, userAgent: String,
                         html: String, loginURL: URL,
                         authenticate: @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion) async throws -> URLRequest {
         let fields = try Self.formFields(html: html, loginURL: loginURL)

@@ -88,7 +88,7 @@ extension WUSTLoginClient {
             try checkActive(generation)
             let renewed = try await renew(site)
             try checkActive(generation)
-            guard renewed.username == username else { throw WUSTLoginClientError.studentIDMismatch }
+            guard renewed.belongs(to: username) else { throw WUSTLoginClientError.studentIDMismatch }
             result = try await read(renewed)
         }
         try checkActive(generation)
@@ -115,7 +115,7 @@ public final class SchoolSiteSessions {
 
     public func install(_ client: WUSTLoginClient, for site: SchoolLoginDestination) throws {
         guard !closed, site != .teaching else { throw CancellationError() }
-        guard client.username == username else { throw WUSTLoginClientError.studentIDMismatch }
+        guard client.belongs(to: username) else { throw WUSTLoginClientError.studentIDMismatch }
         clients[site] = client
     }
 
@@ -142,7 +142,7 @@ public final class SchoolSiteSessions {
         perform query: @Sendable (WUSTLoginClient) async throws -> Value
     ) async throws -> Value {
         guard !closed, site != .teaching else { throw CancellationError() }
-        guard fallback.username == username else { throw WUSTLoginClientError.studentIDMismatch }
+        guard fallback.belongs(to: username) else { throw WUSTLoginClientError.studentIDMismatch }
         let current = clients[site] ?? fallback
         let result = try await current.siteRead(site, renew: { destination in
             try await self.renew(destination, replacing: current) {
@@ -157,7 +157,7 @@ public final class SchoolSiteSessions {
         _ site: SchoolLoginDestination, replacing rejected: WUSTLoginClient,
         authenticate: @escaping @MainActor @Sendable () async throws -> WUSTLoginClient
     ) async throws -> WUSTLoginClient {
-        guard rejected.username == username else { throw WUSTLoginClientError.studentIDMismatch }
+        guard rejected.belongs(to: username) else { throw WUSTLoginClientError.studentIDMismatch }
         guard site != .teaching else { throw site.signInRequired }
         while true {
             try Task.checkCancellation()
