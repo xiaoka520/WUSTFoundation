@@ -17,39 +17,20 @@ public struct CampusCardLogin: Sendable {
     }
 
     public static func challenge() async throws -> Self {
-        try await readableChallenge(session: URLSession(configuration: .ephemeral))
-    }
-
-    /// No discard-count limit: cancellation and request errors stop the image-only loop.
-    static func readableChallenge(session: URLSession) async throws -> Self {
-        while true {
-            try Task.checkCancellation()
-            let candidate: Self
-            do { candidate = try await challenge(session: session) }
-            catch {
-                // URLSession may report URLError.cancelled when cancellation arrives mid-request.
-                try Task.checkCancellation()
-                throw error
-            }
-            if try await isClipped(candidate.imageData) == false { return candidate }
-            // Avoid a tight request loop if a stream of images remains unusable.
-            try await Task.sleep(nanoseconds: 300_000_000)
-        }
-    }
-
-    private static func isClipped(_ bytes: Data) async throws -> Bool {
-        try Task.checkCancellation()
-        let clipped = try await Task.detached(priority: .userInitiated) {
-            try CampusCardCaptchaRecognizer().hasSuspectedClipping(imageData: bytes)
-        }.value
-        try Task.checkCancellation()
-        return clipped
+        try await challenge(session: URLSession(configuration: .ephemeral))
     }
 
     static func challenge(session: URLSession) async throws -> Self {
+        try Task.checkCancellation()
         let http = CampusCardHTTP(session: session)
         let id = String(UUID().uuidString.prefix(8))
-        let data = try await http.send("home/imgCode?id=\(id)")
+        let data: Data
+        do { data = try await http.send("home/imgCode?id=\(id)") }
+        catch {
+            try Task.checkCancellation()
+            throw error
+        }
+        try Task.checkCancellation()
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) > 0 else { throw CampusCardError.invalidResponse }
         return Self(imageData: data, id: id, http: http)
@@ -69,15 +50,9 @@ public struct CampusCardLogin: Sendable {
     /// One explicit login using CNN recognition. No automatic password retries or CAS login.
     public func login(account: String, password: String) async throws -> CampusCardClient {
         guard Self.isValidPassword(password) else { throw CampusCardError.invalidCardPassword }
-        let candidate: Self
-        if try await Self.isClipped(imageData) {
-            candidate = try await Self.readableChallenge(session: http.session)
-        } else {
-            candidate = self
-        }
-        let code = try await candidate.recognizedCaptcha()
+        let code = try await recognizedCaptcha()
         try Task.checkCancellation()
-        return try await candidate.login(account: account, password: password, captcha: code)
+        return try await login(account: account, password: password, captcha: code)
     }
 
     /// A single explicit submission using the campus card password, never the CAS session.

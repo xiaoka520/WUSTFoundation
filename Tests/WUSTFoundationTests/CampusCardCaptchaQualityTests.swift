@@ -55,72 +55,72 @@ struct CampusCardCaptchaQualityTests {
         }
     }
 
-    @Test func refreshHasNoDiscardLimitAndStopsOnCancellationOrRequestError() async throws {
-        let badURL = try #require(Bundle.module.url(forResource: "clipped", withExtension: "png", subdirectory: "CampusCardCaptcha"))
-        let bad = try Data(contentsOf: badURL)
-        let good = try Self.png([(20, 3, 10, 20)])
+    private func session() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [CardQualityProtocol.self]
-        let session = URLSession(configuration: config)
+        return URLSession(configuration: config)
+    }
+
+    @Test func firstImageGoesDirectlyToModel() async throws {
+        let url = try #require(Bundle.module.url(forResource: "clipped", withExtension: "png", subdirectory: "CampusCardCaptcha"))
+        let image = try Data(contentsOf: url)
+        let session = session()
         defer { session.invalidateAndCancel() }
-        CardQualityProtocol.configure(bad: bad, good: good, rejected: 6)
-        let result = try await CampusCardLogin.readableChallenge(session: session)
-        #expect(result.imageData == good)
-        #expect(CardQualityProtocol.requestCount == 7)
-        #expect(Set(CardQualityProtocol.identifiers).count == 7)
+        CardQualityProtocol.reset(image: image)
+        let challenge = try await CampusCardLogin.challenge(session: session)
+        #expect(challenge.imageData == image)
+        let code = try await challenge.recognizedCaptcha()
+        #expect(code.count == 4)
+        #expect(CardQualityProtocol.paths == ["/server/home/imgCode"])
 
-        CardQualityProtocol.configure(bad: bad, good: good, rejected: .max)
-        let task = Task { try await CampusCardLogin.readableChallenge(session: session) }
-        for _ in 0..<2_000 {
-            if CardQualityProtocol.requestCount >= 2 { break }
-            try await Task.sleep(nanoseconds: 1_000_000)
-        }
-        #expect(CardQualityProtocol.requestCount >= 2)
-        task.cancel()
-        await #expect(throws: CancellationError.self) { try await task.value }
-        let stopped = CardQualityProtocol.requestCount
-        try await Task.sleep(nanoseconds: 350_000_000)
-        #expect(CardQualityProtocol.requestCount == stopped)
-
-        CardQualityProtocol.configure(bad: bad, good: good, rejected: 6, status: 503)
+        // Stop at the mock preparation endpoint, before any password submission.
         await #expect(throws: CampusCardError.httpStatus(503)) {
-            try await CampusCardLogin.readableChallenge(session: session)
+            try await challenge.login(account: "fixture", password: "012345")
         }
-        #expect(CardQualityProtocol.requestCount == 1)
+        #expect(CardQualityProtocol.paths == ["/server/home/imgCode", "/server/auth/getEncrypt"])
+    }
+
+    @Test func challengeStopsOnCancellationOrRequestFailure() async throws {
+        let session = session()
+        defer { session.invalidateAndCancel() }
+        CardQualityProtocol.reset(image: nil)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await CampusCardLogin.challenge(session: session)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(CardQualityProtocol.paths.isEmpty)
+        await #expect(throws: CampusCardError.httpStatus(503)) {
+            try await CampusCardLogin.challenge(session: session)
+        }
+        #expect(CardQualityProtocol.paths == ["/server/home/imgCode"])
     }
 }
 
 private final class CardQualityProtocol: URLProtocol, @unchecked Sendable {
-    private struct State {
-        var bad = Data(), good = Data()
-        var remaining = 0, status = 200
-        var ids: [String] = []
-    }
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var state = State()
-    static func configure(bad: Data, good: Data, rejected: Int, status: Int = 200) {
-        lock.lock(); defer { lock.unlock() }
-        state = State(bad: bad, good: good, remaining: rejected, status: status)
+    nonisolated(unsafe) private static var image: Data?
+    nonisolated(unsafe) private static var requests: [String] = []
+    static func reset(image: Data?) {
+        lock.withLock {
+            self.image = image
+            requests = []
+        }
     }
-    static var identifiers: [String] {
-        lock.lock(); defer { lock.unlock() }; return state.ids
-    }
-    static var requestCount: Int { identifiers.count }
+    static var paths: [String] { lock.withLock { requests } }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
-        #expect(request.httpMethod == "GET")
-        #expect(request.url?.path == "/server/home/imgCode")
-        Self.lock.lock()
-        Self.state.ids.append(request.url?.query ?? "")
-        let data = Self.state.remaining > 0 ? Self.state.bad : Self.state.good
-        if Self.state.remaining > 0 { Self.state.remaining -= 1 }
-        let status = Self.state.status
-        Self.lock.unlock()
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!
+        guard let url = request.url else { return }
+        let data = Self.lock.withLock {
+            Self.requests.append(url.path)
+            return Self.requests.count == 1 && url.path == "/server/home/imgCode" ? Self.image : nil
+        }
+        let response = HTTPURLResponse(url: url, statusCode: data == nil ? 503 : 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "image/png"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data)
+        if let data { client?.urlProtocol(self, didLoad: data) }
         client?.urlProtocolDidFinishLoading(self)
     }
 }
