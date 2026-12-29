@@ -101,7 +101,9 @@ extension WUSTLoginClient {
 @MainActor
 public final class SchoolSiteSessions {
     private let username: String
-    private var clients: [SchoolLoginDestination: WUSTLoginClient] = [:]
+    // A ticket can update the same client's cookie jar in place. Object identity
+    // alone cannot tell a late rejection from a new expiration.
+    private var clients: [SchoolLoginDestination: (client: WUSTLoginClient, revision: UUID)] = [:]
     private var attempted: Set<SchoolLoginDestination> = []
     private var pending: (site: SchoolLoginDestination, task: Task<WUSTLoginClient, Error>)?
     private var closed = false
@@ -111,18 +113,18 @@ public final class SchoolSiteSessions {
     /// Hosts can defer background school sign-in while a site owns the credential prompt.
     public var isRenewing: Bool { pending != nil }
 
-    public func client(for site: SchoolLoginDestination) -> WUSTLoginClient? { clients[site] }
+    public func client(for site: SchoolLoginDestination) -> WUSTLoginClient? { clients[site]?.client }
 
     public func install(_ client: WUSTLoginClient, for site: SchoolLoginDestination) throws {
         guard !closed, site != .teaching else { throw CancellationError() }
         guard client.belongs(to: username) else { throw WUSTLoginClientError.studentIDMismatch }
-        clients[site] = client
+        clients[site] = (client, UUID())
     }
 
     /// A verified business read ends the previous rejection. Allow a later, independent
     /// expiration to obtain another ticket without opening a retry loop on failure.
     public func confirm(_ site: SchoolLoginDestination, using client: WUSTLoginClient) {
-        guard !closed, clients[site] === client else { return }
+        guard !closed, clients[site]?.client === client else { return }
         attempted.remove(site)
     }
 
@@ -143,9 +145,10 @@ public final class SchoolSiteSessions {
     ) async throws -> Value {
         guard !closed, site != .teaching else { throw CancellationError() }
         guard fallback.belongs(to: username) else { throw WUSTLoginClientError.studentIDMismatch }
-        let current = clients[site] ?? fallback
+        let installed = clients[site]
+        let current = installed?.client ?? fallback
         let result = try await current.siteRead(site, renew: { destination in
-            try await self.renew(destination, replacing: current) {
+            try await self.renew(destination, replacing: current, revision: installed?.revision) {
                 try await authenticate(destination)
             }
         }, perform: query)
@@ -157,12 +160,21 @@ public final class SchoolSiteSessions {
         _ site: SchoolLoginDestination, replacing rejected: WUSTLoginClient,
         authenticate: @escaping @MainActor @Sendable () async throws -> WUSTLoginClient
     ) async throws -> WUSTLoginClient {
+        try await renew(site, replacing: rejected, revision: clients[site]?.revision, authenticate: authenticate)
+    }
+
+    private func renew(
+        _ site: SchoolLoginDestination, replacing rejected: WUSTLoginClient, revision: UUID?,
+        authenticate: @escaping @MainActor @Sendable () async throws -> WUSTLoginClient
+    ) async throws -> WUSTLoginClient {
         guard rejected.belongs(to: username) else { throw WUSTLoginClientError.studentIDMismatch }
         guard site != .teaching else { throw site.signInRequired }
         while true {
             try Task.checkCancellation()
             guard !closed else { throw CancellationError() }
-            if let current = clients[site], current !== rejected { return current }
+            if let current = clients[site], current.client !== rejected || current.revision != revision {
+                return current.client
+            }
             guard let pending else { break }
             if pending.site == site {
                 return try await value(of: pending.task)
@@ -185,7 +197,7 @@ public final class SchoolSiteSessions {
             }
             try Task.checkCancellation()
             // An interactive login completed while credentials were being refreshed.
-            if let current = clients[site] { return current }
+            if let current = clients[site] { return current.client }
             try install(candidate, for: site)
             return candidate
         }

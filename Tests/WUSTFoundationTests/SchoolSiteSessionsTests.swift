@@ -41,6 +41,31 @@ struct SchoolSiteSessionsTests {
         #expect(await client.serviceCookies(for: .library).isEmpty)
     }
 
+    @Test func lateRejectionReusesATicketAlreadyExchangedOnTheSameClient() async throws {
+        let sessions = SchoolSiteSessions(username: "student")
+        defer { sessions.close() }
+        let client = try WUSTLoginClient(username: "student", allowsIPv6: true)
+        try sessions.install(client, for: .campusNotices)
+        let (started, didStart) = AsyncStream<Void>.makeStream()
+        let (resume, release) = AsyncStream<Void>.makeStream()
+        let late = Task {
+            try await sessions.read(.campusNotices, using: client, authenticate: { _ in
+                Issue.record("The earlier response must not spend a second ticket")
+                return client
+            }) { owner in
+                if case .terminated = didStart.yield() { return owner === client }
+                didStart.finish()
+                for await _ in resume {}
+                throw NoticeError.authenticationRequired
+            }
+        }
+        for await _ in started { break }
+        let renewed = try await sessions.renew(.campusNotices, replacing: client) { client }
+        sessions.confirm(.campusNotices, using: renewed)
+        release.finish()
+        #expect(try await late.value)
+    }
+
     @Test func concurrentReadsShareRenewalWithoutSharingAccountsOrSites() async throws {
         let sessions = SchoolSiteSessions(username: "student")
         let first = try WUSTLoginClient(username: "student", allowsIPv6: true)
