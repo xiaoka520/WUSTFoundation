@@ -939,6 +939,54 @@ struct WUSTLoginClientTests {
         }
     }
 
+    @Test(arguments: ["renewal", "terms", "identity"])
+    func boundClientDropsChangedIdentityBeforeReadingAnotherAccount(_ stage: String) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config,
+                                         allowsIPv6: true, requireMatchingStudentID: true)
+        let cookie = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/authserver", .name: "CASTGC", .value: "fixture"
+        ]))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), cookie])
+        let server = LoginTestServer.shared
+        server.update {
+            $0.studentID = "another-account"
+            if stage == "renewal" { $0.blankPageRedirect = true; $0.teachingCASStatus = 200 }
+        }
+        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+            switch stage {
+            case "renewal": _ = try await client.ensureSession()
+            case "terms": _ = try await client.fetchAcademicTerms()
+            default: _ = try await client.fetchIdentityQRCode()
+            }
+        }
+        #expect(server.count("/authserver/login") == (stage == "renewal" ? 1 : 0))
+        #expect(server.count("/jsxsd/xskb/xskb_list.do") == 0)
+        #expect(server.count("/authserver/identityQrCode/getExIdentityQrCodePhoto.htl") == 0)
+        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+            try await client.withSchoolSession { _ in true }
+        }
+    }
+
+    @Test func boundClientRejectsWrongMaintenanceProfileWithoutDiscardingGoodJar() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config,
+                                         allowsIPv6: true, requireMatchingStudentID: true)
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let cookie = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        let server = LoginTestServer.shared
+        server.update { $0.blankPageStatus = 503; $0.studentID = "other" }
+        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+            try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), cookie])
+        }
+        server.update { $0.blankPageStatus = 200; $0.studentID = "test-account" }
+        #expect(try await client.ensureSession().isTeachingReady)
+    }
+
     @Test func studentInfoReadReturnsServerIdentityAndKeepsSession() async throws {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])

@@ -7,7 +7,7 @@ extension WUSTLoginClient {
         let (options, entry) = try await teachingRead(authenticationFailure: Self.isTimetableAuthenticationFailure) { cookie, session in
             let info: StudentInfo
             if let verified { info = verified.info }
-            else { info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session) }
+            else { info = try await self.checkedStudentInfo(cookie: cookie, using: session) }
             let entry = try await service.fetchEntry(cookie: cookie, using: session)
             return (service.academicTerms(entry: entry, studentID: info.studentID), entry)
         }

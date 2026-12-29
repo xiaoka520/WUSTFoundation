@@ -35,6 +35,7 @@ extension WUSTLoginClient {
         }
         let read = ProfileRead(consumers: [consumer], transport: session, task: Task {
             var fields = try await PersonalCenterService().profile(using: session, includeAvatar: true)
+            try self.checkStudentID(fields.accountSetting?.userid)
             fields.avatarData = try? StudentAvatarService.decodeImage(fields.headImageIcon)
             fields.headImageIcon = nil
             return fields

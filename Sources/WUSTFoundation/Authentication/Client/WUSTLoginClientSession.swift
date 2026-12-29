@@ -83,9 +83,13 @@ extension WUSTLoginClient {
         do {
             return try await checkSession()
         } catch {
-            try checkActive(generation)
+            try checkSessionFailure(error, generation: generation)
             guard try repairTransport(after: error, using: transport) else { throw error }
-            return try await checkSession()
+            do { return try await checkSession() }
+            catch {
+                try checkSessionFailure(error, generation: generation)
+                throw error
+            }
         }
     }
 
@@ -307,6 +311,7 @@ extension WUSTLoginClient {
         let auth = UndergraduateAuthService()
         try auth.importSessionCookies(cookies, into: candidate, diagnostics: sessionDiagnostics)
         var verified: SessionManager.VerifiedReads?
+        var verifiedProfileID: String?
         let result: WUSTLoginResult
         do {
             if exchangeTicket {
@@ -322,7 +327,7 @@ extension WUSTLoginClient {
         } catch where Self.canDeferTeachingSession(error) && Self.hasSchoolCookies(in: candidate) {
             try checkActive(expectedVersion)
             // Confirm SSO independently. A teaching error or a Cookie alone cannot prove sign-in.
-            do { _ = try await PersonalCenterService().fetchNickname(using: candidate) }
+            do { verifiedProfileID = try await confirmProfile(using: candidate) }
             catch PersonalCenterError.authenticationRequired {
                 try checkActive(expectedVersion)
                 throw WUSTLoginClientError.notAuthenticated
@@ -340,15 +345,47 @@ extension WUSTLoginClient {
         else { state = .teachingReady }
         sessions.replace(with: candidate, state: state)
         sessions.loginUserAgent = loginUserAgent ?? AuthServerRequestHeaders.userAgent
+        sessions.verifiedSiteStudentID = verifiedProfileID
         sessions.reads = verified
         accepted = true
         return result
     }
 
+    // Credential labels can be phone numbers. Only a host that already knows the
+    // verified student ID opts in to binding all identity-bearing reads to that ID.
+    nonisolated func checkStudentID(_ id: String?) throws {
+        guard requireMatchingStudentID else { return }
+        guard let id, !id.isEmpty else { throw PersonalCenterError.invalidResponse }
+        guard id == username else { throw WUSTLoginClientError.studentIDMismatch }
+    }
+
+    nonisolated func checkedStudentInfo(cookie: String, using session: URLSession,
+                                      diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> StudentInfo {
+        let info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session, diagnostics: diagnostics)
+        try checkStudentID(info.studentID)
+        return info
+    }
+
+    private func confirmProfile(using session: URLSession) async throws -> String? {
+        let id = try await PersonalCenterService().profile(using: session).accountSetting?.userid
+        try checkStudentID(id)
+        return id
+    }
+
+    // A rejected candidate cannot replace a good session. A mismatch on the live
+    // transport, however, invalidates its cookies and all outstanding reads.
+    private func checkSessionFailure(_ error: Error, generation: Int) throws {
+        try checkActive(generation)
+        if requireMatchingStudentID, case WUSTLoginClientError.studentIDMismatch = error {
+            discardAuthenticatedSession()
+            throw error
+        }
+    }
+
     private func validateTeachingSession(using session: URLSession, expectedVersion: Int) async throws -> SessionManager.VerifiedReads {
         let cookie = try await UndergraduateAuthService().currentSessionCookie(using: session, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
-        let info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session, diagnostics: sessionDiagnostics)
+        let info = try await checkedStudentInfo(cookie: cookie, using: session, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
         return .init(cookie: cookie, info: info)
     }
@@ -412,7 +449,7 @@ extension WUSTLoginClient {
         let expectedVersion = version
         let diagnostics = sessionDiagnostics
         let info = try await withUndergraduateSession { cookie, session in
-            try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session, diagnostics: diagnostics)
+            try await self.checkedStudentInfo(cookie: cookie, using: session, diagnostics: diagnostics)
         }
         try checkActive(expectedVersion)
         return info
@@ -473,7 +510,7 @@ extension WUSTLoginClient {
             try checkActive(expectedVersion)
             return value
         } catch {
-            try checkActive(expectedVersion)
+            try checkSessionFailure(error, generation: expectedVersion)
             // Caller-provided operations may have side effects. Repair for the next call only.
             _ = try? repairTransport(after: error, using: transport)
             if authenticationFailure(error) {
@@ -517,7 +554,7 @@ extension WUSTLoginClient {
             try checkActive(expectedVersion)
             return value
         } catch {
-            try checkActive(expectedVersion)
+            try checkSessionFailure(error, generation: expectedVersion)
             // Caller-provided operations may have side effects. Repair for the next call only.
             _ = try? repairTransport(after: error, using: transport)
             throw error
@@ -539,7 +576,7 @@ extension WUSTLoginClient {
         } catch where Self.isTeachingOutage(error) && Self.hasSchoolCookies(in: sessions.session) {
             let teachingError = error
             try checkActive(expectedVersion)
-            do { _ = try await PersonalCenterService().fetchNickname(using: sessions.session) }
+            do { _ = try await confirmProfile(using: sessions.session) }
             catch PersonalCenterError.authenticationRequired {
                 try checkActive(expectedVersion)
                 throw teachingError
@@ -580,7 +617,7 @@ extension WUSTLoginClient {
             return .authenticated(cookie: cookie)
         } catch where Self.canDeferTeachingSession(error) {
             try checkActive(expectedVersion)
-            do { _ = try await PersonalCenterService().fetchNickname(using: current) }
+            do { _ = try await confirmProfile(using: current) }
             catch PersonalCenterError.authenticationRequired {
                 try checkActive(expectedVersion)
                 sessions.markSchoolSessionExpired()

@@ -5,6 +5,7 @@ public actor WUSTLoginClient {
     /// Save per account/device and pass back on the next client to reuse its school fingerprint.
     public nonisolated let deviceIdentifier: String
     let username: String
+    let requireMatchingStudentID: Bool
     /// Confirm ownership before attaching a client to an account or exporting its cookies.
     public nonisolated func belongs(to account: String) -> Bool { username == account }
     let otp: OTPManager
@@ -26,6 +27,8 @@ public actor WUSTLoginClient {
     // and other one-shot operations must never consume another operation's result.
     enum OperationKind { case check, credential, login }
 
+    /// - Parameter requireMatchingStudentID: Set when username is a known student ID. Leave
+    ///   disabled when discovering the account for a phone-number login.
     /// - Parameter otpSecretStore: where a *confirmed* OTP secret is kept. Default is the
     ///   Keychain, isolated by school host and this account. Inject `InMemoryOTPSecretStore`
     ///   for previews/tests. Nothing is written until the school accepted the OTP.
@@ -35,6 +38,7 @@ public actor WUSTLoginClient {
                 allowsIPv6: Bool = false,
                 deviceIdentifier: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
                 reuseTeachingReads: Bool = false,
+                requireMatchingStudentID: Bool = false,
                 verifySiteLoginWithProfile: Bool = false,
                 otpSecretStore: OTPSecretStore = KeychainOTPSecretStore(),
                 sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
@@ -49,6 +53,7 @@ public actor WUSTLoginClient {
         self.sessionDiagnostics = sessionDiagnostics
         self.verifySiteLoginWithProfile = verifySiteLoginWithProfile
         self.reuseTeachingReads = reuseTeachingReads
+        self.requireMatchingStudentID = requireMatchingStudentID
         self.username = username
         self.otp = OTPManager(store: otpSecretStore, account: username)
         self.automaticOTPSleep = automaticOTPSleep
@@ -100,11 +105,15 @@ public actor WUSTLoginClient {
         guard !loggingOut else { throw WUSTLoginClientError.operationInProgress }
         loggingOut = true
         defer { loggingOut = false }
+        let task = cancelOperation()
+        discardAuthenticatedSession()
+        if let task { _ = await task.result }
+    }
+
+    func discardAuthenticatedSession() {
         version += 1
         authentication.cancelAll()
-        let task = cancelOperation()
         sessions.replace(with: Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier), state: .signedOut)
-        if let task { _ = await task.result }
     }
 
     func requireIdleOperation() throws {
@@ -125,7 +134,7 @@ public actor WUSTLoginClient {
     ) async throws -> WUSTLoginResult {
         try Task.checkCancellation()
         guard !loggingOut else { throw WUSTLoginClientError.operationInProgress }
-        if kind == .credential && sessions.signInState != .signedOut {
+        if kind == .credential, operation?.kind != .credential, sessions.signInState != .signedOut {
             // An existing account must first be checked using its original cookie jar.
             // Even a failed business check may not silently replace it with another login.
             return try await ensureSession()
