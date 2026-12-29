@@ -405,7 +405,11 @@ extension WUSTLoginClient {
         let login = URL(string: "https://auth.wust.edu.cn/authserver/login")!
         let personalCenter = URL(string: "https://auth.wust.edu.cn/personalInfo/personalMobile/index.html")!
         let storage = session.configuration.httpCookieStorage
-        return [login, personalCenter].contains { storage?.cookies(for: $0)?.contains(where: { $0.name != "MULTIFACTOR_BROWSER_FINGERPRINT" }) == true }
+        return [login, personalCenter].contains { url in
+            storage?.cookies(for: url)?.contains {
+                $0.name != "MULTIFACTOR_BROWSER_FINGERPRINT" && !$0.value.isEmpty
+            } == true
+        }
     }
 
     private static func isTeachingOutage(_ error: any Error) -> Bool {
@@ -593,6 +597,9 @@ extension WUSTLoginClient {
         try checkActive(expectedVersion)
         sessions.invalidateTeaching()
         guard sessions.signInState == .teachingReady, Self.hasSchoolCookies(in: sessions.session) else {
+            // A later explicit credential request must not keep checking an
+            // invalid teaching cookie when no school credentials remain.
+            sessions.markSchoolSessionExpired()
             return .loginRequired
         }
         return try await retryTeachingSession(expectedVersion: expectedVersion, requiresCAS: true)
@@ -600,6 +607,7 @@ extension WUSTLoginClient {
 
     private func retryTeachingSession(expectedVersion: Int, requiresCAS: Bool = false) async throws -> WUSTLoginResult {
         let current = sessions.session
+        var sawLoginForm = false
         do {
             if !requiresCAS {
                 do {
@@ -610,16 +618,22 @@ extension WUSTLoginClient {
                     try checkActive(expectedVersion)
                 }
             }
-            try await UndergraduateAuthService().establishSession(using: current, userAgent: sessions.loginUserAgent)
+            sawLoginForm = try await !UndergraduateAuthService().exchangeTeachingTicket(
+                using: current, userAgent: sessions.loginUserAgent
+            )
             try checkActive(expectedVersion)
+            guard !sawLoginForm else { throw UndergraduateAuthServiceError.sessionRedirected }
             let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion).cookie
             sessions.markTeachingReady()
             return .authenticated(cookie: cookie)
         } catch where Self.canDeferTeachingSession(error) {
+            let teachingError = error
             try checkActive(expectedVersion)
             do { _ = try await confirmProfile(using: current) }
             catch PersonalCenterError.authenticationRequired {
                 try checkActive(expectedVersion)
+                // Neither business endpoint can revoke a valid CAS session.
+                guard sawLoginForm else { throw teachingError }
                 sessions.markSchoolSessionExpired()
                 return .loginRequired
             }

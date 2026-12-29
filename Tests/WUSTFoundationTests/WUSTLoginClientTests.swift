@@ -346,6 +346,46 @@ struct WUSTLoginClientTests {
         #expect(LoginTestServer.shared.count("/authserver/login") == 1)
     }
 
+    @Test func unavailableTeachingAndExpiredProfileCannotAuthorizeANewLogin() async throws {
+        let client = try testClient()
+        let sso = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/authserver", .name: "CASTGC", .value: "fixture", .secure: "TRUE"
+        ]))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), sso], loginUserAgent: "Restored")
+        LoginTestServer.shared.update {
+            $0.blankPageRedirect = true
+            $0.teachingCASStatus = 503
+            $0.avatarLoginRequired = true
+        }
+        await #expect(throws: UndergraduateAuthServiceError.unexpectedStatusCode(503)) {
+            try await client.ensureSession()
+        }
+        #expect(await client.schoolLoginUserAgent == "Restored")
+        LoginTestServer.shared.update { $0.teachingCASStatus = 200 }
+        let result = try await client.run(kind: .credential) {
+            Issue.record("The existing ticket-granting session must be checked first")
+            return .loginRequired
+        }
+        #expect(result.isTeachingReady)
+        #expect(LoginTestServer.shared.count("/authserver/login") == 2)
+    }
+
+    @Test func expiredTeachingWithoutAnySchoolCookieAllowsExplicitSignIn() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        LoginTestServer.shared.update { $0.blankPageRedirect = true }
+        guard case .loginRequired = try await client.ensureSession() else {
+            Issue.record("Expected the only session to have expired")
+            return
+        }
+        try await confirmation("a later explicit login may proceed") { started in
+            _ = try await client.run(kind: .credential) {
+                started()
+                return .schoolAuthenticated
+            }
+        }
+    }
+
     @Test func invalidatedTeachingSessionKeepsSchoolSignInDuringCASOutage() async throws {
         let client = try testClient()
         let schoolCookie = try #require(HTTPCookie(properties: [

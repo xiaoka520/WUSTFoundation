@@ -86,6 +86,14 @@ public struct UndergraduateAuthService {
     }
 
     func establishSession(using session: URLSession, userAgent: String? = nil) async throws {
+        guard try await exchangeTeachingTicket(using: session, userAgent: userAgent) else {
+            throw UndergraduateAuthServiceError.sessionRedirected
+        }
+    }
+
+    /// False is reserved for the login form on the original CAS URL. A redirect
+    /// or outage at the teaching service cannot establish that CAS has expired.
+    func exchangeTeachingTicket(using session: URLSession, userAgent: String?) async throws -> Bool {
         let service = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
         var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
         components.queryItems = [URLQueryItem(name: "service", value: service.absoluteString)]
@@ -94,15 +102,23 @@ public struct UndergraduateAuthService {
         let (data, response) = try await AuthServerLoginService.load(request, using: session,
             delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: service))
         try AuthServerNavigation.checkGateway(data: data, url: response.url)
-        guard let http = response as? HTTPURLResponse,
-              let url = http.url, url.scheme == "https",
-              url.host == service.host, (url.port ?? 443) == 443 else {
+        guard let http = response as? HTTPURLResponse, let url = http.url else {
+            throw UndergraduateAuthServiceError.invalidResponse
+        }
+        guard url == request.url || AuthServerNavigation.reachedService(service, at: url) else {
             throw UndergraduateAuthServiceError.sessionRedirected
         }
         guard http.statusCode == 200 else {
             throw UndergraduateAuthServiceError.unexpectedStatusCode(http.statusCode)
         }
+        if url == request.url {
+            guard case .form = try AuthServerNavigation.loginPage(in: data) else {
+                throw UndergraduateAuthServiceError.invalidResponse
+            }
+            return false
+        }
         try AuthServerNavigation.checkServiceLanding(data: data, url: url)
+        return true
     }
 
     private func validateSession(using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?) async throws {
