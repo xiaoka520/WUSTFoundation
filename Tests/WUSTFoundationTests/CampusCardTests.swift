@@ -24,6 +24,23 @@ struct CampusCardTests {
 
     @Test func transactionDateRangeAndPaging() async throws {
         let client = CampusCardClient(token: "trades", session: session)
+        let types = try await client.transactionTypes()
+        let type = try #require(types.first)
+        #expect(type.code == "00" && type.name == "全部")
+        let start = try #require(ISO8601DateFormatter().date(from: "2026-01-31T15:59:00Z"))
+        let range = start...start.addingTimeInterval(60)
+        let result = try await client.transactions(type: type, in: range, page: 2, pageSize: 2)
+        #expect(result.page == 2 && result.totalCount == 5 && result.hasMore)
+        #expect(result.records.map(\.amount) == [-1.25, 2])
+        let last = try await client.transactions(type: type, in: range, page: 3, pageSize: 2)
+        #expect(!last.hasMore && last.records.first?.amount == 0)
+        await #expect(throws: CampusCardError.invalidTransactionPage) {
+            try await client.transactions(type: type, page: 0)
+        }
+    }
+
+    @Test func balanceDateRangeAndPaging() async throws {
+        let client = CampusCardClient(token: "trades", session: session)
         let filters = try await client.balanceFilters()
         let account = try #require(filters.accounts.first)
         let type = try #require(filters.tradeTypes.first)
@@ -361,6 +378,24 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             if token == "rotated" { result = #"{"user":{"balance":16}}"#; break }
             #expect(token == "valid" || token == "invalid")
             result = token == "invalid" ? #"{"user":{"balance":"12***"}}"# : #"{"user":{"balance":"0.00"}}"#
+        case "/server/user/tradeListType":
+            #expect(token == "trades" || token == "empty-trades")
+            result = #"[{"type":"00","name":"全部"}]"#
+        case "/server/user/tradeListByPage":
+            let fields = try? JSONSerialization.jsonObject(with: body) as? [String:Any]
+            let page = fields?["pageNo"] as? Int
+            #expect(fields?["accType"] == nil && fields?["tradeType"] as? String == "00")
+            if token == "empty-trades" {
+                result = page == 0 ? #"{"list":[],"totalCount":0}"# :
+                    #"{"list":[{"merchantName":"商户","date":"2026-02-01","amt":"***"}],"totalCount":1}"#
+                break
+            }
+            #expect(token == "trades" && fields?["pageSize"] as? Int == 2)
+            #expect(fields?["fromDate"] as? String == "2026-01-31" && fields?["toDate"] as? String == "2026-02-01")
+            #expect(page == 1 || page == 2)
+            result = page == 1
+                ? #"{"list":[{"merchantName":"餐厅","date":"2026-02-01","amt":"-1.25"},{"merchantName":"充值","date":"2026-01-31","amt":2}],"totalCount":"5"}"#
+                : #"{"list":[{"merchantName":"商户","date":"2026-01-31","amt":0}],"totalCount":5}"#
         case "/server/user/tradeListConfig":
             #expect(String(decoding: body, as: UTF8.self) == #"{"balance":true}"#)
             result = #"{"accTypes":[{"typeCode":"01","typeName":"账户","balance":"0.00"}],"tradeTypes":[{"type":0,"name":"全部"}]}"#
