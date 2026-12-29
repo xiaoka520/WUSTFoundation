@@ -61,6 +61,7 @@ public actor AuthServerPasswordRecovery {
         let configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
         configuration.httpCookieStorage = URLSessionConfiguration.ephemeral.httpCookieStorage
         configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
         session = URLSession(configuration: configuration)
     }
 

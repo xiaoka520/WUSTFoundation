@@ -98,7 +98,7 @@ public struct AuthServerLoginService: Sendable {
         var initialRequest = URLRequest(url: loginURL)
         AuthServerRequestHeaders.apply(to: &initialRequest, ajax: false)
         diagnostics?(.requestProfile(name: "Safari-compatible/18.0"))
-        let (data, response) = try await Self.load(initialRequest, using: session, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics))
+        let (data, response) = try await Self.load(initialRequest, using: session, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: service, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         let initial = try Self.http(response)
         diagnostics?(.httpResponse(endpoint: "login", status: initial.statusCode,
@@ -141,7 +141,7 @@ public struct AuthServerLoginService: Sendable {
         )
         try Task.checkCancellation()
         let (data, completedResponse) = try await Self.load(
-            submission, using: session, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
+            submission, using: session, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: value.service, diagnostics: sessionDiagnostics)
         )
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completedResponse, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
@@ -158,7 +158,8 @@ public struct AuthServerLoginService: Sendable {
         guard let loginURL = components.url else { throw AuthServerLoginError.invalidInput }
         var initialRequest = URLRequest(url: loginURL)
         AuthServerRequestHeaders.apply(to: &initialRequest, ajax: false)
-        let (data, response) = try await Self.load(initialRequest, using: session)
+        let (data, response) = try await Self.load(initialRequest, using: session,
+            delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: service))
         let initial = try Self.http(response)
         try AuthServerNavigation.checkGateway(data: data, url: initial.url)
         if AuthServerNavigation.reachedService(service, at: initial.url) {
@@ -183,7 +184,7 @@ public struct AuthServerLoginService: Sendable {
         guard let html = preparation.html else { return .completed }
         let request = try Self.submission(html: html, loginURL: preparation.loginURL, username: username, password: password)
         let (data, response) = try await Self.load(request, using: session,
-            delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics))
+            delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: preparation.service, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
             data: data, response: response, service: preparation.service, using: session
@@ -262,29 +263,32 @@ public struct AuthServerLoginService: Sendable {
     }
 }
 
-/// CAS redirects normally turn the form POST into a GET. Never forward credentials on a foreign POST.
+/// Bind each redirect chain to the original service. A form submission may become a GET,
+/// but redirects must never replay its body or forward a ticket to an unrelated host.
 final class AuthServerRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     let authenticationHost: String
     private let diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
     private let followsRedirects: Bool
-    init(authenticationHost: String, followsRedirects: Bool = true, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) {
+    private let service: URL?
+    init(authenticationHost: String, service: URL? = nil, followsRedirects: Bool = true,
+         diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) {
         self.authenticationHost = authenticationHost
+        self.service = service
         self.followsRedirects = followsRedirects
         self.diagnostics = diagnostics
     }
 
     func permits(_ request: URLRequest, from origin: URL? = nil) -> Bool {
-        guard let url = request.url, url.scheme == "https", url.user == nil, url.password == nil else { return false }
-        if request.httpMethod != "GET" && request.httpMethod != "HEAD" {
-            return url.host == authenticationHost && (url.port == nil || url.port == 443)
-        }
-        if let source = origin?.host, ChaoxingInbox.hosts.contains(source) {
-            return ChaoxingInbox.permitsRedirect(to: url)
-        }
-        if let host = url.host, host == "chaoxing.com" || host.hasSuffix(".chaoxing.com") {
-            return ChaoxingInbox.permitsRedirect(to: url)
-        }
-        return true
+        guard let url = request.url, url.scheme == "https", url.user == nil, url.password == nil,
+              request.httpMethod == "GET" || request.httpMethod == "HEAD",
+              request.httpBody == nil, request.httpBodyStream == nil else { return false }
+        if url.host == authenticationHost { return (url.port ?? 443) == 443 }
+        if AuthServerNavigation.target(for: url)?.requiresGatewayVerification == true { return true }
+        guard let service else { return false }
+        if service == ChaoxingInbox.entry { return ChaoxingInbox.permitsRedirect(to: url) }
+        guard AuthServerNavigation.reachedService(service, at: url) else { return false }
+        // A callback may navigate inside its own site after consuming the ticket.
+        return origin?.host == service.host || url.path == service.path
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,

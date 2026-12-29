@@ -90,7 +90,7 @@ struct AuthServerPasskeyService {
         let submission = try await makeSubmission(binding: binding, using: session, userAgent: userAgent,
             html: html, loginURL: preparation.loginURL, authenticate: authenticate)
         let (data, completed) = try await AuthServerLoginService.load(submission, using: session,
-            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, service: preparation.service, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: completed, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
             data: data, response: completed, service: preparation.service, using: session

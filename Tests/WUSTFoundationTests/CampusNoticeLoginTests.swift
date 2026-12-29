@@ -36,7 +36,7 @@ struct CampusNoticeLoginTests {
         let source = try #require(URL(string: "https://auth.wust.edu.cn/authserver/login"))
         let response = try #require(HTTPURLResponse(url: source, statusCode: 302, httpVersion: nil, headerFields: nil))
         let request = URLRequest(url: try #require(URL(string: NoticeURL.campusServiceID + "?ticket=synthetic")))
-        let policy = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
+        let policy = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: NoticeURL.campusCallback)
         policy.urlSession(session, task: session.dataTask(with: source), willPerformHTTPRedirection: response, newRequest: request) {
             #expect($0?.url?.absoluteString == NoticeURL.campusCallback.absoluteString + "?ticket=synthetic")
         }

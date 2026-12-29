@@ -90,7 +90,7 @@ public struct UndergraduateAuthService {
         var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
         components.queryItems = [URLQueryItem(name: "service", value: service.absoluteString)]
         let request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn"))
+        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: service))
         try AuthServerNavigation.checkGateway(data: data, url: response.url)
         guard let http = response as? HTTPURLResponse,
               let url = http.url, url.scheme == "https",

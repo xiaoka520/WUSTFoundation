@@ -22,7 +22,7 @@ struct ChaoxingInboxTests {
     }
 
     @Test func wustSSORoutesAndCookieScope() throws {
-        let policy = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
+        let policy = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: ChaoxingInbox.entry)
         let host = "whkjdx1.fanya.chaoxing.com"
         for route in ["fysso.chaoxing.com/cassso/whkjdx", "\(host)/sso/logindsso",
                       "passport2.chaoxing.com/v2/loginfanya", "\(host)/login/auth",

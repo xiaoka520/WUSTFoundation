@@ -34,7 +34,8 @@ public struct AuthServerSMSLoginService: Sendable {
         guard let loginURL = url.url else { throw AuthServerLoginError.invalidInput }
         var request = URLRequest(url: loginURL)
         AuthServerRequestHeaders.apply(to: &request, ajax: false)
-        let (data, response) = try await AuthServerLoginService.load(request, using: session)
+        let (data, response) = try await AuthServerLoginService.load(request, using: session,
+            delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn"))
         let http = try AuthServerLoginService.http(response)
         guard http.url == loginURL, data.count < 12_000_000,
               let html = String(data: data, encoding: .utf8) else { throw AuthServerLoginError.invalidResponse }
@@ -62,7 +63,7 @@ public struct AuthServerSMSLoginService: Sendable {
     ) async throws -> AuthServerSMSLoginResult {
         let request = try Self.submission(code: code, context: context)
         let (data, response) = try await AuthServerLoginService.load(
-            request, using: session, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", diagnostics: sessionDiagnostics)
+            request, using: session, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: context.service, diagnostics: sessionDiagnostics)
         )
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(

@@ -16,7 +16,7 @@ struct CampusShuttleTests {
         let request = URLRequest(url: URL(string: destination)!)
         let task = session.dataTask(with: portal.baseURL)
         let expected = URL(string: destination.replacingOccurrences(of: "http:", with: "https:"))!
-        let auth = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
+        let auth = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: response.url)
         auth.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request) {
             #expect($0?.url == expected)
             #expect($0?.httpMethod == "GET")

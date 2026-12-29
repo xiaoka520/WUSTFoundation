@@ -56,15 +56,28 @@ struct AuthServerLoginTests {
         }
     }
 
-    @Test func redirectDoesNotForwardCredentialPostToAnotherHost() {
-        let policy = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
-        var post = URLRequest(url: URL(string: "https://other.invalid/receive")!)
+    @Test func redirectsStayWithinTheSelectedServiceAndNeverReplayCredentials() throws {
+        let service = SchoolLoginDestination.teaching.serviceURL
+        let policy = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: service)
+        let login = try #require(URL(string: "https://auth.wust.edu.cn/authserver/login"))
+        let home = service.appendingPathComponent("home")
+        #expect(policy.permits(URLRequest(url: service), from: login))
+        #expect(policy.permits(URLRequest(url: home), from: service))
+        #expect(policy.permits(URLRequest(url: login), from: service))
+        #expect(!policy.permits(URLRequest(url: home), from: login))
+        for address in ["https://other.invalid/receive", "https://auth.wust.edu.cn:8443/",
+                        "http://bkjx.wust.edu.cn/jsxsd/", "https://bkjx.wust.edu.cn:8443/jsxsd/",
+                        "https://user@bkjx.wust.edu.cn/jsxsd/", "https://fysso.chaoxing.com/cassso/whkjdx"] {
+            let request = URLRequest(url: try #require(URL(string: address)))
+            #expect(!policy.permits(request, from: login))
+            #expect(!policy.permits(request, from: service))
+        }
+        var post = URLRequest(url: service)
         post.httpMethod = "POST"
-        #expect(!policy.permits(post))
+        #expect(!policy.permits(post, from: login))
         post.httpMethod = "GET"
-        #expect(policy.permits(post))
-        post.url = URL(string: "http://other.invalid/receive")!
-        #expect(!policy.permits(post))
+        post.httpBody = Data("fixture".utf8)
+        #expect(!policy.permits(post, from: login))
     }
 }
 

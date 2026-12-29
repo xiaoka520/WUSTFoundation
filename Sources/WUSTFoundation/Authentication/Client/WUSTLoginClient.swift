@@ -52,6 +52,9 @@ public actor WUSTLoginClient {
         guard let base = configuration.copy() as? URLSessionConfiguration else {
             throw WUSTLoginClientError.invalidConfiguration
         }
+        // Injected configurations may otherwise share the system credential store across accounts.
+        configuration.urlCredentialStorage = nil
+        base.urlCredentialStorage = nil
         self.directConfiguration = base
         let tunnel = allowsIPv6 ? nil : try IPv4Tunnel(configuration: configuration)
         do { try tunnel?.apply(to: configuration) }

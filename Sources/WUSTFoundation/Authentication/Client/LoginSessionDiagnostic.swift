@@ -54,6 +54,16 @@ public struct LoginSessionDiagnostic: Sendable {
         return ["bkjx.wust.edu.cn", "wust.edu.cn"].contains(domain.lowercased())
     }
 
+    // URL path parameters can carry session IDs even without a query string.
+    // Apply the same cut-off to HTTP, script and cookie paths, including encoded separators.
+    private static func diagnosticPath(_ path: String) -> String {
+        String(path.prefix { $0.isASCII && ($0.isLetter || $0.isNumber || "/._-*~".contains($0)) })
+    }
+
+    private static func diagnosticPath(_ url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false).map { diagnosticPath($0.percentEncodedPath) }
+    }
+
     static func scope(_ cookie: HTTPCookie) -> CookieScope {
         let host = studentInfoURL.host!
         let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
@@ -62,7 +72,7 @@ public struct LoginSessionDiagnostic: Sendable {
         let targetPath = studentInfoURL.path
         let pathMatches = targetPath == path || (targetPath.hasPrefix(path) && (path.hasSuffix("/") || targetPath.dropFirst(path.count).first == "/"))
         let expired = cookie.expiresDate.map { $0 <= Date() } ?? false
-        return CookieScope(domain: cookie.domain, path: path, secure: cookie.isSecure, expired: expired,
+        return CookieScope(domain: cookie.domain, path: diagnosticPath(path), secure: cookie.isSecure, expired: expired,
                            domainPermittedForStudentInfo: domainMatches, appliesToStudentInfo: domainMatches && pathMatches && !expired)
     }
 
@@ -109,14 +119,14 @@ public struct LoginSessionDiagnostic: Sendable {
         }
         let scriptTarget = body.flatMap { AuthServerNavigation.targets(in: $0, relativeTo: url).first }
         diagnostics(LoginSessionDiagnostic(stage: stage, statusCode: response?.statusCode ?? status,
-            scheme: url?.scheme, host: url?.host, path: url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath.components(separatedBy: ";").first },
+            scheme: url?.scheme, host: url?.host, path: url.flatMap(diagnosticPath),
             storedCookieScopes: cookies.map(scope), responseCookieScopes: responseCookies.map(scope),
             setCookieHeaderPresent: headers.keys.contains { $0.lowercased() == "set-cookie" },
             cookieAcceptPolicy: policy, storageAcceptPolicy: storagePolicy, httpShouldSetCookies: shouldSetCookies,
             redirectScheme: redirectURL?.scheme, redirectHost: redirectURL?.host,
-            redirectPath: redirectURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath.components(separatedBy: ";").first },
+            redirectPath: redirectURL.flatMap(diagnosticPath),
             scriptNavigationHost: scriptTarget?.host,
-            scriptNavigationPath: scriptTarget?.path,
+            scriptNavigationPath: scriptTarget.map { diagnosticPath($0.path) },
             containsScriptNavigation: navigation,
             cookieCount: cookies.count, studentInfoCookieCount: applicableCount))
     }

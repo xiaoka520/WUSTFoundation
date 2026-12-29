@@ -618,7 +618,7 @@ public struct AuthServerReAuthService: Sendable {
         request.timeoutInterval = 30
         AuthServerRequestHeaders.apply(to: &request, ajax: false, referer: Self.viewURL(challenge))
         let (data, response) = try await AuthServerLoginService.load(request, using: session,
-            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
+            delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, service: challenge.service, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         if try await AuthServerPasswordResponse.verifiedSchoolSessionDuringTeachingOutage(
             data: data, response: response, service: challenge.service, using: session

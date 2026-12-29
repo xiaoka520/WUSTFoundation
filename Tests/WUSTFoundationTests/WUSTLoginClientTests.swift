@@ -105,6 +105,17 @@ struct WUSTLoginClientTests {
         }
     }
 
+    @Test func injectedConfigurationKeepsCredentialsAndCookiesIsolated() async throws {
+        let config = URLSessionConfiguration.default
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config, allowsIPv6: true)
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let transport = try await client.withSchoolSession { $0 }
+        #expect(transport.configuration.urlCredentialStorage == nil)
+        #expect(transport.configuration.httpCookieStorage !== config.httpCookieStorage)
+        #expect(config.urlCredentialStorage != nil)
+    }
+
     @Test func signedOutClientCannotUseSchoolServicesOrCreateRegistration() async throws {
         let client = try testClient()
         await #expect(throws: WUSTLoginClientError.notAuthenticated) {
@@ -183,6 +194,28 @@ struct WUSTLoginClientTests {
         #expect(!String(reflecting: event).contains("synthetic-cookie"))
     }
 
+
+    @Test func diagnosticsStripPathParametersFromAllNavigationSources() throws {
+        let recorder = SessionDiagnosticRecorder()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let cookie = try #require(HTTPCookie(properties: [
+            .domain: "bkjx.wust.edu.cn", .path: "/jsxsd/%3Bprivate", .name: "fixture", .value: "private"
+        ]))
+        session.configuration.httpCookieStorage?.setCookie(cookie)
+        let url = try #require(URL(string: "https://bkjx.wust.edu.cn/jsxsd/;jsessionid=private"))
+        let redirect = try #require(URL(string: "https://auth.wust.edu.cn/authserver/login%3Bprivate"))
+        let script = Data(#"<script>location.replace('https://auth.wust.edu.cn/lyuapServer/login;jsessionid=private');</script>"#.utf8)
+        LoginSessionDiagnostic.record(.authenticationRedirect, using: session, url: url, redirectURL: redirect,
+                                      body: script, diagnostics: { recorder.record($0) })
+        let event = try #require(recorder.snapshot().last)
+        #expect(event.path == "/jsxsd/")
+        #expect(event.redirectPath == "/authserver/login")
+        #expect(event.scriptNavigationPath == "/lyuapServer/login")
+        #expect(event.storedCookieScopes.first?.path == "/jsxsd/")
+        #expect(event.storedCookieScopes.first?.appliesToStudentInfo == false)
+        #expect(!String(reflecting: event).contains("private"))
+    }
 
     @Test func sessionDiagnosticsLocateCopyAndValidationWithoutSecrets() async throws {
         let recorder = SessionDiagnosticRecorder()
