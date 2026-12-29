@@ -1,8 +1,20 @@
 import Foundation
 
 extension SchoolLoginDestination {
-    /// Only these explicit failures can spend a credential attempt. A network,
-    /// parsing or business failure must never prompt for a new login.
+    /// Only these service cookies may be restored independently of CAS. In particular
+    /// a school parent-domain cookie is never treated as proof of a site session.
+    public static func service(forCookieDomain domain: String) -> SchoolLoginDestination? {
+        let host = domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
+        switch host.lowercased() {
+        case "libsys.wust.edu.cn": return .library
+        case "xg.wust.edu.cn": return .secondClass
+        case "portal.wust.edu.cn", "portaltest.wust.edu.cn": return .campusShuttle
+        default: return nil
+        }
+    }
+
+    /// Only these failures may request site recovery. A site rejection alone
+    /// does not authorize submitting credentials to CAS.
     func requiresRenewal(_ error: Error) -> Bool {
         switch self {
         case .teaching: return false
@@ -37,6 +49,29 @@ extension SchoolLoginDestination {
 }
 
 extension WUSTLoginClient {
+    /// The business endpoint must still validate these cookies. Importing them cannot
+    /// sign the client in to school, grant access to teaching or replace a live jar.
+    public func restoreServiceCookies(_ cookies: [HTTPCookie], for site: SchoolLoginDestination) throws -> Bool {
+        try checkActive(version)
+        guard let jar = sessions.session.configuration.httpCookieStorage else {
+            throw UndergraduateAuthServiceError.cookieStorageUnavailable
+        }
+        if !serviceCookies(for: site).isEmpty { return true }
+        for cookie in cookies where SchoolLoginDestination.service(forCookieDomain: cookie.domain) == site &&
+            cookie.isSecure && (cookie.expiresDate.map { $0 > Date() } ?? true) {
+            jar.setCookie(cookie)
+        }
+        return !serviceCookies(for: site).isEmpty
+    }
+
+    public func serviceCookies(for site: SchoolLoginDestination) -> [HTTPCookie] {
+        guard !loggingOut else { return [] }
+        return (sessions.session.configuration.httpCookieStorage?.cookies ?? []).filter {
+            SchoolLoginDestination.service(forCookieDomain: $0.domain) == site && !$0.value.isEmpty &&
+                ($0.expiresDate.map { $0 > Date() } ?? true)
+        }
+    }
+
     public typealias SiteRenewal = @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
 
     /// The caller supplies only an idempotent read, never the final action of a write.
@@ -82,6 +117,13 @@ public final class SchoolSiteSessions {
         guard !closed, site != .teaching else { throw CancellationError() }
         guard client.username == username else { throw WUSTLoginClientError.studentIDMismatch }
         clients[site] = client
+    }
+
+    /// A verified business read ends the previous rejection. Allow a later, independent
+    /// expiration to obtain another ticket without opening a retry loop on failure.
+    public func confirm(_ site: SchoolLoginDestination, using client: WUSTLoginClient) {
+        guard !closed, clients[site] === client else { return }
+        attempted.remove(site)
     }
 
     public func invalidate(_ site: SchoolLoginDestination) { clients[site] = nil }
@@ -132,7 +174,15 @@ public final class SchoolSiteSessions {
         let task = Task {
             defer { pending = nil }
             try Task.checkCancellation()
-            let candidate = try await authenticate()
+            let candidate: WUSTLoginClient
+            do {
+                candidate = try await authenticate()
+            } catch {
+                // A cancelled or inconclusive ticket exchange must not disable this
+                // site until the account is closed. Keep explicit rejections latched.
+                if !site.requiresRenewal(error) { attempted.remove(site) }
+                throw error
+            }
             try Task.checkCancellation()
             // An interactive login completed while credentials were being refreshed.
             if let current = clients[site] { return current }

@@ -19,11 +19,13 @@ struct SessionManager {
     var reads: VerifiedReads?
     var loginUserAgent: String?
     var serviceTickets: [SchoolLoginDestination: Task<Bool, Error>] = [:]
+    var preparedServices: Set<SchoolLoginDestination> = []
 
     private mutating func clearTickets() {
         loginUserAgent = nil
         for task in serviceTickets.values { task.cancel() }
         serviceTickets.removeAll()
+        preparedServices.removeAll()
     }
 
     var verifiedSiteStudentID: String?
@@ -87,18 +89,25 @@ extension WUSTLoginClient {
         }
     }
 
+    /// Preserve the matching HTTP profile alongside the account's encrypted cookie snapshot.
+    public var schoolLoginUserAgent: String? { sessions.loginUserAgent }
+
     /// Import saved cookies through the same server checks as a WebKit login.
-    public func adoptUndergraduateWebSession(_ cookies: [HTTPCookie]) async throws -> WUSTLoginResult {
-        try await run(kind: .login) { try await self.validateUndergraduateWebSession(cookies) }
+    public func adoptUndergraduateWebSession(_ cookies: [HTTPCookie], loginUserAgent: String? = nil) async throws -> WUSTLoginResult {
+        try await run(kind: .login) {
+            try await self.validateUndergraduateWebSession(cookies, loginUserAgent: loginUserAgent)
+        }
     }
 
     /// Exchange saved school SSO cookies for a fresh teaching session over HTTP.
     /// Ignores old teaching and library cookies. A verified school-only session
     /// does not imply teaching access. No browser or credential login is attempted.
-    public func exchangeSchoolCookiesForTeachingSession(_ cookies: [HTTPCookie]) async throws -> WUSTLoginResult {
+    public func exchangeSchoolCookiesForTeachingSession(
+        _ cookies: [HTTPCookie], loginUserAgent: String? = nil
+    ) async throws -> WUSTLoginResult {
         let school = Self.savedSchoolCookies(cookies)
         return try await run(kind: .login, cancelOnCallerCancellation: true) {
-            try await self.validateUndergraduateWebSession(school, exchangeTicket: true)
+            try await self.validateUndergraduateWebSession(school, exchangeTicket: true, loginUserAgent: loginUserAgent)
         }
     }
 
@@ -158,12 +167,24 @@ extension WUSTLoginClient {
 
     /// Revalidate a saved personal-center session on a fresh client. A ticket
     /// alone cannot establish identity. Never import teaching or third-party cookies.
-    public func restorePersonalCenterSession(_ cookies: [HTTPCookie]) async throws -> Bool {
+    public func restorePersonalCenterSession(_ cookies: [HTTPCookie], loginUserAgent: String? = nil) async throws -> Bool {
+        try await restoreProfile(cookies, loginUserAgent: loginUserAgent, checkCAS: false)
+    }
+
+    /// Independently check CAS after a site rejects its own session. False means there
+    /// are no school credentials or CAS itself returned its login form. Never submit a
+    /// credential here. A successful callback still requires the matching profile ID.
+    public func restoreSchoolSSOSession(_ cookies: [HTTPCookie], loginUserAgent: String? = nil) async throws -> Bool {
+        try await restoreProfile(cookies, loginUserAgent: loginUserAgent, checkCAS: true)
+    }
+
+    private func restoreProfile(_ cookies: [HTTPCookie], loginUserAgent: String?, checkCAS: Bool) async throws -> Bool {
         guard sessions.signInState == .signedOut else { throw WUSTLoginClientError.operationInProgress }
         let allowed = Self.savedSchoolCookies(cookies)
-        guard !allowed.isEmpty else { return false }
+        guard allowed.contains(where: { $0.name != "MULTIFACTOR_BROWSER_FINGERPRINT" && !$0.value.isEmpty }) else { return false }
         let result = try await run(kind: .login, cancelOnCallerCancellation: true) {
-            let restored = try await self.adoptVerifiedSite(cookies: allowed, pendingID: nil)
+            let restored = try await self.adoptVerifiedSite(cookies: allowed, pendingID: nil,
+                                                           loginUserAgent: loginUserAgent, checkCAS: checkCAS)
             return restored ? .schoolAuthenticated : .loginRequired
         }
         return result.isSignedIn
@@ -171,16 +192,26 @@ extension WUSTLoginClient {
 
     // Site renewals have their own cookie jar. A verified personal-center ID avoids
     // requesting a second credential assertion just to look up the teaching ID.
-    private func adoptVerifiedSite(cookies: [HTTPCookie], pendingID: UUID?, source: URLSession? = nil) async throws -> Bool {
+    private func adoptVerifiedSite(cookies: [HTTPCookie], pendingID: UUID?, source: URLSession? = nil,
+                                   loginUserAgent: String? = nil, checkCAS: Bool = false) async throws -> Bool {
         let generation = version
         let candidate = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
         var accepted = false
         defer { if !accepted { candidate.invalidateAndCancel() } }
         try UndergraduateAuthService().importSessionCookies(cookies, into: candidate, diagnostics: sessionDiagnostics)
+        let agent = loginUserAgent ?? AuthServerRequestHeaders.userAgent
+        if checkCAS {
+            guard let request = SchoolServiceTicket.request(for: .personalCenter, userAgent: agent) else {
+                throw AuthServerLoginError.invalidInput
+            }
+            let landed = try await SchoolServiceTicket.exchange(request, for: .personalCenter, using: candidate)
+            try checkActive(generation)
+            guard landed else { return false }
+        }
         var fields: PersonalCenterService.Profile
         do {
             fields = try await PersonalCenterService().profile(using: candidate, includeAvatar: true)
-        } catch PersonalCenterError.authenticationRequired {
+        } catch PersonalCenterError.authenticationRequired where !checkCAS {
             return false
         } catch is PersonalCenterError where source != nil {
             return false
@@ -189,7 +220,10 @@ extension WUSTLoginClient {
         }
         try checkActive(generation)
         if let pendingID, authentication.pendingReAuth?.id != pendingID { throw CancellationError() }
-        guard let id = fields.accountSetting?.userid, !id.isEmpty else { return false }
+        guard let id = fields.accountSetting?.userid, !id.isEmpty else {
+            if checkCAS { throw PersonalCenterError.invalidResponse }
+            return false
+        }
         guard id == username else { throw WUSTLoginClientError.studentIDMismatch }
         if let from = source?.configuration.httpCookieStorage, let to = candidate.configuration.httpCookieStorage {
             ChaoxingInbox.copySessionCookies(from: from, to: to)
@@ -199,6 +233,7 @@ extension WUSTLoginClient {
         authentication.cancelAll()
         sessions.replace(with: candidate, state: .schoolOnly)
         sessions.verifiedSiteStudentID = id
+        sessions.loginUserAgent = agent
         // The mobile profile already carries the same image as queryUserData.
         // Never keep its large base64 string in the shared profile task.
         if let avatar = try? StudentAvatarService.decodeImage(fields.headImageIcon) {
@@ -206,7 +241,7 @@ extension WUSTLoginClient {
             fields.avatarData = avatar
             sessions.loginAvatar = (stamp, avatar)
             Task { [weak self] in
-                try await Task.sleep(nanoseconds: 30_000_000_000)
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
                 await self?.expireLoginAvatar(stamp)
             }
         }
@@ -225,8 +260,8 @@ extension WUSTLoginClient {
         let initialCookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
         if verifySiteLoginWithProfile, schoolLogin != nil {
             let generation = version
-            if try await adoptVerifiedSite(cookies: initialCookies, pendingID: requiredID, source: authenticatedSession) {
-                sessions.loginUserAgent = loginUserAgent
+            if try await adoptVerifiedSite(cookies: initialCookies, pendingID: requiredID, source: authenticatedSession,
+                                           loginUserAgent: loginUserAgent) {
                 return .schoolAuthenticated
             }
             try checkActive(generation)
@@ -253,15 +288,15 @@ extension WUSTLoginClient {
                     return try await continueWithReAuth(challenge, using: authenticatedSession, loginUserAgent: loginUserAgent)
                 }
             } else {
-                do { try await UndergraduateAuthService().establishSession(using: authenticatedSession) }
+                do { try await UndergraduateAuthService().establishSession(using: authenticatedSession, userAgent: loginUserAgent) }
                 catch where Self.canDeferTeachingSession(error) { }
             }
             try checkActive(expectedVersion)
             if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
         }
         let cookies = authenticatedSession.configuration.httpCookieStorage?.cookies ?? []
-        let result = try await validateUndergraduateWebSession(cookies, requiringPendingReAuthID: requiredID)
-        sessions.loginUserAgent = loginUserAgent
+        let result = try await validateUndergraduateWebSession(cookies, loginUserAgent: loginUserAgent,
+                                                                requiringPendingReAuthID: requiredID)
         // Only the internal login flow can transfer third-party cookies. A second
         // teaching MFA can finish without the original schoolLogin continuation.
         if let source = authenticatedSession.configuration.httpCookieStorage,
@@ -273,7 +308,8 @@ extension WUSTLoginClient {
     }
 
     func validateUndergraduateWebSession(_ cookies: [HTTPCookie], exchangeTicket: Bool = false,
-                                                 requiringPendingReAuthID requiredID: UUID? = nil) async throws -> WUSTLoginResult {
+                                         loginUserAgent: String? = nil,
+                                         requiringPendingReAuthID requiredID: UUID? = nil) async throws -> WUSTLoginResult {
         let expectedVersion = version
         let candidate = Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier)
         var accepted = false
@@ -285,7 +321,7 @@ extension WUSTLoginClient {
         do {
             if exchangeTicket {
                 guard Self.hasSchoolCookies(in: candidate) else { throw WUSTLoginClientError.notAuthenticated }
-                try await auth.establishSession(using: candidate)
+                try await auth.establishSession(using: candidate, userAgent: loginUserAgent)
                 try checkActive(expectedVersion)
             } else {
                 try auth.requireImportedTeachingCookie(cookies, in: candidate, diagnostics: sessionDiagnostics)
@@ -313,6 +349,7 @@ extension WUSTLoginClient {
         if case .schoolAuthenticated = result { state = .schoolOnly }
         else { state = .teachingReady }
         sessions.replace(with: candidate, state: state)
+        sessions.loginUserAgent = loginUserAgent ?? AuthServerRequestHeaders.userAgent
         sessions.reads = verified
         accepted = true
         return result
@@ -546,7 +583,7 @@ extension WUSTLoginClient {
                     try checkActive(expectedVersion)
                 }
             }
-            try await UndergraduateAuthService().establishSession(using: current)
+            try await UndergraduateAuthService().establishSession(using: current, userAgent: sessions.loginUserAgent)
             try checkActive(expectedVersion)
             let cookie = try await validateTeachingSession(using: current, expectedVersion: expectedVersion).cookie
             sessions.markTeachingReady()

@@ -493,6 +493,56 @@ struct WUSTLoginClientTests {
         #expect(server.count("/authserver/login") == 2)
     }
 
+    @Test func restoredCookiesKeepLoginAgentAndRefreshOnlyRejectedService() async throws {
+        let server = LoginTestServer.shared
+        let client = try testClient()
+        let cas = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/authserver", .name: "CASTGC", .value: "fixture", .secure: "TRUE"
+        ]))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), cas], loginUserAgent: "SavedAgent")
+        #expect(await client.schoolLoginUserAgent == "SavedAgent")
+        server.update { $0.serviceLanding = SchoolLoginDestination.library.serviceURL }
+        #expect(try await client.prepareSchoolService(.library))
+        server.update { $0.serviceLanding = SchoolLoginDestination.campusNotices.serviceURL; $0.delay = 0.02 }
+        #expect(try await client.prepareSchoolService(.campusNotices))
+        async let a = client.prepareSchoolService(.campusNotices, refreshing: true)
+        async let b = client.prepareSchoolService(.campusNotices, refreshing: true)
+        let results = try await [a, b]
+        #expect(results == [true, true])
+        #expect(try await client.prepareSchoolService(.library))
+        let requests = server.requests().filter { $0.url?.path == "/authserver/login" }
+        #expect(requests.count == 3)
+        #expect(requests.allSatisfy { $0.httpMethod == "GET" && $0.value(forHTTPHeaderField: "User-Agent") == "SavedAgent" })
+        try await client.logout()
+        #expect(await client.schoolLoginUserAgent == nil)
+        #expect(try await !client.prepareSchoolService(.campusNotices))
+    }
+
+    @Test func independentCASCheckDistinguishesLoginFromProfileFailure() async throws {
+        let client = try testClient()
+        let stale = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/authserver", .name: "CASTGC", .value: "fixture", .secure: "TRUE"
+        ]))
+        let server = LoginTestServer.shared
+        #expect(try await !client.restoreSchoolSSOSession([testUndergraduateCookie()]))
+        #expect(server.requests().isEmpty)
+        #expect(try await !client.restoreSchoolSSOSession([stale]))
+        server.update { $0.serviceLanding = SchoolLoginDestination.personalCenter.serviceURL; $0.personalEntryExpired = true }
+        await #expect(throws: PersonalCenterError.authenticationRequired) {
+            try await client.restoreSchoolSSOSession([stale])
+        }
+        server.update { $0.personalEntryExpired = false; $0.studentID = "different" }
+        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+            try await client.restoreSchoolSSOSession([stale])
+        }
+        #expect(await client.verifiedSiteStudentID == nil)
+        server.update { $0.studentID = "test-account" }
+        #expect(try await client.restoreSchoolSSOSession([stale], loginUserAgent: "SavedAgent"))
+        #expect(await client.verifiedSiteStudentID == "test-account")
+        #expect(await client.schoolLoginUserAgent == "SavedAgent")
+        #expect(server.requests().allSatisfy { $0.httpMethod == "GET" })
+    }
+
     @Test func ticketRedirectIsConfinedToTheRequestedService() throws {
         let site = SchoolLoginDestination.library
         let delegate = SchoolServiceTicket(service: site.serviceURL)
@@ -504,8 +554,14 @@ struct WUSTLoginClientTests {
             let url = try #require(URL(string: target))
             #expect(!delegate.permits(URLRequest(url: url), from: login))
         }
-        for other in [SchoolLoginDestination.teaching, .personalCenter, .chaoxing, .campusNotices] {
-            #expect(SchoolServiceTicket.request(for: other, userAgent: "agent") == nil)
+        #expect(SchoolServiceTicket.request(for: .teaching, userAgent: "agent") == nil)
+        for other in [SchoolLoginDestination.personalCenter, .chaoxing, .campusNotices] {
+            let request = try #require(SchoolServiceTicket.request(for: other, userAgent: "agent"))
+            let parts = try #require(request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+            #expect(parts.queryItems == [URLQueryItem(name: "service", value: AuthServerNavigation.serviceIdentifier(for: other.serviceURL))])
+            let policy = SchoolServiceTicket(service: other.serviceURL)
+            #expect(policy.permits(URLRequest(url: other.serviceURL), from: request.url))
+            #expect(!policy.permits(URLRequest(url: site.serviceURL), from: request.url))
         }
     }
 

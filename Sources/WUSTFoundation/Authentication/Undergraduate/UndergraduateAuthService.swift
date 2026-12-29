@@ -85,12 +85,14 @@ public struct UndergraduateAuthService {
         }
     }
 
-    func establishSession(using session: URLSession) async throws {
+    func establishSession(using session: URLSession, userAgent: String? = nil) async throws {
         let service = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
         var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
         components.queryItems = [URLQueryItem(name: "service", value: service.absoluteString)]
-        let request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        let (data, response) = try await session.data(for: request, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: service))
+        var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue(userAgent ?? AuthServerRequestHeaders.userAgent, forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await AuthServerLoginService.load(request, using: session,
+            delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: service))
         try AuthServerNavigation.checkGateway(data: data, url: response.url)
         guard let http = response as? HTTPURLResponse,
               let url = http.url, url.scheme == "https",
