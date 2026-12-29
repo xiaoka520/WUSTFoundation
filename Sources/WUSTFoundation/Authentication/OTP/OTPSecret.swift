@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import Security
-import Vision
 
 // MARK: - Parameters
 
@@ -287,12 +286,9 @@ public enum OTPQRCodeImporter {
     /// The decoded QR text. Callers must treat it as sensitive: it may contain the seed.
     public static func decodePayload(fromImageData data: Data) throws -> String {
         let image = try imageData(data)
-        guard !image.isEmpty, image.count <= 20_000_000 else { throw OTPQRCodeError.invalidImage }
-        let request = VNDetectBarcodesRequest()
-        request.symbologies = [.qr]
-        do { try VNImageRequestHandler(data: image).perform([request]) }
+        let payloads: Set<String>
+        do { payloads = Set(try QRCodeImage.payloads(in: image).filter { !$0.isEmpty }) }
         catch { throw OTPQRCodeError.invalidImage }
-        let payloads = Set((request.results ?? []).compactMap { $0.payloadStringValue }.filter { !$0.isEmpty })
         guard !payloads.isEmpty else { throw OTPQRCodeError.qrCodeNotFound }
         guard payloads.count == 1, let payload = payloads.first else { throw OTPQRCodeError.ambiguousQRCodes }
         return payload
