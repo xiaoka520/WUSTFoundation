@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Synchronization
 @testable import WUSTFoundation
 
 struct CampusCardTests {
@@ -253,6 +254,23 @@ struct CampusCardTests {
         await #expect(throws: CampusCardError.loginRequired) { try await expired.defaultElectricityPath() }
     }
 
+    @Test func sharedMeterAvailabilityCheck() async throws {
+        CardProtocol.checks.withLock { $0 = 0 }
+        let client = CampusCardClient(token: "shared-check", session: session)
+        let path = try await client.defaultElectricityPath()
+        let primary = try #require(path.last)
+        let bookmark = try #require(primary.bookmark)
+        let restored = try await client.electricityPath(for: bookmark, alongside: primary)
+        #expect(restored.last == primary)
+        #expect(CardProtocol.checks.withLock { $0 } == 1)
+        let other = CampusCardClient(token: "shared-check", session: session)
+        await #expect(throws: CampusCardError.invalidSelection) {
+            try await other.electricityPath(for: bookmark, alongside: primary)
+        }
+        _ = try await other.electricityPath(for: bookmark)
+        #expect(CardProtocol.checks.withLock { $0 } == 2)
+    }
+
     @Test func restoreMeterBookmarkWithoutBinding() async throws {
         let original = CampusCardClient(token: "path", session: session)
         let path = try await original.defaultElectricityPath()
@@ -316,6 +334,7 @@ struct CampusCardTests {
 }
 
 private final class CardProtocol: URLProtocol, @unchecked Sendable {
+    static let checks = Mutex(0)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -470,6 +489,7 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             #expect(fields == ["facePayEnable": token == "enable"])
             return reply(Data(#"{"success":true}"#.utf8))
         case "/server/utilities/typeList":
+            if token == "shared-check" { Self.checks.withLock { $0 += 1 } }
             result = #"[{"utilityType":"electric","enable":true}]"#
         case "/server/utilities/bind":
             #expect(["bind", "denyBind", "wrongDefault", "expiredAfterBind"].contains(token ?? ""))
@@ -483,7 +503,7 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             if token == "bind" { return reply(Data(#"{"success":true}"#.utf8)) }
             result = "null"
         case "/server/utilities/config":
-            if token == "path" {
+            if token == "path" || token == "shared-check" {
                 result = #"{"location":{"area":1,"areaName":"东区","level":"L","levelName":"照明一层","room":"001","roomName":"001室"}}"#
                 break
             }

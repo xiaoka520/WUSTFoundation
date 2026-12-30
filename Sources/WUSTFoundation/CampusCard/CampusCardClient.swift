@@ -209,13 +209,17 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     public func electricityLocations(
         under parent: CampusElectricityLocation? = nil
     ) async throws -> [CampusElectricityLocation] {
+        if parent == nil { try await checkElectricity() }
+        return try await locationChoices(under: parent)
+    }
+
+    private func locationChoices(under parent: CampusElectricityLocation?) async throws -> [CampusElectricityLocation] {
         typealias Kind = CampusElectricityLocation.Kind
         let requested: Kind
         if let parent {
             guard parent.owner == owner, let next = parent.next else { throw CampusCardError.invalidSelection }
             requested = next
         } else {
-            try await checkElectricity()
             requested = .bigArea
         }
         let fields = parent?.fields ?? [:]
@@ -253,10 +257,23 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
 
     /// Resolve only server-offered choices. Never bind, guess by display name or reuse an old owner.
     public func electricityPath(for bookmark: CampusElectricityLocation.Bookmark) async throws -> [CampusElectricityLocation] {
+        try await checkElectricity()
+        return try await resolveElectricityPath(bookmark)
+    }
+
+    /// Use only during the same refresh as defaultElectricityPath(), which already
+    /// checked service availability. Still resolve every choice on the current server.
+    public func electricityPath(for bookmark: CampusElectricityLocation.Bookmark,
+                                alongside primary: CampusElectricityLocation) async throws -> [CampusElectricityLocation] {
+        guard primary.owner == owner, primary.isMeter else { throw CampusCardError.invalidSelection }
+        return try await resolveElectricityPath(bookmark)
+    }
+
+    private func resolveElectricityPath(_ bookmark: CampusElectricityLocation.Bookmark) async throws -> [CampusElectricityLocation] {
         var path: [CampusElectricityLocation] = []
         while path.count < CampusElectricityLocation.Kind.allCases.count {
             try Task.checkCancellation()
-            let choices = try await electricityLocations(under: path.last)
+            let choices = try await locationChoices(under: path.last)
             guard let match = choices.first(where: {
                 $0.fields.allSatisfy { bookmark.fields[$0.key] == $0.value }
             }) else { throw CampusCardError.invalidSelection }
