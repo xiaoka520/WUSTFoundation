@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 @testable import WUSTFoundation
-
 struct PTATests {
     @Test func scopedSets() throws {
         let data = Data("""
@@ -24,7 +23,6 @@ struct PTATests {
         #expect(task.status(at: try #require(task.startTime)) == .open)
         #expect(task.status(at: try #require(task.deadline)) == .closed)
     }
-
     @Test func tencentSpriteUsesTopOriginAndInteriorTexture() throws {
         let background = try #require(Bundle.module.url(forResource: "background", withExtension: "png", subdirectory: "PTACaptcha"))
         let piece = try #require(Bundle.module.url(forResource: "piece", withExtension: "png", subdirectory: "PTACaptcha"))
@@ -33,7 +31,6 @@ struct PTATests {
         let result = try PTAEdgeCaptchaSolver().solve(challenge, canvasLength: 340)
         #expect(abs(result.pixelOffset - 287) <= 2)
     }
-
     @Test func independentLogin() throws {
         let phone = try PTAClient.Login(account: "13000000000", password: "sample", rememberMe: true)
         #expect(phone.phone == "+8613000000000" && phone.email == nil)

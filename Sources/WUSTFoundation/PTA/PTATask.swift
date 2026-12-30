@@ -1,43 +1,34 @@
 import Foundation
-
 public struct PTATask: Codable, Sendable, Identifiable, Equatable {
     public struct Group: Codable, Sendable, Identifiable, Equatable {
         public let id: String
         public let name: String
         public let type: String?
     }
-
     public enum Status: String, Codable, Sendable { case upcoming, open, closed }
-
     public let id: String
     public let title: String
     public let organizationName: String
     public let ownerNickname: String?
     public let groups: [Group]
-    /// PTA's original problem set type. EXERCISE may also be used for a final exam.
     public let type: String?
     public let timeType: String?
     public let startTime: Date?
     public let deadline: Date?
     public let submitDeadline: Date?
     public let reviewDeadline: Date?
-    /// Whether an attempt exists. This does not indicate submission or completion.
     public let hasStarted: Bool?
-
     public var url: URL { URL(string: "https://pintia.cn/problem-sets/\(id)/exam")! }
-
     public func status(at date: Date = Date()) -> Status {
         if let deadline, date >= deadline { return .closed }
         if let startTime, date < startTime { return .upcoming }
         return .open
     }
 }
-
 public struct PTAStudent: Decodable, Sendable, Equatable {
     public let studentNumber: String
     public let name: String
 }
-
 struct PTAPage: Decodable {
     struct Entry: Decodable {
         let id: String
@@ -49,13 +40,11 @@ struct PTAPage: Decodable {
         struct Review: Decodable { let submitDeadline, reviewDeadline: String? }
         let peerReviewConfig: Review?
     }
-
     let total: Int
     let problemSets: [Entry]
     let userGroupsByProblemSetId: [String: Groups]?
     let examIdByProblemSetId: [String: String]?
     let homeworkByProblemSetId: [String: Homework]?
-
     func tasks() throws -> [PTATask] {
         func date(_ raw: String?) throws -> Date? {
             guard let raw else { return nil }

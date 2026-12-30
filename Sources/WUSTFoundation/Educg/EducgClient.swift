@@ -1,9 +1,7 @@
 import Foundation
 import SwiftSoup
-
 public enum EducgError: Error, LocalizedError, Sendable {
     case loginRequired, invalidPage, requestFailed
-
     public var errorDescription: String? {
         switch self {
         case .loginRequired: "请重新登录希冀。"
@@ -12,15 +10,12 @@ public enum EducgError: Error, LocalizedError, Sendable {
         }
     }
 }
-
-/// Contains credentials. Store in the host's per-account Keychain only.
 public struct EducgSessionSnapshot: Codable, Sendable {
     struct Cookie: Codable, Sendable {
         let name: String
         let value: String
         let path: String
         let expires: Date?
-
         init?(_ cookie: HTTPCookie) {
             guard ["course.educg.net", ".course.educg.net", ".educg.net"].contains(cookie.domain.lowercased())
             else { return nil }
@@ -29,7 +24,6 @@ public struct EducgSessionSnapshot: Codable, Sendable {
             path = cookie.path
             expires = cookie.expiresDate
         }
-
         var restored: HTTPCookie? {
             guard expires.map({ $0 > Date() }) ?? true else { return nil }
             var properties: [HTTPCookiePropertyKey: Any] = [
@@ -39,11 +33,9 @@ public struct EducgSessionSnapshot: Codable, Sendable {
             return HTTPCookie(properties: properties)
         }
     }
-
     public let account: String?
     let cookies: [Cookie]
 }
-
 private final class EducgRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -51,18 +43,15 @@ private final class EducgRedirects: NSObject, URLSessionTaskDelegate {
         completionHandler(request.httpMethod == "GET" && request.url.map(EducgClient.allowed) == true ? request : nil)
     }
 }
-
 public final class EducgClient: Sendable {
     static let loginURL = URL(string: "https://course.educg.net/indexcs/simple.jsp")!
     static let homeURL = URL(string: "https://course.educg.net/main.jsp")!
     let session: URLSession
     public let account: String?
-
     static func allowed(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == "course.educg.net" && (url.port ?? 443) == 443
             && url.user == nil && url.password == nil
     }
-
     init(cookies: [HTTPCookie], account: String? = nil) {
         self.account = account
         let configuration = URLSessionConfiguration.ephemeral
@@ -75,14 +64,11 @@ public final class EducgClient: Sendable {
         }
         session = URLSession(configuration: configuration, delegate: EducgRedirects(), delegateQueue: nil)
     }
-
     deinit { session.invalidateAndCancel() }
-
     public func sessionSnapshot() -> EducgSessionSnapshot {
         let cookies = session.configuration.httpCookieStorage?.cookies ?? []
         return EducgSessionSnapshot(account: account, cookies: cookies.compactMap(EducgSessionSnapshot.Cookie.init))
     }
-
     public static func restoreSession(_ snapshot: EducgSessionSnapshot) async throws -> EducgClient? {
         let cookies = snapshot.cookies.compactMap(\.restored)
         guard !cookies.isEmpty else { return nil }
@@ -92,7 +78,6 @@ public final class EducgClient: Sendable {
             return client
         } catch EducgError.loginRequired { return nil }
     }
-
     private func page(_ url: URL) async throws -> Document {
         guard Self.allowed(url) else { throw EducgError.invalidPage }
         var request = URLRequest(url: url)
@@ -110,8 +95,6 @@ public final class EducgClient: Sendable {
         }
         guard http.statusCode == 200, let html = String(data: data, encoding: .utf8)
         else { throw EducgError.requestFailed }
-        // Anonymous main.jsp returns 200, an empty body and a fresh session cookie.
-        // Keep other empty responses distinguishable from an authentication failure.
         if final.path == Self.homeURL.path, data.isEmpty,
            let header = http.value(forHTTPHeaderField: "Set-Cookie"),
            HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: final)
@@ -124,8 +107,6 @@ public final class EducgClient: Sendable {
         }
         return doc
     }
-
-    /// Read the current homepage and its active task panels without opening any task.
     public func fetchCourseTasks() async throws -> [EducgTask] {
         let doc = try await home()
         return try await EducgHome.tasks(in: doc, now: Date()) { [self] path, now in
@@ -133,9 +114,7 @@ public final class EducgClient: Sendable {
             return try EducgHome.parse(fragment, now: now)
         }
     }
-
     func validateSession() async throws { _ = try await home() }
-
     private func home() async throws -> Document {
         let doc = try await page(Self.homeURL)
         guard try doc.select("a[href*=redirect.jsp]").contains(where: { try $0.text() == "首页" })

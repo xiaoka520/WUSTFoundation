@@ -1,15 +1,12 @@
 import Foundation
-
 public enum WeLearnLoginStep: Sendable, Equatable {
     case imageRequired
     case smsRequired
     case authenticated
 }
-
 public enum WeLearnLoginError: LocalizedError, Equatable, Sendable {
     case invalidInput, busy, invalidStep, invalidResponse, sessionNotConfirmed
     case rejected(Int), httpStatus(Int)
-
     public var errorDescription: String? {
         switch self {
         case .invalidInput: "请检查外教社邮箱或手机号、密码和验证码。"
@@ -22,10 +19,7 @@ public enum WeLearnLoginError: LocalizedError, Equatable, Sendable {
         }
     }
 }
-
-/// One account per ephemeral session. No school credentials, browser cookies or password storage.
 public actor WeLearnClient {
-    /// Empty for Apple authorization, which does not supply an SFLEP login name.
     public nonisolated let account: String
     private static let sso = URL(string: "https://sso.sflep.com/idsvr/")!
     private static let confirm = URL(string: "https://welearn.sflep.com/User/loginconfirm.aspx")!
@@ -39,21 +33,17 @@ public actor WeLearnClient {
     private var smsToken: String?
     private var failures = 0
     private var needsImage = false
-
     public init(account: String) throws {
         try self.init(account: account, protocols: [])
     }
-
     init(account: String, protocols: [AnyClass]) throws {
         let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !account.isEmpty else { throw WeLearnLoginError.invalidInput }
         self.init(loginName: account, protocols: protocols)
     }
-
     init(appleProtocols: [AnyClass] = []) {
         self.init(loginName: "", protocols: appleProtocols)
     }
-
     private init(loginName: String, protocols: [AnyClass]) {
         self.account = loginName
         let config = URLSessionConfiguration.ephemeral
@@ -62,22 +52,18 @@ public actor WeLearnClient {
         config.urlCache = nil
         session = URLSession(configuration: config, delegate: WeLearnRedirectPolicy(), delegateQueue: nil)
     }
-
     deinit { session.invalidateAndCancel() }
-
     private func begin() throws {
         try Task.checkCancellation()
         guard !busy else { throw WeLearnLoginError.busy }
         busy = true
     }
-
     public func clearSession() async throws {
         try begin()
         defer { busy = false }
         await reset()
         failures = 0
     }
-
     private func reset() async {
         authenticated = false
         appleState = nil
@@ -87,8 +73,6 @@ public actor WeLearnClient {
         needsImage = false
         await session.reset()
     }
-
-    /// Submit an SFLEP password. After imageRequired, load a fresh image and resubmit with its code.
     public func login(password: String, imageCode: String? = nil) async throws -> WeLearnLoginStep {
         try begin()
         defer { busy = false }
@@ -126,7 +110,6 @@ public actor WeLearnClient {
         failures = 0
         return try await finish(reply)
     }
-
     public func loadCaptcha() async throws -> Data {
         try begin()
         defer { busy = false }
@@ -146,8 +129,6 @@ public actor WeLearnClient {
         imageSign = value.sign
         return bytes
     }
-
-    /// Only call in response to an explicit user request.
     public func sendSMS() async throws {
         try begin()
         defer { busy = false }
@@ -155,7 +136,6 @@ public actor WeLearnClient {
         let result = try await post("LoginVerifyCode/Produce", ["account": account, "token": smsToken])
         guard result.code == 0 else { throw WeLearnLoginError.rejected(result.code) }
     }
-
     public func verifySMS(code: String) async throws -> WeLearnLoginStep {
         try begin()
         defer { busy = false }
@@ -167,15 +147,12 @@ public actor WeLearnClient {
         guard result.code == 0 else { throw WeLearnLoginError.rejected(result.code) }
         return try await finish(result)
     }
-
-    /// Read only. Never starts tasks or changes course progress.
     public func pendingTasks() async throws -> [WeLearnPendingTask] {
         try begin()
         defer { busy = false }
         do {
             return try await WeLearnPendingTask.fetch(using: session)
         } catch {
-            // Some expired AJAX sessions return a normal HTTP 200 with a login page.
             switch error {
             case WeLearnLoginError.sessionNotConfirmed, WeLearnTaskError.invalidResponse, WeLearnTaskError.rejected:
                 guard try await !confirmed() else {
@@ -189,18 +166,14 @@ public actor WeLearnClient {
         do {
             return try await WeLearnPendingTask.fetch(using: session)
         } catch WeLearnLoginError.sessionNotConfirmed {
-            // A second task redirect alone cannot invalidate a just-verified login.
             throw WeLearnTaskError.invalidResponse
         }
     }
-
     public func isLoggedIn() async throws -> Bool {
         try begin()
         defer { busy = false }
         return try await confirmed()
     }
-
-    /// Export only after a successful login or restore. No extra network request.
     public func sessionSnapshot() throws -> WeLearnSessionSnapshot {
         try begin()
         defer { busy = false }
@@ -210,17 +183,13 @@ public actor WeLearnClient {
         guard !cookies.isEmpty else { throw WeLearnLoginError.invalidResponse }
         return WeLearnSessionSnapshot(account: account, cookies: cookies)
     }
-
-    /// Returns nil for expired sessions. Transport or unexpected responses throw.
     public static func restoreSession(_ snapshot: WeLearnSessionSnapshot) async throws -> WeLearnClient? {
         try await restoreSession(snapshot, protocols: [])
     }
-
     static func restoreSession(_ snapshot: WeLearnSessionSnapshot, protocols: [AnyClass]) async throws -> WeLearnClient? {
         let candidate = WeLearnClient(loginName: snapshot.account, protocols: protocols)
         return try await candidate.adopt(snapshot) ? candidate : nil
     }
-
     private func adopt(_ snapshot: WeLearnSessionSnapshot) async throws -> Bool {
         try Task.checkCancellation()
         let now = Date()
@@ -231,8 +200,6 @@ public actor WeLearnClient {
         if try await confirmed() { return true }
         return try await renewViaSSO()
     }
-
-    /// Start one fresh authorization through SFLEP. Never submit credentials or open Apple UI.
     private func renewViaSSO() async throws -> Bool {
         try Task.checkCancellation()
         guard let storage = session.configuration.httpCookieStorage else { throw WeLearnLoginError.invalidResponse }
@@ -251,7 +218,6 @@ public actor WeLearnClient {
         }
         return try await confirmed()
     }
-
     private func confirmed() async throws -> Bool {
         let (data, response) = try await session.data(from: Self.confirm)
         try Task.checkCancellation()
@@ -266,7 +232,6 @@ public actor WeLearnClient {
         authenticated = true
         return true
     }
-
     static func requiresLogin(_ http: HTTPURLResponse) -> Bool {
         if http.statusCode == 401 { return true }
         guard [301, 302, 303, 307, 308].contains(http.statusCode),
@@ -275,8 +240,6 @@ public actor WeLearnClient {
               allowed(url) else { return false }
         return url.host == sso.host || ["/user/prelogin.aspx", "/user/login.aspx"].contains(url.path.lowercased())
     }
-
-    // WE Learn owns the PKCE verifier. Keep its session and the original nested query intact.
     private func prepare() async throws -> String {
         let (_, response) = try await request(URLRequest(url: Self.start))
         guard let url = response.url, url.host == Self.sso.host,
@@ -293,8 +256,6 @@ public actor WeLearnClient {
         }
         return target
     }
-
-    // Keep PKCE/session cookies in URLSession. Only the external authorization runs in WebKit.
     func beginApple() async throws -> URL {
         try begin()
         defer { busy = false }
@@ -310,7 +271,6 @@ public actor WeLearnClient {
         appleState = state
         return url
     }
-
     func completeApple(_ url: URL, ssoCookies: [HTTPCookie] = []) async throws {
         try begin()
         defer { busy = false }
@@ -326,18 +286,15 @@ public actor WeLearnClient {
         }
         _ = try await request(URLRequest(url: url))
         guard try await confirmed() else { throw WeLearnLoginError.sessionNotConfirmed }
-        // Import only after this exact callback passed state and login verification.
         for cookie in ssoCookies where WeLearnSessionSnapshot.Cookie.isSSO(cookie) {
             session.configuration.httpCookieStorage?.setCookie(cookie)
         }
     }
-
     private struct Reply: Decodable {
         struct Check: Decodable { let vcToken: String? }
         let code: Int
         let extraCheck: Check?
         let data: String?
-
         enum CodingKeys: CodingKey { case code, extraCheck, data }
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -346,7 +303,6 @@ public actor WeLearnClient {
             data = try? values.decode(String.self, forKey: .data)
         }
     }
-
     private func post(_ path: String, _ fields: [String: String]) async throws -> Reply {
         var req = URLRequest(url: Self.sso.appendingPathComponent("account/" + path))
         req.httpMethod = "POST"
@@ -361,7 +317,6 @@ public actor WeLearnClient {
         }
         return reply
     }
-
     private func finish(_ reply: Reply) async throws -> WeLearnLoginStep {
         if let token = reply.extraCheck?.vcToken, !token.isEmpty {
             smsToken = token
@@ -382,8 +337,6 @@ public actor WeLearnClient {
         guard try await confirmed() else { throw WeLearnLoginError.sessionNotConfirmed }
         return .authenticated
     }
-
-    // Follow only GET redirects. Never forward form bodies or downgrade to HTTP.
     private func request(_ initial: URLRequest) async throws -> (Data, HTTPURLResponse) {
         var current = initial
         for _ in 0..<10 {
@@ -398,20 +351,16 @@ public actor WeLearnClient {
         }
         throw WeLearnLoginError.invalidResponse
     }
-
     static func allowed(_ url: URL) -> Bool {
         url.scheme == "https" && (url.port ?? 443) == 443 && url.user == nil && url.password == nil
             && (url.host == sso.host || url.host == confirm.host)
     }
-
     static func form(_ fields: [String: String]) -> String {
         let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
         return fields.sorted { $0.key < $1.key }.map { key, value in
             key + "=" + (value.addingPercentEncoding(withAllowedCharacters: safe) ?? "")
         }.joined(separator: "&")
     }
-
-    // SFLEP wire encoding, reversible. Only transmit over HTTPS.
     static func encode(_ password: String, milliseconds: Int64) -> (password: String, timestamp: Int64) {
         let checksum = password.utf8.reduce(UInt8(truncatingIfNeeded: milliseconds >> 16), ^)
         let timestamp = milliseconds / 100 * 100 + Int64(checksum % 100)
@@ -419,7 +368,6 @@ public actor WeLearnClient {
         return (Data("\(timestamp)*\(hex)".utf8).base64EncodedString(), timestamp)
     }
 }
-
 private final class WeLearnRedirectPolicy: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,

@@ -1,20 +1,15 @@
 import Foundation
 import Security
-
-/// One encoder per refresh. The bootstrap endpoint never receives account cookies.
 actor ZHSListEncoder {
     enum Service: Int, Sendable { case directory = 13, shared = 3 }
-
     private struct Reply: Decodable {
         struct Payload: Decodable { let sl: String }
         let rt: Payload
     }
-
     private struct Context: Decodable {
         let cKey: String
         let module: Int
         enum CodingKeys: String, CodingKey { case cKey, module }
-
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             cKey = try fields.decode(String.self, forKey: .cKey)
@@ -23,10 +18,8 @@ actor ZHSListEncoder {
             else { throw ZhihuishuListFailure.invalid }
         }
     }
-
     private let session: URLSession
     private var contexts: [Service: Task<Data, Error>] = [:]
-
     init(configuration: URLSessionConfiguration = .ephemeral) {
         let config = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
         config.httpCookieStorage = nil
@@ -35,17 +28,13 @@ actor ZHSListEncoder {
         config.urlCache = nil
         session = URLSession(configuration: config)
     }
-
     deinit { session.invalidateAndCancel() }
-
-    // Public verification key from the site's list encoder, represented as PKCS#1 DER.
     private static func publicKey() throws -> SecKey {
         let der = Data(base64Encoded: "MIGJAoGBAKB9makuk8SkQVEoF75mNYlSM977uqDukapx83ePZ6AnwfaasrBoSpkSc+emLY7eE3wdHJoWjMM6nyDBmJh+IhmNbLQmv8U0CKIpiHlurQawSf6J4yZHImD/6LWuqLOG8Je8V2t0aEVPDkQHBOmwZ3B7W612Wu8glQAVaP1iHiptAgMBAAE=")!
         let attributes = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPublic] as CFDictionary
         guard let key = SecKeyCreateWithData(der as CFData, attributes, nil) else { throw ZhihuishuListFailure.invalid }
         return key
     }
-
     static func request(_ service: Service) throws -> URLRequest {
         let payload = try JSONEncoder().encode(["module": service.rawValue])
         guard let encrypted = SecKeyCreateEncryptedData(try publicKey(), .rsaEncryptionPKCS1, payload as CFData, nil) as Data?
@@ -60,9 +49,6 @@ actor ZHSListEncoder {
         request.setValue("application/json, text/javascript, */*; q=0.01", forHTTPHeaderField: "Accept")
         return request
     }
-
-    // The provider returns a type-1 PKCS#1 block containing JSON, not a digest.
-    // Accept only a complete canonical block for the requested module.
     static func context(_ data: Data, service: Service) throws -> Data {
         let reply = try JSONDecoder().decode(Reply.self, from: data)
         let key = try publicKey()
@@ -75,7 +61,6 @@ actor ZHSListEncoder {
         guard fields.module == service.rawValue, fields.cKey.utf8.count == 16 else { throw ZhihuishuListFailure.invalid }
         return Data(fields.cKey.utf8)
     }
-
     func encode(_ parameters: [String: Int], service: Service) async throws -> String {
         try Task.checkCancellation()
         let task: Task<Data, Error>
@@ -96,7 +81,6 @@ actor ZHSListEncoder {
         try Task.checkCancellation()
         return try Self.seal(parameters, key: key)
     }
-
     static func seal(_ parameters: [String: Int], key: Data) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

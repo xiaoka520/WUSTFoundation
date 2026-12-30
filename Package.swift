@@ -17,6 +17,7 @@ let package = Package(
             targets: ["WUSTFoundation"]
         ),
         .executable(name: "WUSTDemo", targets: ["WUSTDemo"]),
+        .executable(name: "WUSTLaundryDemo", targets: ["WUSTLaundryDemo"]),
     ],
     dependencies: [
         .package(
@@ -30,7 +31,7 @@ let package = Package(
             dependencies: [
                 .product(name: "SwiftSoup", package: "SwiftSoup")
             ],
-            resources: [.copy("Educg/Resources/EducgCaptcha.mlpackage")],
+            resources: [.copy("Educg/Resources/EducgCaptcha.mlpackage"), .copy("CampusCard/Resources/CampusCardCaptcha.mlpackage")],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency")
             ],
@@ -38,10 +39,14 @@ let package = Package(
         .testTarget(
             name: "WUSTFoundationTests",
             dependencies: ["WUSTFoundation"],
-            resources: [.copy("Fixtures/EducgCaptcha"), .copy("Fixtures/PTACaptcha")],
+            resources: [.copy("Fixtures/EducgCaptcha"), .copy("Fixtures/PTACaptcha"), .copy("Fixtures/CampusCardCaptcha"), .copy("Fixtures/UtilityCaptcha")],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency")
             ],
+        ),
+        .executableTarget(
+            name: "WUSTLaundryDemo",
+            dependencies: ["WUSTFoundation"]
         ),
         .executableTarget(
             name: "WUSTDemo",

@@ -4,19 +4,15 @@ import CoreGraphics
 import ImageIO
 import Testing
 @testable import WUSTFoundation
-
 struct EducgCaptchaRecognizerTests {
     private let alphabet = Array("23456789abcdefghjkmnpqrstuvwxyz")
-
     @Test func bundledModelRecognizesOriginalReferenceWithoutDoubleNormalization() throws {
         let url = try #require(Bundle.module.url(forResource: "reference", withExtension: "png", subdirectory: "EducgCaptcha"))
         let data = try Data(contentsOf: url)
         let result = try EducgCaptchaRecognizer().recognize(imageData: data)
         #expect(result.code == "hbnsy")
-        // A second call exercises reuse of the packaged model rather than recompilation per image.
         #expect(try EducgCaptchaRecognizer().recognize(imageData: data).code == result.code)
     }
-
     @Test func concurrentCallersCanShareTheCachedModel() async throws {
         let url = try #require(Bundle.module.url(forResource: "reference", withExtension: "png", subdirectory: "EducgCaptcha"))
         let bytes = try Data(contentsOf: url)
@@ -27,7 +23,6 @@ struct EducgCaptchaRecognizerTests {
             for try await code in group { #expect(code == "hbnsy") }
         }
     }
-
     @Test func decoderUsesPositionAndAlphabetOrder() throws {
         let logits = try MLMultiArray(shape: [1, 5, 31], dataType: .float32)
         for i in 0..<logits.count { logits[i] = -5 }
@@ -38,7 +33,6 @@ struct EducgCaptchaRecognizerTests {
         }
         #expect(try EducgCaptchaRecognizer.decode(logits, alphabet: alphabet) == expected)
     }
-
     @Test func malformedAndNonfiniteOutputsAreRejected() throws {
         let invalid = try MLMultiArray(shape: [1, 31, 5], dataType: .float32)
         #expect(throws: EducgCaptchaRecognitionError.invalidOutput) {
@@ -51,7 +45,6 @@ struct EducgCaptchaRecognizerTests {
             try EducgCaptchaRecognizer.decode(logits, alphabet: alphabet)
         }
     }
-
     @Test func rejectsInvalidAndWrongSizedImagesInsteadOfResizing() throws {
         #expect(throws: EducgCaptchaRecognitionError.invalidImage) {
             try EducgCaptchaRecognizer().recognize(imageData: Data("not an image".utf8))

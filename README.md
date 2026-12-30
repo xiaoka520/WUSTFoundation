@@ -1,6 +1,6 @@
 # WUSTFoundation
 
-面向 Apple 平台的武汉科技大学 Swift Package，提供统一身份认证、本科教务、校园服务。
+面向 Apple 平台的武汉科技大学 Swift Package，提供统一身份认证、本科教务、校园服务及设备平台接口。
 
 支持 iOS 15+、macOS 15+、visionOS 1+，构建需要 Swift 6.4 或更新版本。首次接入可参考 [开发者接入指南](Documentation/Manual.md)。
 
@@ -27,8 +27,11 @@
 | 一卡通 | 学工号和校园卡密码登录、图形验证码识别与手动输入、会话恢复与按需续期、校园卡余额查询、人脸支付开关、实体卡和虚拟卡消费限额、丢卡查询、捡卡登记和记录 | [一卡通接入](Documentation/CampusCard.md)、[失物招领](Documentation/CampusCard.md#卡片失物招领)、[支付设置](Documentation/CampusCard.md#支付设置)、[验证码识别](Documentation/CampusCardCaptcha.md) |
 | 一卡通余额明细 | 按账户、日期和交易类型分页查看余额明细、交易单号与延时扣款标记 | [余额明细](Documentation/CampusCard.md#余额明细) |
 | 宿舍电费 | 查询照明与空调电表的剩余电量、单价和余额，金额缺失时可估算。支持逐级选房、恢复电表书签和设置学校默认表 | [选房与查电](Documentation/CampusCard.md#手动选择电表)、[设置默认电表](Documentation/CampusCard.md#保存学校默认电表) |
+| 设备平台登录与洗衣查询 | 短信或官方网页登录、凭据复用、门店和空闲洗衣机查询、使用中订单与剩余时间 | [设备平台登录与洗衣查询](Documentation/LaundryLogin.md) |
+| 设备平台扫码与洗衣下单 | 解析设备二维码、读取详情和模式、创建洗衣订单、准备一卡通预支付、查询订单状态 | [扫码与支付接入](Documentation/LaundryDeviceStart.md) |
+| 设备平台热水与饮水 | 沐浴热水器与饮水机解锁，饮水状态查询和结束用水，沐浴热水后付费订单和一卡通收银台接入 | [设备服务](Sources/WUSTFoundation/Laundry/ShowerUnlockService.swift)、[热水后付费](Documentation/ShowerPayment.md) |
 
-个人中心已在官方网页核对，原生完整链路仍待验收。图书馆真实账号静默换票与借阅、校车真实门户会话仍待验收。
+个人中心已在官方网页核对，原生完整链路仍待验收。图书馆真实账号静默换票与借阅、校车真实门户会话、设备平台实际支付与设备运行仍待验收。
 
 ## 待支持
 
@@ -38,6 +41,7 @@
 ## 演示与测试
 
 - `swift run WUSTDemo` 运行学校登录及校园业务命令行演示。
+- `swift run WUSTLaundryDemo` 运行设备平台命令行演示。
 - `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test` 运行本地回归测试。
 
 宿主 App 负责界面、相机、支付交互及凭据存储策略。包负责认证协议、会话管理和业务数据解析。

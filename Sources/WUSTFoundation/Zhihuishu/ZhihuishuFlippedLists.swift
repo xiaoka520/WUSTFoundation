@@ -1,16 +1,11 @@
 import Foundation
-
-/// The two flipped-course lists are ordinary paginated GETs. Use only the
-/// verified client session and do not forward account query parameters on redirects.
 struct ZHSFlippedLists {
     typealias Kind = ZhihuishuCourseTask.Kind
     private enum Endpoint {
         static let work = URL(string: "https://hiexam-server.zhihuishu.com/zhsathome/homeworkUser/List")!
         static let exam = URL(string: "https://hike-examstu.zhihuishu.com/zhsathome/examStu/List")!
     }
-
     let session: URLSession
-
     func read(_ course: ZhihuishuCourse, kind: Kind) async throws -> [ZhihuishuCourseTask] {
         let endpoint = kind == .assignment ? Endpoint.work : Endpoint.exam
         guard course.kind == .flipped,
@@ -39,7 +34,6 @@ struct ZHSFlippedLists {
             return data
         }
     }
-
     static func pages(_ course: ZhihuishuCourse, kind: Kind, userID: String,
                       load: (Int) async throws -> Data) async throws -> [ZhihuishuCourseTask] {
         var tasks: [ZhihuishuCourseTask] = []
@@ -74,7 +68,6 @@ struct ZHSFlippedLists {
         throw ZhihuishuListFailure.invalidTotal
     }
 }
-
 final class ZHSListRedirectPolicy: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,

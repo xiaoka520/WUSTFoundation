@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 @testable import WUSTFoundation
-
 @Suite(.serialized)
 struct ChaoxingInboxTests {
     @Test func deadlineInShanghai() throws {
@@ -20,7 +19,6 @@ struct ChaoxingInboxTests {
         #expect(!notice.isExpired(at: deadline.addingTimeInterval(-1)))
         #expect(notice.isExpired(at: deadline))
     }
-
     @Test func wustSSORoutesAndCookieScope() throws {
         let policy = AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: ChaoxingInbox.entry)
         let host = "whkjdx1.fanya.chaoxing.com"
@@ -60,7 +58,6 @@ struct ChaoxingInboxTests {
         #expect(target.cookies?.map(\.name).sorted() == ["bridge", "shared"])
         #expect(target.cookies(for: ChaoxingInbox.list)?.map(\.name) == ["shared"])
     }
-
     @Test func pageDiagnosticsNeverIncludeValues() throws {
         var seen: Set<String> = ["private-cursor"]
         let cases: [(String, ChaoxingInboxResponseIssue.Reason, String)] = [
@@ -86,7 +83,6 @@ struct ChaoxingInboxTests {
         let terminal = try ChaoxingInboxPage(data: Data(wrapped.utf8), httpStatus: 200, page: 2, seen: &seen)
         #expect(terminal.rows.count == 1 && terminal.next == nil)
     }
-
     @Test func missingContinuationRetainsValidatedPagesOnly() async throws {
         let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: Self.configuration(), allowsIPv6: true)
         let first = #"{"status":true,"notices":{"list":[{"id":1,"title":"作业：练习10"}],"lastGetId":10}}"#
@@ -116,19 +112,16 @@ struct ChaoxingInboxTests {
             await #expect(throws: ChaoxingInboxError.self) { try await client.fetchChaoxingAssignmentResult() }
         }
     }
-
     @Test func prepareOnlyVisitsSSO() async throws {
         let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: Self.configuration(), allowsIPv6: true)
         InboxProtocol.reset(["login", "landing"])
         await #expect(throws: ChaoxingInboxError.loginForm) { try await client.prepareChaoxingSession() }
         try await client.prepareChaoxingSession()
     }
-
     @Test func renewAndContinuePastExpiredPage() async throws {
         InboxProtocol.reset()
         let config = Self.configuration()
         let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: config, allowsIPv6: true)
-
         let notices = try await client.fetchChaoxingAssignmentNotices { destination in
             #expect(destination == .chaoxing)
             #expect(AuthServerNavigation.reachedService(destination.serviceURL, at: URL(string: "https://whkjdx.fanya.chaoxing.com/")))
@@ -137,7 +130,6 @@ struct ChaoxingInboxTests {
         #expect(notices.map(\.title) == ["作业：新", "作业:A"])
     }
 }
-
 private extension ChaoxingInboxTests {
     static func configuration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
@@ -145,20 +137,17 @@ private extension ChaoxingInboxTests {
         return config
     }
 }
-
 private final class InboxProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var responses: [(Int, String)] = []
     static func reset(_ bodies: [String]? = nil) {
         lock.withLock { responses = bodies?.map { (200, $0) } ?? pages }
     }
-
     private static let pages = [
         (401, ""), (200, "login"),
         (200, #"{"status":true,"notices":{"list":[{"title":"作业：旧","content":"结束时间：2000-01-01 10:00"}],"lastPage":false,"lastGetId":12}}"#),
         (200, #"{"status":1,"notices":{"list":[{"id":2,"title":"作业：新"},{"id":"2","title":"作业：新"},{"title":"提醒作业：A"},{"title":"作业:A"}],"lastPage":true}}"#)
     ]
-
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -178,7 +167,6 @@ private final class InboxProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
-
 extension ChaoxingInboxTests {
     @Test func courseTitleBeatsCover() throws {
         let link = "https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=1&amp;clazzid=2&amp;cpi=3"
@@ -192,7 +180,6 @@ extension ChaoxingInboxTests {
         #expect(exam.courseName == "跟我学写字")
         #expect(exam.title == "期末考试")
     }
-
     @Test func courseTaskGroups() async throws {
         let html = """
         <h3><a href="https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=1&amp;clazzid=2&amp;cpi=3">英语</a></h3>

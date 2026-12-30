@@ -2,22 +2,15 @@ import Foundation
 import CoreML
 import CoreGraphics
 import ImageIO
-
 public enum EducgCaptchaRecognitionError: Error, Sendable, Equatable {
     case invalidImage, modelUnavailable, invalidModel, invalidOutput
 }
-
-/// A CNN prediction, not confirmation that the server accepts this challenge.
 public struct EducgCaptchaRecognition: Sendable {
     public let code: String
 }
-
-/// Predicts five characters from the original Educg RGB 130x48 image.
-/// R2 uses planar RGB floats normalized as (255 - pixel) / 255. Run off the main thread.
 public struct EducgCaptchaRecognizer: Sendable {
     private static let store = EducgCaptchaModelStore()
     public init() {}
-
     public func recognize(imageData: Data) throws -> EducgCaptchaRecognition {
         try Task.checkCancellation()
         guard !imageData.isEmpty, imageData.count <= 1_000_000,
@@ -28,7 +21,6 @@ public struct EducgCaptchaRecognizer: Sendable {
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw EducgCaptchaRecognitionError.invalidImage
         }
-        // Decode into explicit RGBA bytes, then convert to R2's NCHW RGB tensor.
         var pixels = [UInt8](repeating: 0, count: 130 * 48 * 4)
         let rendered = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(data: bytes.baseAddress, width: 130, height: 48,
@@ -52,7 +44,6 @@ public struct EducgCaptchaRecognizer: Sendable {
         let provider = try MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(multiArray: tensor)])
         return EducgCaptchaRecognition(code: try Self.store.predict(provider))
     }
-
     static func decode(_ logits: MLMultiArray, alphabet: [Character]) throws -> String {
         guard alphabet.count == 31, logits.shape.map(\.intValue) == [1, 5, 31] else {
             throw EducgCaptchaRecognitionError.invalidOutput
@@ -62,7 +53,6 @@ public struct EducgCaptchaRecognizer: Sendable {
             var best = 0
             var bestScore = -Double.infinity
             for character in alphabet.indices {
-                // Indexed access respects MLMultiArray strides; do not assume a flat layout.
                 let score = logits[[0, NSNumber(value: position), NSNumber(value: character)]].doubleValue
                 guard score.isFinite else { throw EducgCaptchaRecognitionError.invalidOutput }
                 if score > bestScore { best = character; bestScore = score }
@@ -72,15 +62,12 @@ public struct EducgCaptchaRecognizer: Sendable {
         return code
     }
 }
-
-/// The lock protects both lazy model loading and inference across concurrent callers.
 private final class EducgCaptchaModelStore: @unchecked Sendable {
     private let lock = NSLock()
     private var compiledURL: URL?
     private var automatic: MLModel?
     private var cpu: MLModel?
     private let expectedAlphabet = "23456789abcdefghjkmnpqrstuvwxyz"
-
     func predict(_ input: MLFeatureProvider) throws -> String {
         lock.lock()
         defer { lock.unlock() }
@@ -90,7 +77,6 @@ private final class EducgCaptchaModelStore: @unchecked Sendable {
         do { output = try model.prediction(from: input) }
         catch {
             try Task.checkCancellation()
-            // One CPU retry for a runtime execution failure; never fall back to unrelated OCR.
             output = try load(cpuOnly: true).prediction(from: input)
         }
         try Task.checkCancellation()
@@ -99,7 +85,6 @@ private final class EducgCaptchaModelStore: @unchecked Sendable {
               let alphabet = metadata["alphabet"] else { throw EducgCaptchaRecognitionError.invalidOutput }
         return try EducgCaptchaRecognizer.decode(logits, alphabet: Array(alphabet))
     }
-
     private func load(cpuOnly: Bool) throws -> MLModel {
         if let cached = cpuOnly ? cpu : automatic { return cached }
         let url: URL

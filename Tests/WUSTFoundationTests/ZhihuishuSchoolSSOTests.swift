@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 @testable import WUSTFoundation
-
 struct ZhihuishuSchoolSSOTests {
     @Test func restoreRejectsWrongProfileAndNeverFallsBackToLogin() async throws {
         let snapshot = ZhihuishuSessionSnapshot(studentID: "student", cookies: [])
@@ -11,7 +10,6 @@ struct ZhihuishuSchoolSSOTests {
         let expired = try await WUSTLoginClient.restoreZhihuishuSession(snapshot, studentID: "student")
         #expect(expired == nil)
     }
-
     @Test func schoolLoginConfirmsStatusInSeparateSession() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SchoolSSOFixture.self]
@@ -23,7 +21,6 @@ struct ZhihuishuSchoolSSOTests {
         try await client.signInThroughSchool(school)
         #expect(try await client.isLoggedIn())
     }
-
     @Test(arguments: ["form", "foreign"])
     func serviceRejectionNeverSubmitsCredentials(_ mode: String) async throws {
         let config = URLSessionConfiguration.ephemeral
@@ -43,7 +40,6 @@ struct ZhihuishuSchoolSSOTests {
             }
         }
     }
-
     @Test func signedOutSchoolDoesNotStartSSO() async throws {
         let client = try WUSTLoginClient(username: "student")
         do {
@@ -51,7 +47,6 @@ struct ZhihuishuSchoolSSOTests {
             Issue.record("Expected an authenticated school session")
         } catch WUSTLoginClientError.notAuthenticated {}
     }
-
     @Test func lockedOrMalformedTransitCannotExchangeCredential() throws {
         let key = UUID().uuidString
         let transit = "https://login.zhihuishu.com/wxTransit/3?cacheId=" + key
@@ -65,7 +60,6 @@ struct ZhihuishuSchoolSSOTests {
             }
         }
     }
-
     @Test func requiresMatchingSchoolAndStudent() throws {
         for (school, code) in [(843, "another"), (123, "student")] {
             let json = """
@@ -78,7 +72,6 @@ struct ZhihuishuSchoolSSOTests {
         }
     }
 }
-
 private final class SchoolSSOFixture: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }

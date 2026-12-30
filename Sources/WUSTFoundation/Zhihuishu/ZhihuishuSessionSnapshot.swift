@@ -1,11 +1,7 @@
 import Foundation
-
-/// Sensitive bearer credentials. Store encoded snapshots in Keychain, never in logs or source control.
-/// The student ID scopes storage; it is not an independent server identity assertion.
 public struct ZhihuishuSessionSnapshot: Codable, Sendable {
     public let studentID: String
     let cookies: [Cookie]
-
     struct Cookie: Codable, Sendable {
         let name: String
         let value: String
@@ -13,12 +9,10 @@ public struct ZhihuishuSessionSnapshot: Codable, Sendable {
         let path: String
         let expires: Date?
         let secure: Bool
-
         init(_ cookie: HTTPCookie) {
             name = cookie.name; value = cookie.value; domain = cookie.domain
             path = cookie.path; expires = cookie.expiresDate; secure = cookie.isSecure
         }
-
         func makeCookie(now: Date) -> HTTPCookie? {
             guard expires.map({ $0 > now }) ?? true else { return nil }
             var properties: [HTTPCookiePropertyKey: Any] = [

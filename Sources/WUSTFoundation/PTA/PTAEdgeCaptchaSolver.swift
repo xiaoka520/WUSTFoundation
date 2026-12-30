@@ -2,12 +2,8 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import Accelerate
-
-/// Experimental gradient-magnitude matcher for contrast-inverted puzzle regions.
-/// Scores are matching measures, not server acceptance probabilities.
 struct PTAEdgeCaptchaSolver: Sendable {
     init() {}
-
     func solve(_ challenge: SliderCaptcha, canvasLength: Int = 280,
                       diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) throws -> SliderCaptchaSolution {
         guard (100...2048).contains(canvasLength) else { throw SliderCaptchaError.invalidGeometry }
@@ -18,19 +14,15 @@ struct PTAEdgeCaptchaSolver: Sendable {
               originalPiece.width < background.width, challenge.yHeight >= 0 else {
             throw SliderCaptchaError.invalidGeometry
         }
-        // The website draws both full-height strips to the same canvas height.
         let fullHeight = abs(originalPiece.height - background.height) <= 2
         let piece = fullHeight && originalPiece.height != background.height
             ? try EdgeRaster(data: data.piece, height: background.height)
             : originalPiece
         let originY = fullHeight ? 0 : challenge.yHeight
         guard originY + piece.height <= background.height else { throw SliderCaptchaError.invalidGeometry }
-
         var samples: [(x: Int, y: Int, value: Double)] = []
         for y in stride(from: max(2, piece.height / 4), to: piece.height * 3 / 4, by: 2) {
             for x in stride(from: max(2, piece.width / 4), to: piece.width * 3 / 4, by: 2) {
-                // Tencent sprites include an opaque rectangular surround. Sample the central
-                // interior of the puzzle, excluding the surround and white contour.
                 guard piece.alpha(x: x, y: y) >= 250,
                       piece.alpha(x: x - 2, y: y) >= 250,
                       piece.alpha(x: x + 2, y: y) >= 250,
@@ -56,7 +48,6 @@ struct PTAEdgeCaptchaSolver: Sendable {
         var target = [Double](repeating: 0, count: samples.count)
         let sampleCount = samples.count, maximumOffset = background.width - piece.width
         scores.reserveCapacity(maximumOffset + 1)
-        // Geometry above guarantees each gathered index stays within the background raster.
         background.edgeValues.withUnsafeBufferPointer { backgroundBuffer in
             sampleIndices.withUnsafeBufferPointer { indexBuffer in
                 values.withUnsafeBufferPointer { valueBuffer in
@@ -106,14 +97,12 @@ struct PTAEdgeCaptchaSolver: Sendable {
                                      canvasLength: canvasLength, moveLength: moveLength)
     }
 }
-
 private struct EdgeRaster {
     let width: Int
     let height: Int
     let pixels: [UInt8]
     let grayValues: [Double]
     let edgeValues: [Double]
-
     init(data: Data, height requestedHeight: Int? = nil) throws {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -170,7 +159,6 @@ private struct EdgeRaster {
         self.pixels = pixels
         self.grayValues = gray
     }
-
     func edge(x: Int, y: Int) -> Double { edgeValues[y * width + x] }
     func alpha(x: Int, y: Int) -> UInt8 { pixels[(y * width + x) * 4 + 3] }
     func gray(x: Int, y: Int) -> Double {

@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 @testable import WUSTFoundation
-
 struct ZhihuishuSchoolSessionTests {
     @Test func silentRestoreConfirmsStatusWithoutSubmittingCredentials() async throws {
         let fixture = try Fixture()
@@ -16,7 +15,6 @@ struct ZhihuishuSchoolSessionTests {
         #expect(exported.studentID == "synthetic-student")
         #expect(exported.cookies.contains { $0.name == "synthetic-session" })
     }
-
     @Test func staleSessionIsNotReportedAsLoggedIn() async throws {
         let fixture = try Fixture(signedIn: false)
         defer { fixture.close() }
@@ -26,7 +24,6 @@ struct ZhihuishuSchoolSessionTests {
         #expect(try await !fixture.client.restoreSession(snapshot))
         #expect(fixture.requests().count == 1)
     }
-
     @Test func wrongAccountExpiredAndForeignCookiesCannotRestore() async throws {
         let fixture = try Fixture()
         defer { fixture.close() }
@@ -41,7 +38,6 @@ struct ZhihuishuSchoolSessionTests {
         #expect(fixture.requests().isEmpty)
     }
 }
-
 private struct Fixture {
     let id = UUID().uuidString
     let client: ZhihuishuSchoolSession
@@ -57,7 +53,6 @@ private struct Fixture {
         ZhihuishuProtocol.remove(id)
     }
 }
-
 private final class ZhihuishuProtocol: URLProtocol, @unchecked Sendable {
     private struct State {
         let signedIn: Bool

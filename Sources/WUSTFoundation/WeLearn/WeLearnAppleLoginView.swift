@@ -1,12 +1,8 @@
 #if canImport(SwiftUI) && canImport(WebKit)
 import SwiftUI
 import WebKit
-
-/// Present only after the user chooses Apple login. The host provides dismissal and retry.
 @MainActor
 public struct WeLearnAppleLoginView {
-    // This embedded client has no webcredentials association with Apple's relying party.
-    // Run in an isolated world, including the cross-origin Apple sign-in frame.
     static let passkeyPresentation = #"""
     (() => {
         if (!["https://appleid.apple.com", "https://account.apple.com", "https://idmsa.apple.com"]
@@ -22,7 +18,6 @@ public struct WeLearnAppleLoginView {
                     !passkey.test(button.textContent.trim()) &&
                     !passkey.test((button.getAttribute("aria-label") || "").trim())) continue;
                 hide(button);
-                // The OS requirement may be next to the button or its wrapper.
                 for (const node of [button, button.parentElement]) {
                     const note = node?.nextElementSibling;
                     if (note && !note.querySelector("input,button,a,[role=button]") &&
@@ -35,15 +30,11 @@ public struct WeLearnAppleLoginView {
             {childList: true, subtree: true, characterData: true});
     })();
     """#
-
     private let completion: @MainActor (Result<WeLearnClient, Error>) -> Void
-
     public init(completion: @escaping @MainActor (Result<WeLearnClient, Error>) -> Void) {
         self.completion = completion
     }
-
     public func makeCoordinator() -> Coordinator { Coordinator(completion) }
-
     @MainActor
     public final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         private weak var popup: WKWebView?
@@ -51,11 +42,9 @@ public struct WeLearnAppleLoginView {
         private var completion: (@MainActor (Result<WeLearnClient, Error>) -> Void)?
         private var task: Task<Void, Never>?
         private var finishing = false
-
         fileprivate init(_ completion: @escaping @MainActor (Result<WeLearnClient, Error>) -> Void) {
             self.completion = completion
         }
-
         fileprivate func makeView() -> WKWebView {
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = .nonPersistent()
@@ -75,7 +64,6 @@ public struct WeLearnAppleLoginView {
             }
             return view
         }
-
         fileprivate func cancel(_ view: WKWebView) {
             completion = nil
             task?.cancel()
@@ -84,24 +72,18 @@ public struct WeLearnAppleLoginView {
             view.navigationDelegate = nil
             view.stopLoading()
         }
-
         private func finish(_ result: Result<WeLearnClient, Error>) {
             let callback = completion
             completion = nil
             closePopup()
             callback?(result)
         }
-
         private static let authorizationHosts: Set<String> = [
             "sso.sflep.com", "appleid.apple.com", "account.apple.com", "idmsa.apple.com"
         ]
-
         private static func isHTTPS(_ url: URL) -> Bool {
             url.scheme == "https" && (url.port ?? 443) == 443 && url.user == nil && url.password == nil
         }
-
-        // An OAuth page can open a blank window first, then navigate it to the provider.
-        // Check both the opener and destination before creating the child.
         private func allowsPopup(from view: WKWebView, action: WKNavigationAction) -> Bool {
             let origin = action.sourceFrame.securityOrigin
             guard popup == nil, action.targetFrame == nil, action.sourceFrame.isMainFrame,
@@ -111,11 +93,9 @@ public struct WeLearnAppleLoginView {
             return url.absoluteString == "about:blank" ||
                 (Self.isHTTPS(url) && Self.authorizationHosts.contains(url.host ?? ""))
         }
-
         public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                             for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             guard completion != nil, !finishing, allowsPopup(from: webView, action: action) else { return nil }
-            // Use WebKit's configuration to preserve the opener and isolated cookie store.
             let child = WKWebView(frame: webView.bounds, configuration: configuration)
             child.navigationDelegate = self
             child.uiDelegate = self
@@ -128,11 +108,9 @@ public struct WeLearnAppleLoginView {
             webView.addSubview(child)
             return child
         }
-
         public func webViewDidClose(_ webView: WKWebView) {
             if webView === popup { closePopup() }
         }
-
         private func closePopup() {
             guard let child = popup else { return }
             popup = nil
@@ -141,7 +119,6 @@ public struct WeLearnAppleLoginView {
             child.stopLoading()
             child.removeFromSuperview()
         }
-
         public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             guard completion != nil, !finishing,
@@ -163,7 +140,6 @@ public struct WeLearnAppleLoginView {
                 decisionHandler(.cancel)
                 task = Task {
                     do {
-                        // Only the SFLEP session travels with this login. Never import Apple credentials.
                         let store = webView.configuration.websiteDataStore.httpCookieStore
                         let sso = await store.allCookies().filter(WeLearnSessionSnapshot.Cookie.isSSO)
                         try Task.checkCancellation()
@@ -177,18 +153,15 @@ public struct WeLearnAppleLoginView {
                 finish(.failure(WeLearnLoginError.invalidResponse))
             }
         }
-
         public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                             withError error: Error) {
             if !finishing && (error as? URLError)?.code != .cancelled { finish(.failure(error)) }
         }
-
         public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             if !finishing && (error as? URLError)?.code != .cancelled { finish(.failure(error)) }
         }
     }
 }
-
 #if os(macOS)
 extension WeLearnAppleLoginView: NSViewRepresentable {
     public func makeNSView(context: Context) -> WKWebView { context.coordinator.makeView() }

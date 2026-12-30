@@ -1,7 +1,5 @@
 import Foundation
-
 extension ZhihuishuSchoolSession {
-    /// Reads enrolled courses and pending work exclusively through native HTTP.
     public func fetchCourseTasks() async throws -> ZhihuishuCourseTasks {
         try await withCourseSession { session in
             let reader = ZHSCourseReader(
@@ -12,11 +10,9 @@ extension ZhihuishuSchoolSession {
         }
     }
 }
-
 struct ZHSCourseReader: Sendable {
     let native: ZHSNativeLists
     let flipped: @Sendable (ZhihuishuCourse, ZhihuishuCourseTask.Kind) async throws -> [ZhihuishuCourseTask]
-
     func read() async throws -> ZhihuishuCourseTasks {
         var result = ZHSTaskCollection()
         for kind in [ZhihuishuCourse.Kind.shared, .flipped] {
@@ -27,8 +23,6 @@ struct ZHSCourseReader: Sendable {
                 result.record(.directory(kind), error)
             }
         }
-
-        // Keep at most two courses in flight and publish issues in directory order.
         let courses = result.courses
         var sections = Array(repeating: ZHSTaskCollection(), count: courses.count)
         try await withThrowingTaskGroup(of: (Int, ZHSTaskCollection).self) { group in
@@ -48,7 +42,6 @@ struct ZHSCourseReader: Sendable {
         }
         return try result.result()
     }
-
     private func read(_ course: ZhihuishuCourse) async throws -> ZHSTaskCollection {
         var section = ZHSTaskCollection()
         for kind in [ZhihuishuCourseTask.Kind.assignment, .exam] {
@@ -65,8 +58,6 @@ struct ZHSCourseReader: Sendable {
         }
         return section
     }
-
-    // Cancellation and identity failures invalidate the entire read, not just one list.
     private static func checkFailure(_ error: Error) throws {
         try Task.checkCancellation()
         if error is CancellationError || error as? ZhihuishuLoginError == .additionalVerificationRequired {

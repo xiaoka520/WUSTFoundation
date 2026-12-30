@@ -1,16 +1,13 @@
 import Foundation
 import SwiftSoup
-
 public struct ChaoxingAssignmentNotice: Sendable, Equatable {
     public let noticeID: String?
     public let title: String
     public let content: String
     public let deadline: Date?
-
     public func isExpired(at date: Date = Date()) -> Bool {
         deadline.map { $0 <= date } ?? false
     }
-
     init?(row: [String: Any]) throws {
         guard let title = row["title"] as? String else { return nil }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21,7 +18,6 @@ public struct ChaoxingAssignmentNotice: Sendable, Equatable {
         content = try SwiftSoup.parseBodyFragment(body).text()
         deadline = Self.parseDeadline(content)
     }
-
     private static func parseDeadline(_ content: String) -> Date? {
         let pattern = #"(?:结束时间|截止时间)\s*[:：]\s*([0-9]{4}-[0-9]{1,2}-[0-9]{1,2})\s*([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)(?![0-9:])"#
         guard let match = try? NSRegularExpression(pattern: pattern)

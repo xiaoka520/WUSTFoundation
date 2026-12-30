@@ -1,15 +1,11 @@
 import Foundation
 import SwiftSoup
-
-// Swift's stable sort preserves source order for equal deadlines and titles.
 protocol ChaoxingDatedItem {
     var deadline: Date? { get }
     var title: String { get }
 }
-
 extension ChaoxingCourseTask: ChaoxingDatedItem {}
 extension ChaoxingAssignmentNotice: ChaoxingDatedItem {}
-
 extension Sequence where Element: ChaoxingDatedItem {
     func sortedByDeadlineAndTitle() -> [Element] {
         let locale = Locale(identifier: "zh_CN")
@@ -25,7 +21,6 @@ extension Sequence where Element: ChaoxingDatedItem {
         }
     }
 }
-
 public enum ChaoxingCourseError: String, Error, Equatable, Sendable, LocalizedError {
     case invalidLink
     case invalidCourseID
@@ -41,7 +36,6 @@ public enum ChaoxingCourseError: String, Error, Equatable, Sendable, LocalizedEr
     case incompleteHomework
     case invalidPagination
     case requestFailed
-
     public var errorDescription: String? {
         switch self {
         case .invalidLink: "超星课程入口地址无效。"
@@ -61,7 +55,6 @@ public enum ChaoxingCourseError: String, Error, Equatable, Sendable, LocalizedEr
         }
     }
 }
-
 public struct ChaoxingCourseTask: Sendable, Codable, Equatable {
     public enum Icon: String, Sendable, Codable, CaseIterable {
         case exam, homework, aiPractice
@@ -70,14 +63,11 @@ public struct ChaoxingCourseTask: Sendable, Codable, Equatable {
     public let title: String
     public let icon: Icon
     public let deadline: Date?
-    /// The legacy work list supplies a rounded countdown, not an absolute timestamp.
     public let remainingText: String?
-
     public func isExpired(at date: Date = Date()) -> Bool {
         deadline.map { $0 <= date } ?? false
     }
 }
-
 public struct ChaoxingCourseTasks: Sendable, Equatable {
     public struct MissingList: Sendable, Equatable {
         public let courseName: String
@@ -87,7 +77,6 @@ public struct ChaoxingCourseTasks: Sendable, Equatable {
     public let exams: [ChaoxingCourseTask]
     public let assignments: [ChaoxingCourseTask]
     public let missingLists: [MissingList]
-
     init(_ tasks: [ChaoxingCourseTask], missing: [MissingList], now: Date = Date()) {
         let active = tasks.filter { !$0.isExpired(at: now) }.sortedByDeadlineAndTitle()
         exams = active.filter { $0.icon == .exam }
@@ -95,20 +84,16 @@ public struct ChaoxingCourseTasks: Sendable, Equatable {
         missingLists = missing
     }
 }
-
 struct ChaoxingCourse {
     let name: String
     let course: String
     let clazz: String
     let cpi: String
     let entry: URL
-
     static func parse(_ html: String) throws -> [Self] {
         let doc = try SwiftSoup.parse(html)
         var seen = Set<String>()
         var courses: [Self] = []
-        // The cover links to the same class as the heading. Its overlay can
-        // contain a status instead of the course name. Prefer headings before deduplication.
         let selector = "a[href*=stucoursemiddle]"
         let titles = try doc.select("h3 " + selector).array()
         let fallback = try doc.select(selector).filter { $0.parent()?.tagName() != "h3" }
@@ -134,7 +119,6 @@ struct ChaoxingCourse {
         guard !courses.isEmpty || html.contains("暂无课程") else { throw ChaoxingCourseError.missingDirectory }
         return courses
     }
-
     struct HomeworkPage {
         let tasks: [ChaoxingCourseTask]
         let issue: ChaoxingCourseError?
@@ -144,10 +128,8 @@ struct ChaoxingCourse {
         let pages: Int?
         let next: URL?
     }
-
     private func nextPage(_ doc: Document, number: Int?, pages: Int?) throws -> URL? {
         guard let number, let pages, number > 0, number < pages else { return nil }
-        // The pager uses a different path and rotates the form values on each page.
         var link = URLComponents(string: ChaoxingCourses.one + "/mooc-ans/mooc2/work/list")!
         var items: [URLQueryItem] = []
         for key in ["courseId", "classId", "cpi", "enc", "status", "pageNum", "topicId"] {
@@ -166,7 +148,6 @@ struct ChaoxingCourse {
         link.queryItems = items
         return link.url
     }
-
     func homework(_ html: String, reference: Date) throws -> HomeworkPage {
         let doc = try SwiftSoup.parse(html)
         let rows = try doc.select(".bottomList li")
@@ -193,8 +174,6 @@ struct ChaoxingCourse {
             tasks.append(ChaoxingCourseTask(courseName: name, title: title, icon: .homework,
                                             deadline: deadline, remainingText: remaining))
         }
-        // xlPaging renders its links in JavaScript. Only read numeric metadata,
-        // never navigate to a URL supplied by a script.
         func number(_ key: String) -> Int? {
             guard let range = html.range(of: key + #"\s*:\s*['"]?[0-9]+"#, options: .regularExpression) else { return nil }
             return Int(html[range].filter(\.isNumber))
@@ -207,7 +186,6 @@ struct ChaoxingCourse {
                                 number: current, pages: pages,
                                 next: nextPage(doc, number: current, pages: pages))
     }
-
     static func countdown(_ text: String, reference: Date) -> Date? {
         var seconds = 0.0
         for (unit, multiplier) in [("天", 86400.0), ("小时", 3600), ("分钟", 60), ("秒", 1)] {
@@ -219,7 +197,6 @@ struct ChaoxingCourse {
         guard seconds > 0 else { return text.contains("剩余0分钟") ? reference : nil }
         return reference.addingTimeInterval(seconds)
     }
-
     func tasks(_ data: Data, icon: ChaoxingCourseTask.Icon) throws -> [ChaoxingCourseTask] {
         typealias Row = [String: Any]
         guard let root = try? JSONSerialization.jsonObject(with: data) as? Row else { throw ChaoxingCourseError.invalidJSON }

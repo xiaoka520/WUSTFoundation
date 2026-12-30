@@ -1,11 +1,9 @@
 import Foundation
 import CommonCrypto
-
 public enum ZhihuishuLoginError: Error, Sendable, Equatable, LocalizedError {
     case invalidInput, operationInProgress
     case invalidResponse, schoolUnavailable, encryptionFailed, additionalVerificationRequired
     case unexpectedStatusCode(Int)
-
     public var errorDescription: String? {
         switch self {
         case .invalidInput: "智慧树会话与当前学号不匹配。"
@@ -17,20 +15,16 @@ public enum ZhihuishuLoginError: Error, Sendable, Equatable, LocalizedError {
         }
     }
 }
-
-/// Isolated platform session issued by WUSTLoginClient after school SSO or verified restoration.
 public actor ZhihuishuSchoolSession {
     public nonisolated let studentID: String
     private let configuration: URLSessionConfiguration
     private var session: URLSession
     private var busy = false
     private var version = 0
-    // A restore or snapshot immediately preceding a course read already checked isLogin.
     private var courseVerification: TimeInterval?
     static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
     static let loginURL = URL(string: "https://login.zhihuishu.com/?origin=zhs")!
     static let statusURL = URL(string: "https://user.zhihuishu.com/zhsuser/login/isLogin")!
-
     init(studentID: String, sessionConfiguration: URLSessionConfiguration = .ephemeral) throws {
         let account = studentID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !account.isEmpty else { throw ZhihuishuLoginError.invalidInput }
@@ -38,9 +32,7 @@ public actor ZhihuishuSchoolSession {
         configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
         session = Self.makeSession(configuration)
     }
-
     deinit { session.invalidateAndCancel() }
-
     func signInThroughSchool(_ school: URLSession, loginUserAgent: String? = nil) async throws {
         let generation = version
         let credential = try await ZhihuishuSchoolSSO.exchange(studentID: studentID, school: school, candidate: session, loginUserAgent: loginUserAgent)
@@ -48,7 +40,6 @@ public actor ZhihuishuSchoolSession {
         try await completePassport(credential, generation: generation)
         courseVerification = ProcessInfo.processInfo.systemUptime
     }
-
     private func completePassport(_ password: String, generation: Int) async throws {
         var passport = URLComponents(string: "https://passport.zhihuishu.com/login")!
         passport.queryItems = [URLQueryItem(name: "pwd", value: password),
@@ -61,8 +52,6 @@ public actor ZhihuishuSchoolSession {
         guard try await isLoggedIn() else { throw ZhihuishuLoginError.additionalVerificationRequired }
         try check(generation)
     }
-
-    /// Exports an authenticated session for caller-owned secure storage.
     public func sessionSnapshot() async throws -> ZhihuishuSessionSnapshot {
         guard !busy else { throw ZhihuishuLoginError.operationInProgress }
         busy = true
@@ -75,9 +64,6 @@ public actor ZhihuishuSchoolSession {
         courseVerification = ProcessInfo.processInfo.systemUptime
         return ZhihuishuSessionSnapshot(studentID: studentID, cookies: cookies)
     }
-
-    /// No password submission or CAPTCHA interaction. Adopts only a server-confirmed candidate.
-    /// False means the saved session is unusable; transport errors propagate without erasing it.
     func restoreSession(_ snapshot: ZhihuishuSessionSnapshot) async throws -> Bool {
         try Task.checkCancellation()
         guard !busy else { throw ZhihuishuLoginError.operationInProgress }
@@ -107,7 +93,6 @@ public actor ZhihuishuSchoolSession {
         adopted = true
         return true
     }
-
     func withCourseSession<Value: Sendable>(
         perform: @Sendable (URLSession) async throws -> Value
     ) async throws -> Value {
@@ -123,7 +108,6 @@ public actor ZhihuishuSchoolSession {
         try check(generation)
         return value
     }
-
     func isLoggedIn() async throws -> Bool {
         courseVerification = nil
         let generation = version
@@ -131,7 +115,6 @@ public actor ZhihuishuSchoolSession {
         try check(generation)
         return result.rt
     }
-
     private func withAuthenticatedSession<Value: Sendable>(
         perform: @Sendable (URLSession) async throws -> Value
     ) async throws -> Value {
@@ -143,19 +126,16 @@ public actor ZhihuishuSchoolSession {
         try check(generation)
         return value
     }
-
     public func logout() {
         courseVerification = nil
         version += 1
         session.invalidateAndCancel()
         session = Self.makeSession(configuration)
     }
-
     private func check(_ generation: Int) throws {
         try Task.checkCancellation()
         guard generation == version else { throw CancellationError() }
     }
-
     private func decode<T: Decodable>(_ request: URLRequest) async throws -> T {
         let (data, response) = try await session.data(for: request, delegate: ZhihuishuRedirectPolicy())
         guard let response = response as? HTTPURLResponse, response.url == request.url, data.count < 8_000_000 else {
@@ -165,7 +145,6 @@ public actor ZhihuishuSchoolSession {
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw ZhihuishuLoginError.invalidResponse }
     }
-
     private static func makeSession(_ source: URLSessionConfiguration) -> URLSession {
         let config = (source.copy() as? URLSessionConfiguration) ?? .ephemeral
         config.httpCookieStorage = URLSessionConfiguration.ephemeral.httpCookieStorage
@@ -203,7 +182,6 @@ public actor ZhihuishuSchoolSession {
     }
     private struct StatusResponse: Decodable { let rt: Bool }
 }
-
 private final class ZhihuishuRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {

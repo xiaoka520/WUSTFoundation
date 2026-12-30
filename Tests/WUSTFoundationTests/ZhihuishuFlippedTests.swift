@@ -1,10 +1,8 @@
 import Foundation
 import Testing
 @testable import WUSTFoundation
-
 struct ZhihuishuFlippedTests {
     private let course = ZhihuishuCourse(kind: .flipped, name: "Course", courseID: "8", recruitID: nil)
-
     @Test func readsBothListsWithVerifiedSessionAndPaginatesBeforeFiltering() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FlippedProtocol.self]
@@ -20,7 +18,6 @@ struct ZhihuishuFlippedTests {
         #expect(tasks.first?.allowsLateSubmission == true)
         #expect(try await reader.read(course, kind: .exam).isEmpty)
     }
-
     @Test func rejectsMismatchedAccountsAndRepeatedPages() async throws {
         let data = Data(#"{"status":200,"rt":{"userId":42,"rowCount":2,"list":[{"homeworkId":4,"title":"A","courseId":8,"status":1}]}}"#.utf8)
         await #expect(throws: ZhihuishuLoginError.additionalVerificationRequired) {
@@ -30,7 +27,6 @@ struct ZhihuishuFlippedTests {
             try await ZHSFlippedLists.pages(course, kind: .exam, userID: "42") { _ in data }
         }
     }
-
     @Test func rejectsMalformedEmptyListAndWrongCourse() async throws {
         await #expect(throws: ZhihuishuListFailure.invalidTotal) {
             try await ZHSFlippedLists.pages(course, kind: .assignment, userID: "42") { _ in
@@ -44,7 +40,6 @@ struct ZhihuishuFlippedTests {
         }
     }
 }
-
 private final class FlippedProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }

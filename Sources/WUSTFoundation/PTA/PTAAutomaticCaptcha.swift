@@ -8,17 +8,12 @@ import AppKit
 #else
 import UIKit
 #endif
-
-/// A one-use result produced by the official Tencent verification callback.
 public struct PTACaptchaResult: Sendable {
     public let ticket: String
     public let randStr: String
 }
-
-/// Experimental official-SDK runner. Credentials never enter this WebView.
 @MainActor
 public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
-    /// Contains stage names and numeric measurements only; never credentials or verification tickets.
     public private(set) var diagnostic = "idle"
     private var view: WKWebView?
     #if os(macOS)
@@ -31,7 +26,6 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
     private var matching: Task<Void, Never>?
     private var nonce = ""
     public override init() { super.init() }
-
     public func solve() async throws -> PTACaptchaResult {
         guard pending == nil else { throw PTAError.captchaRequired }
         try Task.checkCancellation()
@@ -76,7 +70,6 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
             }
         } onCancel: { Task { @MainActor [weak self] in self?.finish(.failure(CancellationError())) } }
     }
-
     public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let browser = view, message.webView === browser,
               let body = message.body as? [String: Any], body["nonce"] as? String == nonce else { return }
@@ -109,7 +102,6 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
                     }
                     let distance = dx / gain
                     guard distance.isFinite, distance > 0, distance < 2048 else { throw PTAError.captchaRequired }
-                    // Native scheduling avoids throttled timers in an offscreen WebView.
                     for step in 1...40 {
                         try await Task.sleep(nanoseconds: 20_000_000)
                         try Task.checkCancellation()
@@ -126,7 +118,6 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
             }
         }
     }
-
     private static func evaluate(_ script: String, in frame: WKFrameInfo, on browser: WKWebView) async throws -> Double {
         try await withCheckedThrowingContinuation { continuation in
             browser.evaluateJavaScript(script, in: frame, in: .page) { result in
@@ -137,7 +128,6 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
             }
         }
     }
-
     private func finish(_ result: Result<PTACaptchaResult, Error>) {
         guard let continuation = pending else { return }
         pending = nil
@@ -153,7 +143,6 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
         #endif
         continuation.resume(with: result)
     }
-
     private static func displacement(_ body: [String: Any]) async throws -> Double {
         func number(_ key: String) throws -> Double {
             guard let n = body[key] as? Double, n.isFinite, abs(n) <= 4096 else { throw PTAError.captchaRequired }
@@ -199,7 +188,6 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
         guard dx > 0, dx < width else { throw PTAError.captchaRequired }
         return dx
     }
-
     private static func bridge(_ nonce: String) -> String {
         #"""
         (()=>{

@@ -2,7 +2,6 @@
 import Testing
 import WebKit
 @testable import WUSTFoundation
-
 @MainActor
 struct WeLearnApplePresentationTests {
     @Test func hidesOnlyTheUnavailableOption() async throws {

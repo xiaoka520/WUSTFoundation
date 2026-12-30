@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 @testable import WUSTFoundation
-
 struct ZhihuishuCourseTests {
     @Test func pendingCourseTasks() throws {
         let shared = ZhihuishuCourse(kind: .shared, name: "近现代史", courseID: "1", recruitID: "2")
@@ -28,11 +27,9 @@ struct ZhihuishuCourseTests {
         #expect(result.assignments.map(\.title) == ["练习2", "练习10", "无截止"])
     }
 }
-
 extension ZhihuishuCourseTests {
     private static let shared = Data(#"{"code":200,"result":{"totalCount":1,"courseOpenDtos":[{"courseId":1,"recruitId":2,"courseName":"Shared"}]}}"#.utf8)
     private static let flipped = Data(#"{"status":200,"rt":{"totalCount":1,"pageList":[{"courseId":3,"courseName":"Flipped"}]}}"#.utf8)
-
     @Test func nativeFailuresKeepOtherLists() async throws {
         let reader = ZHSCourseReader(native: ZHSNativeLists { endpoint, _ in
             switch endpoint {
@@ -51,7 +48,6 @@ extension ZhihuishuCourseTests {
         #expect(result.courses.count == 2)
         #expect(result.missingLists == [.tasks(result.courses[0], .assignment), .tasks(result.courses[1], .exam)])
     }
-
     @Test func unavailableDirectoriesExposeBothFailures() async throws {
         let reader = ZHSCourseReader(native: ZHSNativeLists { endpoint, _ in
             if endpoint == .shared { throw ZhihuishuListFailure.rejected }
@@ -61,7 +57,6 @@ extension ZhihuishuCourseTests {
             try await reader.read()
         }
     }
-
     @Test func missingDirectoryStillReadsOtherCourses() async throws {
         let reader = ZHSCourseReader(native: ZHSNativeLists { endpoint, _ in
             if endpoint == .flipped { return Self.flipped }
@@ -71,7 +66,6 @@ extension ZhihuishuCourseTests {
         #expect(result.courses.map(\.kind) == [.flipped])
         #expect(result.missingLists == [.directory(.shared)])
     }
-
     @Test func identityAndCancellationAbortTheRead() async throws {
         let native = ZHSNativeLists { endpoint, _ in
             if endpoint == .flipped { return Self.flipped }

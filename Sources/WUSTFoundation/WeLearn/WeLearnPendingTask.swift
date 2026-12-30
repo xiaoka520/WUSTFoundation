@@ -1,6 +1,4 @@
 import Foundation
-
-/// Only tasks explicitly marked 未完成 by WE Learn. Dates use Beijing time.
 public struct WeLearnPendingTask: Sendable, Identifiable, Equatable {
     public let courseID: String
     public let courseName: String
@@ -10,10 +8,8 @@ public struct WeLearnPendingTask: Sendable, Identifiable, Equatable {
     public let deadline: Date?
     public var id: String { "\(courseID):\(taskID)" }
 }
-
 public enum WeLearnTaskError: LocalizedError, Sendable, Equatable {
     case invalidResponse, rejected(Int), incompleteList
-
     public var errorDescription: String? {
         switch self {
         case .invalidResponse: "无法解析 WE Learn 课程或任务。"
@@ -22,20 +18,16 @@ public enum WeLearnTaskError: LocalizedError, Sendable, Equatable {
         }
     }
 }
-
 extension WeLearnPendingTask {
     private typealias Row = [String: Any]
     private static let home = URL(string: "https://welearn.sflep.com/student/index.aspx")!
-
     private static func endpoint(_ path: String) -> URL {
         URL(string: path, relativeTo: home)!.absoluteURL
     }
-
     private static func int(_ value: Any?) -> Int? {
         if let value = value as? String { return Int(value) }
         return value as? Int
     }
-
     private static func read(_ url: URL, from referer: URL, using session: URLSession) async throws -> Data {
         try Task.checkCancellation()
         var req = URLRequest(url: url)
@@ -51,15 +43,12 @@ extension WeLearnPendingTask {
         default: throw WeLearnLoginError.httpStatus(http.statusCode)
         }
     }
-
     private static func json(_ data: Data) throws -> Row {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? Row,
               let code = int(obj["ret"]) else { throw WeLearnTaskError.invalidResponse }
         guard code == 0 else { throw WeLearnTaskError.rejected(code) }
         return obj
     }
-
-    // Only extract numeric parameters from the course's own LoadTask script.
     static func taskParameters(_ html: String, courseID: Int) throws -> String {
         let pattern = #"action=gettasklist&cid=([0-9]+)&classid=([0-9]+)&uid=([0-9]+)&"#
         let text = html as NSString
@@ -72,7 +61,6 @@ extension WeLearnPendingTask {
         }
         return "action=gettasklist&cid=\(courseID)&classid=\(group)&uid=\(user)"
     }
-
     static func fetch(using session: URLSession) async throws -> [Self] {
         let index = endpoint("/ajax/authCourse.aspx?action=gmc&nocache=\(Double.random(in: 0..<1))")
         let data = try await read(index, from: home, using: session)
@@ -87,7 +75,6 @@ extension WeLearnPendingTask {
             guard seen.insert(cid).inserted else { continue }
             active.append((cid, name))
         }
-
         var pending: [String: Self] = [:]
         try await withThrowingTaskGroup(of: [Self].self) { group in
             var inFlight = 0
@@ -110,7 +97,6 @@ extension WeLearnPendingTask {
             return left == right ? $0.id < $1.id : left < right
         }
     }
-
     private static func fetchCourse(_ cid: Int, name: String, using session: URLSession) async throws -> [Self] {
         var tasks: [Self] = []
         let detail = endpoint("/student/course_info.aspx?cid=\(cid)")
@@ -139,7 +125,6 @@ extension WeLearnPendingTask {
         }
         return tasks
     }
-
     private static func parse(_ row: Row, cid: Int, name: String) throws -> Self {
         let action = (row["TaskHref"] as? String ?? "") + " " + (row["TaskAction"] as? String ?? "")
         let pattern = #"(?<=\()[0-9]+(?=\))|(?<=taskid=)[0-9]+"#

@@ -1,25 +1,20 @@
 import Foundation
 import CoreFoundation
-
-/// Safe to display in diagnostics. Never retains response text, keys, IDs or cursor values.
 public struct ChaoxingInboxResponseIssue: Equatable, Sendable {
     public enum Reason: String, Sendable {
         case html, invalidJSON, invalidRoot, missingStatus, invalidStatus
         case invalidNotices, invalidList, invalidRow
         case missingCursor, invalidCursor, repeatedCursor
     }
-
     public let page: Int
     public let httpStatus: Int
     public let reason: Reason
     public let valueType: String
 }
-
 struct ChaoxingInboxPage {
     let rows: [[String: Any]]
     let next: String?
     let incompleteReason: ChaoxingInboxResponseIssue?
-
     private static func typeLabel(_ value: Any?) -> String {
         switch value {
         case nil: "missing"
@@ -31,14 +26,10 @@ struct ChaoxingInboxPage {
         default: "unknown"
         }
     }
-
-    // Some serializers quote an entire JSON container. Only unwrap the expected
-    // envelope fields, never inspect arbitrary nested objects or notice content.
     private static func container(_ value: Any?) -> Any? {
         guard let text = value as? String else { return value }
         return try? JSONSerialization.jsonObject(with: Data(text.utf8))
     }
-
     init(data: Data, httpStatus: Int, page: Int, seen: inout Set<String>) throws {
         func failure(_ reason: ChaoxingInboxResponseIssue.Reason, _ value: Any?) -> ChaoxingInboxError {
             .response(.init(page: page, httpStatus: httpStatus, reason: reason, valueType: Self.typeLabel(value)))
@@ -55,8 +46,6 @@ struct ChaoxingInboxPage {
         case false: throw ChaoxingInboxError.rejected
         case nil: throw failure(.invalidStatus, status)
         }
-        // The last populated page can still advertise lastPage=0. Only after a
-        // validated cursor does a bare success envelope terminate pagination.
         if page > 1, !seen.isEmpty, httpStatus == 200, root["notices"] == nil {
             rows = []
             next = nil
@@ -88,7 +77,6 @@ struct ChaoxingInboxPage {
         guard seen.insert(value).inserted else { throw failure(.repeatedCursor, cursor) }
         next = value
     }
-
     private static func flag(_ value: Any?) -> Bool? {
         switch ChaoxingInbox.string(value)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "1", "true": true

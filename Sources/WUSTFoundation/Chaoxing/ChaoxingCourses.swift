@@ -1,14 +1,11 @@
 import Foundation
 import SwiftSoup
-
 extension WUSTLoginClient {
     public func fetchChaoxingCourseTasks(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> ChaoxingCourseTasks {
         try await siteRead(.chaoxing, renew: renewSession) { try await $0.fetchChaoxingCourseTasks() }
     }
-
-    /// Validate restored cookies against the actual course endpoint before starting CAS.
     public func restoreChaoxingCourses() async throws -> Bool {
         sessions.courseDirectory = nil
         let transport = sessions.session
@@ -24,7 +21,6 @@ extension WUSTLoginClient {
             return false
         }
     }
-
     public func fetchChaoxingCourseTasks() async throws -> ChaoxingCourseTasks {
         let saved = sessions.courseDirectory
         sessions.courseDirectory = nil
@@ -37,7 +33,6 @@ extension WUSTLoginClient {
         }
     }
 }
-
 struct ChaoxingCourses {
     static let one = "https://mooc1.chaoxing.com"
     static let two = "https://mooc2-ans.chaoxing.com"
@@ -48,14 +43,12 @@ struct ChaoxingCourses {
     static let exam = one + "/mooc-ans/mooc2/exam/task"
     static let examList = one + "/exam-ans/mooc2/exam/task"
     let session: URLSession
-
     static func matches(_ url: URL, base: String) -> Bool {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
         parts.query = nil
         parts.fragment = nil
         return parts.string == base
     }
-
     private func read(_ url: URL, form: String? = nil) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -75,14 +68,11 @@ struct ChaoxingCourses {
         guard http.statusCode == 200 else { throw ChaoxingInboxError.unexpectedStatusCode(http.statusCode) }
         return (data, http)
     }
-
     static let directoryURL = URL(string: two + "/mooc2-ans/visit/courselistdata")!
-
     static func uid(in session: URLSession) -> String? {
         let cookies = session.configuration.httpCookieStorage?.cookies(for: directoryURL) ?? []
         return cookies.first { ["_uid", "UID"].contains($0.name) && !$0.value.isEmpty }?.value
     }
-
     func fetch(prepared: [ChaoxingCourse]? = nil) async throws -> ChaoxingCourseTasks {
         do {
             return try await load(prepared: prepared)
@@ -91,13 +81,11 @@ struct ChaoxingCourses {
             return try await load()
         }
     }
-
     func directory() async throws -> [ChaoxingCourse] {
         let form = "courseType=1&courseFolderId=0&query=&pageHeader=-1&single=0&superstarClass=0&isFirefly=0"
         let data = try await read(Self.directoryURL, form: form).0
         return try ChaoxingCourse.parse(String(decoding: data, as: UTF8.self))
     }
-
     private func load(prepared: [ChaoxingCourse]? = nil) async throws -> ChaoxingCourseTasks {
         let courses: [ChaoxingCourse]
         if let prepared { courses = prepared }
@@ -116,9 +104,6 @@ struct ChaoxingCourses {
             }
         }
     }
-
-    // Keep each class and source in its own slot. A retry replaces a partial
-    // snapshot instead of appending duplicate tasks or mixing same-named classes.
     static func collect(
         _ courses: [ChaoxingCourse],
         load: @escaping @Sendable (ChaoxingCourse, ChaoxingCourseTask.Icon) async throws -> (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?)
@@ -147,7 +132,6 @@ struct ChaoxingCourses {
                         }
                     }
                 }
-                // Limit independent lists. Each homework pager remains sequential.
                 for _ in 0..<3 {
                     guard let index = queue.next() else { break }
                     enqueue(index)
@@ -178,7 +162,6 @@ struct ChaoxingCourses {
         try Task.checkCancellation()
         return ChaoxingCourseTasks(rows.flatMap { $0 }, missing: lists.indices.compactMap { missing[$0] })
     }
-
     private static func shouldRetry(_ error: Error) -> Bool {
         switch error {
         case let error as URLError:
@@ -192,7 +175,6 @@ struct ChaoxingCourses {
             return (error as? CocoaError)?.code == .propertyListReadCorrupt
         }
     }
-
     private func homework(_ course: ChaoxingCourse) async throws -> (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?) {
         let (entry, response) = try await read(course.entry)
         guard let url = response.url else { throw ChaoxingCourseError.invalidLink }
@@ -222,10 +204,8 @@ struct ChaoxingCourses {
             let date = http.value(forHTTPHeaderField: "Date").flatMap(formatter.date(from:)) ?? Date()
             return try course.homework(String(decoding: data, as: UTF8.self), reference: date)
         }
-
         return try await Self.homeworkPages(list, loadPage: loadPage)
     }
-
     static func homeworkPages(
         _ list: URL, loadPage: (URL) async throws -> ChaoxingCourse.HomeworkPage
     ) async throws -> (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?) {
@@ -260,7 +240,6 @@ struct ChaoxingCourses {
         if let total = first.total, rows != total { return (tasks, .invalidPagination) }
         return (tasks, issue)
     }
-
     static func workURL(_ html: String, course: ChaoxingCourse) throws -> URL {
         let doc = try SwiftSoup.parse(html)
         func value(_ id: String) throws -> String {
@@ -280,7 +259,6 @@ struct ChaoxingCourses {
         return url
     }
 }
-
 private final class CourseRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,

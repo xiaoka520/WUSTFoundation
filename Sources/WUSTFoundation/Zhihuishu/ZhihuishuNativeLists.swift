@@ -1,5 +1,4 @@
 import Foundation
-
 struct ZHSNativeLists {
     enum Endpoint: Sendable {
         case shared, flipped, homework, exam
@@ -12,7 +11,6 @@ struct ZHSNativeLists {
             case .exam: URL(string: "https://taurusexam-api.zhihuishu.com/taurusExam/gateway/t/v1/student/getStudentFinalExam")!
             }
         }
-
         func request(encoded: String) -> URLRequest {
             let origin = directory ? "https://onlineweb.zhihuishu.com" : "https://onlineexamh5new.zhihuishu.com"
             var form = URLComponents()
@@ -35,10 +33,8 @@ struct ZHSNativeLists {
             return request
         }
     }
-
     typealias Load = @Sendable (Endpoint, [String: Int]) async throws -> Data
     let load: Load
-
     static func client(session: URLSession, encoder: ZHSListEncoder) -> Self {
         Self { endpoint, parameters in
             let encoded = try await encoder.encode(parameters, service: endpoint.directory ? .directory : .shared)
@@ -53,7 +49,6 @@ struct ZHSNativeLists {
             }
         }
     }
-
     private typealias Object = [String: Any]
     private func response(_ endpoint: Endpoint, _ parameters: [String: Int]) async throws -> Object {
         try Task.checkCancellation()
@@ -65,7 +60,6 @@ struct ZHSNativeLists {
         }
         return root
     }
-
     func directory(_ kind: ZhihuishuCourse.Kind) async throws -> [ZhihuishuCourse] {
         let shared = kind == .shared
         var courses: [ZhihuishuCourse] = []
@@ -93,7 +87,6 @@ struct ZHSNativeLists {
         }
         throw ZhihuishuListFailure.invalidTotal
     }
-
     func pending(_ course: ZhihuishuCourse, kind: ZhihuishuCourseTask.Kind) async throws -> [ZhihuishuCourseTask] {
         guard course.kind == .shared, let courseID = Int(course.courseID),
               let batch = course.recruitID.flatMap(Int.init) else { throw ZhihuishuListFailure.invalidCourse }
@@ -142,10 +135,7 @@ struct ZHSNativeLists {
         throw ZhihuishuListFailure.invalidTotal
     }
 }
-
 extension ZHSNativeLists.Endpoint {
-    /// A shared list can require its own CAS session even when isLogin succeeds.
-    /// Never forward the form to passport or follow arbitrary Location headers.
     func fetch(_ request: URLRequest,
                send: (URLRequest, Int) async throws -> (Data, HTTPURLResponse)) async throws -> Data {
         let limit = 4 * 1024 * 1024
@@ -154,7 +144,6 @@ extension ZHSNativeLists.Endpoint {
         guard !directory, request.url == url, request.httpMethod == "POST" else {
             throw ZhihuishuListFailure.http
         }
-
         func redirect(_ response: HTTPURLResponse) throws -> URL {
             guard response.statusCode == 302, let raw = response.value(forHTTPHeaderField: "Location"),
                   let target = URL(string: raw), target.scheme == "https", target.user == nil,
@@ -165,8 +154,6 @@ extension ZHSNativeLists.Endpoint {
         }
         func step(_ target: URL) async throws -> URL {
             try Task.checkCancellation()
-            // URLSession inserts "/" when requesting a host-only passport URL.
-            // Normalize before sending so the exact response URL check still applies.
             let destination = target.path.isEmpty ? target.appendingPathComponent("") : target
             let (_, reply) = try await send(ZhihuishuSchoolSession.request(destination), 64 * 1024)
             return try redirect(reply)
@@ -176,7 +163,6 @@ extension ZHSNativeLists.Endpoint {
             return parts.host == "passport.zhihuishu.com" && paths.contains(parts.percentEncodedPath)
                 && parts.queryItems == [URLQueryItem(name: "service", value: url.absoluteString)]
         }
-
         var target = try redirect(response)
         guard passport(target, paths: ["", "/", "/login"]) else { throw ZhihuishuListFailure.blockedPassport }
         if target.path != "/login" {
@@ -189,8 +175,6 @@ extension ZHSNativeLists.Endpoint {
               let ticket = items[0].value, !ticket.isEmpty else { throw ZhihuishuListFailure.blockedReturn }
         parts.query = nil
         guard parts.url == url, try await step(callback) == url else { throw ZhihuishuListFailure.blockedReturn }
-
-        // This read-only POST is replayed once, after the service sets its cookie.
         try Task.checkCancellation()
         let (result, final) = try await send(request, limit)
         guard final.statusCode == 200 else { throw ZhihuishuListFailure.http }

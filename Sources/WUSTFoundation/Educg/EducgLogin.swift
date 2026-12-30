@@ -1,10 +1,8 @@
 import CommonCrypto
 import Foundation
 import SwiftSoup
-
 public enum EducgLoginError: Error, LocalizedError, Sendable {
     case incomplete, expired, rejected, encryptionFailed
-
     public var errorDescription: String? {
         switch self {
         case .incomplete: "请填写希冀账号、密码和验证码。"
@@ -14,22 +12,16 @@ public enum EducgLoginError: Error, LocalizedError, Sendable {
         }
     }
 }
-
-/// Each challenge owns an isolated session and may be submitted only once.
 public actor EducgLogin {
-    /// Empty only for the known student form served without an image challenge.
     public nonisolated let captchaImage: Data
     public nonisolated var requiresCaptcha: Bool { !captchaImage.isEmpty }
     private let client: EducgClient
     private var form: EducgLoginForm?
-
     private init(client: EducgClient, form: EducgLoginForm, image: Data) {
         self.client = client
         self.form = form
         captchaImage = image
     }
-
-    /// Call again to refresh the image. Never reuse a different challenge's code.
     public static func prepare(account: String) async throws -> EducgLogin {
         let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !account.isEmpty else { throw EducgLoginError.incomplete }
@@ -49,7 +41,6 @@ public actor EducgLogin {
         else { throw EducgError.requestFailed }
         return EducgLogin(client: client, form: form, image: image)
     }
-
     public func login(password: String, captchaCode: String) async throws -> EducgClient {
         let code = captchaCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !password.isEmpty, !requiresCaptcha || !code.isEmpty else { throw EducgLoginError.incomplete }
@@ -71,12 +62,10 @@ public actor EducgLogin {
         return client
     }
 }
-
 struct EducgLoginForm: Sendable {
     let requiresCaptcha: Bool
     private let ticket: String
     private let key: [UInt8]
-
     init(html: String) throws {
         let doc = try SwiftSoup.parse(html)
         let forms = try doc.select("form[name=loginForm]")
@@ -86,8 +75,6 @@ struct EducgLoginForm: Sendable {
               try form.select("input[name=stid]").count == 1,
               try form.select("input[name=pwd]").count == 1
         else { throw EducgError.invalidPage }
-
-        // Only accept the two known forms. A partial challenge is never a plain form.
         if try form.select("input[name=captchaCode]").count == 1,
            try form.select("img[src=/cgjiaoyan]").count == 1 {
             requiresCaptcha = true
@@ -117,10 +104,8 @@ struct EducgLoginForm: Sendable {
             return byte
         }
     }
-
     func request(account: String, password: String, code: String) throws -> URLRequest {
         guard !requiresCaptcha || !code.isEmpty else { throw EducgLoginError.incomplete }
-        // Match the official loginencodev2.js form submission.
         let input = Data(password.utf8)
         var output = Data(count: input.count + kCCBlockSizeAES128)
         var count = 0

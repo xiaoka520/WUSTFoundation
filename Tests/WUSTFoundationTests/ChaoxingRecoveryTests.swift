@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 @testable import WUSTFoundation
-
 struct ChaoxingRecoveryTests {
     private actor Requests {
         var calls: [String: Int] = [:]
@@ -10,7 +9,6 @@ struct ChaoxingRecoveryTests {
             return calls[key]!
         }
     }
-
     @Test func boundsConcurrentListsAndPreservesTieOrder() async throws {
         actor Probe {
             var active = 0
@@ -34,7 +32,6 @@ struct ChaoxingRecoveryTests {
         #expect(result.exams.map(\.courseName) == courses.map(\.name))
         #expect(result.assignments.map(\.courseName) == courses.flatMap { [$0.name, $0.name] })
     }
-
     @Test func recoversElevenMissingListsWithoutReloadingAI() async throws {
         let url = URL(string: ChaoxingCourses.middle)!
         let courses = (0..<7).map { ChaoxingCourse(name: "课", course: "1", clazz: String($0), cpi: "3", entry: url) }
@@ -54,7 +51,6 @@ struct ChaoxingRecoveryTests {
         #expect(result.missingLists.isEmpty)
         #expect(result.assignments.count == 19)
     }
-
     @Test func retriesOnlyFailedListsAndKeepsPartialRows() async throws {
         let url = URL(string: ChaoxingCourses.middle)!
         let courses = (1...2).map { ChaoxingCourse(name: "英语", course: "1", clazz: String($0), cpi: "3", entry: url) }

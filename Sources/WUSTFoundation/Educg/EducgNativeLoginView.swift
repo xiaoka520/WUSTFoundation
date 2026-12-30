@@ -5,8 +5,6 @@ import AppKit
 #else
 import UIKit
 #endif
-
-/// Independent Educg credentials. The caller owns presentation and secure session storage.
 @MainActor
 public struct EducgNativeLoginView: View {
     @State private var account: String
@@ -21,18 +19,15 @@ public struct EducgNativeLoginView: View {
     @State private var message = ""
     @State private var operation: Task<Void, Never>?
     private let onSignedIn: @MainActor (EducgClient) -> Void
-
     public init(onSignedIn: @escaping @MainActor (EducgClient) -> Void) {
         self.init(snapshot: nil, onSignedIn: onSignedIn)
     }
-
     public init(snapshot: EducgSessionSnapshot?, onSignedIn: @escaping @MainActor (EducgClient) -> Void) {
         self.snapshot = snapshot
         _account = State(initialValue: snapshot?.account ?? "")
         _restoring = State(initialValue: snapshot != nil)
         self.onSignedIn = onSignedIn
     }
-
     public var body: some View {
         if restoring, let snapshot {
             VStack(spacing: 16) {
@@ -62,7 +57,6 @@ public struct EducgNativeLoginView: View {
             loginForm
         }
     }
-
     private var loginForm: some View {
         Form {
             Section("希冀独立账号") {
@@ -101,14 +95,12 @@ public struct EducgNativeLoginView: View {
             resetChallenge()
         }
     }
-
     private func resetChallenge() {
         challenge = nil
         image = nil
         code = ""
         message = ""
     }
-
     private func run(submit: Bool) {
         guard operation == nil else { return }
         operation = Task { @MainActor in
@@ -143,7 +135,6 @@ public struct EducgNativeLoginView: View {
                         message = "已自动填入识别结果，请核对后登录。"
                     } catch {
                         try Task.checkCancellation()
-                        // Keep this challenge and its original image for manual entry.
                         message = "未能可靠识别，请输入图片中的字符，或换一张。"
                     }
                 }

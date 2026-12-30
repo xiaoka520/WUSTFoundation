@@ -2,7 +2,6 @@ import Foundation
 import SwiftSoup
 import Testing
 @testable import WUSTFoundation
-
 struct EducgTests {
     @Test func homeCards() throws {
         let doc = try SwiftSoup.parse("""
@@ -48,7 +47,6 @@ struct EducgTests {
         #expect(tasks.map(\.title) == ["练习", "实验报告"])
         #expect(tasks.last?.id == "assignment-123")
     }
-
     @Test func failedPanelCannotPublishAPartialList() async throws {
         let doc = try SwiftSoup.parse("""
         <div id="activeAssignsDIV"></div><div id="activeEXPsDIV"></div>
@@ -64,7 +62,6 @@ struct EducgTests {
             }
         }
     }
-
     @Test func unexpectedPanelURLIsRejected() throws {
         let doc = try SwiftSoup.parse("""
         <div id="activeAssignsDIV"></div>
@@ -72,7 +69,6 @@ struct EducgTests {
         """)
         #expect(throws: EducgError.self) { try EducgHome.paths(in: doc) }
     }
-
     @Test func independentLoginForm() throws {
         let form = try EducgLoginForm(html: """
         <script>window.CG_LOGIN_KEY = "000102030405060708090a0b0c0d0e0f";
@@ -87,7 +83,6 @@ struct EducgTests {
         let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
         #expect(body == "IndexStyle=1&stid=demo%261&pwd=JDmIhdwYnsNGLyvFWZwxUw%3D%3D&captchaCode=AbC&loginTicket=a%2Bb%3D")
     }
-
     @Test func studentFormAdaptsToTheChallengeIssuedByTheServer() throws {
         let html = """
         <script>window.CG_LOGIN_KEY = "000102030405060708090a0b0c0d0e0f";

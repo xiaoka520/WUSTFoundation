@@ -1,10 +1,8 @@
 import Foundation
 import Testing
 @testable import WUSTFoundation
-
 struct ZhihuishuNativeListTests {
     private let course = ZhihuishuCourse(kind: .shared, name: "Course", courseID: "8", recruitID: "42")
-
     @Test func parameterBootstrapIsIsolatedAndRandomized() throws {
         for service in [ZHSListEncoder.Service.directory, .shared] {
             let first = try ZHSListEncoder.request(service)
@@ -23,7 +21,6 @@ struct ZhihuishuNativeListTests {
             #expect(Data(base64Encoded: value)?.count == 128)
         }
     }
-
     @Test func invalidBootstrapBlocksAreRejected() throws {
         for count in [0, 127, 128, 129] {
             let value = Data(repeating: 0, count: count).base64EncodedString()
@@ -33,7 +30,6 @@ struct ZhihuishuNativeListTests {
             }
         }
     }
-
     @Test func nativeEncoderMatchesIndependentAESFixture() throws {
         let parameters = ["status": 0, "pageSize": 5, "pageNo": 1]
         let encoded = try ZHSListEncoder.seal(parameters, key: Data("0123456789abcdef".utf8))
@@ -42,7 +38,6 @@ struct ZhihuishuNativeListTests {
             try ZHSListEncoder.seal(parameters, key: Data())
         }
     }
-
     @Test func requestEnvelopesKeepPlusSignsAndOnlyDirectoriesHaveDates() throws {
         for endpoint in [ZHSNativeLists.Endpoint.shared, .flipped, .homework, .exam] {
             let request = endpoint.request(encoded: "a+b/==")
@@ -55,7 +50,6 @@ struct ZhihuishuNativeListTests {
             #expect((url.query == nil) == (request.httpBody != nil))
         }
     }
-
     @Test func nativeDirectoriesPreserveDistinctBatches() async throws {
         let api = ZHSNativeLists { endpoint, params in
             #expect(params["pageSize"] == 5)
@@ -71,7 +65,6 @@ struct ZhihuishuNativeListTests {
         #expect(rows.map(\.recruitID) == ["42", "43"])
         #expect(try await api.directory(.flipped).first?.courseID == "7")
     }
-
     @Test func sharedPendingUsesCursorAndPreservesExamDuration() async throws {
         let api = ZHSNativeLists { endpoint, params in
             #expect(params["flag"] == 1 && params["courseId"] == 8 && params["recruitId"] == 42)
@@ -90,7 +83,6 @@ struct ZhihuishuNativeListTests {
         #expect(assignments.map(\.title) == ["A", "B"])
         #expect(try await api.pending(course, kind: .exam).first?.durationMinutes == 90)
     }
-
     @Test func emptyShapesAreExplicitAndRejectionsNeverMeanEmpty() async throws {
         let api = ZHSNativeLists { endpoint, _ in
             Data((endpoint == .homework ? #"{"status":"200","rt":{"next":-1}}"# : #"{"status":"200","rt":{}}"#).utf8)
@@ -106,7 +98,6 @@ struct ZhihuishuNativeListTests {
             try await broken.pending(course, kind: .assignment)
         }
     }
-
     @Test func repeatedCursorsAndWrongEnrollmentsAreRejected() async throws {
         let repeated = ZHSNativeLists { _, _ in
             Data(#"{"status":200,"rt":{"next":0,"studentHomeworkList":[{"id":1,"examName":"A"}]}}"#.utf8)
@@ -122,7 +113,6 @@ struct ZhihuishuNativeListTests {
         }
     }
 }
-
 extension ZhihuishuNativeListTests {
     @Test(arguments: [ZHSNativeLists.Endpoint.homework, .exam])
     func onlyTheOriginalSharedListReceivesTheReplayedForm(_ endpoint: ZHSNativeLists.Endpoint) async throws {
@@ -144,7 +134,6 @@ extension ZhihuishuNativeListTests {
         #expect(calls.dropFirst().dropLast().allSatisfy { $0.httpBody == nil })
         #expect(calls.last == request)
     }
-
     @Test func untrustedSharedServiceNeverReceivesRequests() async throws {
         let endpoint = ZHSNativeLists.Endpoint.homework
         let request = endpoint.request(encoded: "test")
@@ -162,7 +151,6 @@ extension ZhihuishuNativeListTests {
             #expect(calls == 1)
         }
     }
-
     @Test func callbackMustMatchAndTheSecondRedirectStops() async throws {
         let endpoint = ZHSNativeLists.Endpoint.exam
         let request = endpoint.request(encoded: "test")

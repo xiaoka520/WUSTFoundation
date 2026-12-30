@@ -1,5 +1,4 @@
 import Foundation
-
 public enum ChaoxingInboxError: Error, Equatable, LocalizedError {
     case loginForm
     case authenticationRequired
@@ -7,7 +6,6 @@ public enum ChaoxingInboxError: Error, Equatable, LocalizedError {
     case invalidResponse
     case response(ChaoxingInboxResponseIssue)
     case rejected
-
     public var errorDescription: String? {
         switch self {
         case .loginForm: return "超星返回了登录页面，请重新登录。"
@@ -33,45 +31,33 @@ public enum ChaoxingInboxError: Error, Equatable, LocalizedError {
         }
     }
 }
-
-/// Only results with a nil incompleteReason may replace a complete cached inbox.
 public struct ChaoxingAssignmentResult: Sendable, Equatable {
     public let notices: [ChaoxingAssignmentNotice]
     public let incompleteReason: ChaoxingInboxResponseIssue?
 }
-
 extension WUSTLoginClient {
-    /// Follow only the WUST SSO entry. A login form triggers normal site renewal.
     public func prepareChaoxingSession() async throws {
         try await withSiteSession { session in
             _ = try await ChaoxingInbox().send(URLRequest(url: ChaoxingInbox.entry), using: session)
         }
     }
-
     public func fetchChaoxingAssignmentNotices(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> [ChaoxingAssignmentNotice] {
         try await siteRead(.chaoxing, renew: renewSession) { try await $0.fetchChaoxingAssignmentNotices() }
     }
-
-    /// Reads only the inbox list. Unknown deadlines are retained.
     public func fetchChaoxingAssignmentNotices() async throws -> [ChaoxingAssignmentNotice] {
         let result = try await fetchChaoxingAssignmentResult()
         if let issue = result.incompleteReason { throw ChaoxingInboxError.response(issue) }
         return result.notices
     }
-
-    /// Returns validated pages and flags ambiguous continuations that lack a notices container.
     public func fetchChaoxingAssignmentResult() async throws -> ChaoxingAssignmentResult {
         try await withSiteSession { session in
             try await ChaoxingInbox().fetch(using: session)
         }
     }
 }
-
 struct ChaoxingInbox {
-    // One inventory for CONNECT, HTTPS navigation, CAS landing and Cookie scope.
-    // Query parameters vary per login and are never stored as part of a route.
     private enum Route: String, CaseIterable {
         case entry = "https://fysso.chaoxing.com/cassso/whkjdx"
         case fanyaSSO = "https://whkjdx1.fanya.chaoxing.com/sso/logindsso"
@@ -80,9 +66,7 @@ struct ChaoxingInbox {
         case cookieBridge = "https://mh.chaoxing.com/cookie/cname"
         case home = "https://whkjdx.fanya.chaoxing.com/"
         case list = "https://notice.chaoxing.com/pc/notice/getNoticeList"
-
         var url: URL { URL(string: rawValue)! }
-
         static func match(_ url: URL) -> Route? {
             guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
                   parts.scheme == "https", (parts.port ?? 443) == 443,
@@ -91,40 +75,32 @@ struct ChaoxingInbox {
             return Route(rawValue: "https://\(host)\(path)")
         }
     }
-
     static let hosts = Set(Route.allCases.compactMap { $0.url.host })
     static let entry = Route.entry.url
     static let list = Route.list.url
-
     static func isSSOLanding(_ url: URL) -> Bool {
         switch Route.match(url) {
         case .entry, .fanyaSSO, .fanyaAuth, .cookieBridge, .home: true
         case .passport, .list, nil: false
         }
     }
-
     static func permitsRedirect(to url: URL) -> Bool {
         if url.host == "auth.wust.edu.cn" {
             return url.scheme == "https" && (url.port ?? 443) == 443 && url.user == nil && url.password == nil
         }
         return Route.match(url) != nil
     }
-
     static func copySessionCookies(from source: HTTPCookieStorage, to target: HTTPCookieStorage) {
         for route in Route.allCases {
             for cookie in source.cookies(for: route.url) ?? [] {
-                // Keep the original domain, path and secure flags. Host-only bridge
-                // cookies must never be promoted to shared inbox cookies.
                 target.setCookie(cookie)
             }
         }
     }
-
     static func string(_ value: Any?) -> String? {
         if let value = value as? String { return value.isEmpty ? nil : value }
         return (value as? NSNumber)?.stringValue
     }
-
     func fetch(using session: URLSession) async throws -> ChaoxingAssignmentResult {
         var cursor = ""
         var cursors = Set<String>()
@@ -160,7 +136,6 @@ struct ChaoxingInbox {
         return ChaoxingAssignmentResult(notices: results.filter { !$0.isExpired(at: now) }.sortedByDeadlineAndTitle(),
                                         incompleteReason: incompleteReason)
     }
-
     private func requestPage(_ cursor: String, using session: URLSession) async throws -> (data: Data, status: Int) {
         var request = URLRequest(url: Self.list, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "POST"
@@ -170,7 +145,6 @@ struct ChaoxingInbox {
         request.httpBody = Data("type=0&notice_type=0&lastValue=\(value)&sort=0&folderUUID=&kw=&startTime=&endTime=&gKw=&gName=&year=&tag=&fidsCode=&filterSenderPuids=&filterTags=".utf8)
         return try await send(request, using: session)
     }
-
     func send(_ request: URLRequest, using session: URLSession) async throws -> (data: Data, status: Int) {
         let (data, response) = try await session.data(for: request, delegate: InboxRedirects())
         guard let http = response as? HTTPURLResponse, let url = http.url else {
@@ -189,7 +163,6 @@ struct ChaoxingInbox {
         return (data, http.statusCode)
     }
 }
-
 private final class InboxRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,

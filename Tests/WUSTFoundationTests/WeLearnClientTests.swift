@@ -1,7 +1,6 @@
 import Foundation
 import Testing
 @testable import WUSTFoundation
-
 struct WeLearnClientTests {
     @Test(arguments: ["", "example@example.invalid"])
     func restoreRoundTrip(account: String) async throws {
@@ -20,7 +19,6 @@ struct WeLearnClientTests {
         try await client.clearSession()
         await #expect(throws: WeLearnLoginError.invalidStep) { _ = try await client.sessionSnapshot() }
     }
-
     @Test func restoreRejectsInvalidCookiesAndDistinguishesFailures() async throws {
         func snapshot(_ domain: String, expires: Date? = nil) throws -> WeLearnSessionSnapshot {
             var props: [HTTPCookiePropertyKey: Any] = [.name: "fixture", .value: "1", .domain: domain, .path: "/"]
@@ -37,7 +35,6 @@ struct WeLearnClientTests {
             _ = try await WeLearnClient.restoreSession(valid, protocols: [OfflineFixture.self])
         }
     }
-
     @Test func appleCallbackIsBoundToOneSession() async throws {
         let client = WeLearnClient(appleProtocols: [WeLearnFixture.self])
         let start = try await client.beginApple()
@@ -56,7 +53,6 @@ struct WeLearnClientTests {
         #expect(Set(snapshot.cookies.map(\.domain)) == ["sso.sflep.com", ".sflep.com"])
         await #expect(throws: WeLearnLoginError.invalidStep) { try await client.completeApple(callback) }
     }
-
     @Test func renewOnRestoreAndDuringTaskFetch() async throws {
         let cookie = try #require(HTTPCookie(properties: [
             .name: "fixture", .value: "sample", .domain: "sso.sflep.com", .path: "/idsvr"
@@ -67,17 +63,14 @@ struct WeLearnClientTests {
         let client = try #require(restored)
         #expect(try await client.pendingTasks().isEmpty)
         #expect(try await client.sessionSnapshot().cookies.contains(saved))
-        // The next prelogin ends on the interactive sign-in page.
         #expect(try await WeLearnClient.restoreSession(snapshot, protocols: [RenewalFixture.self]) == nil)
     }
-
     @Test func onlyUnfinishedTasks() async throws {
         let client = WeLearnClient(appleProtocols: [WeLearnFixture.self])
         let tasks = try await client.pendingTasks()
         #expect(tasks.map(\.id) == ["11:123", "13:123"])
         #expect(tasks.first?.deadline == ISO8601DateFormatter().date(from: "2026-12-24T02:56:00Z"))
     }
-
     @Test func encodingAndRedirectScope() {
         let result = WeLearnClient.encode("päss+字", milliseconds: 1_700_000_000_001)
         #expect(result.timestamp == 1_700_000_000_006)
@@ -87,14 +80,12 @@ struct WeLearnClientTests {
             #expect(!WeLearnClient.allowed(URL(string: url)!))
         }
     }
-
     @Test func rejectsMismatchedCallback() async throws {
         let client = try WeLearnClient(account: "other@example.invalid", protocols: [WeLearnFixture.self])
         await #expect(throws: WeLearnLoginError.invalidResponse) {
             try await client.login(password: "sample")
         }
     }
-
     @Test func verificationSteps() async throws {
         let client = try WeLearnClient(account: "example@example.invalid", protocols: [WeLearnFixture.self])
         await #expect(throws: WeLearnLoginError.invalidStep) { try await client.sendSMS() }
@@ -107,12 +98,10 @@ struct WeLearnClientTests {
         await #expect(throws: WeLearnLoginError.invalidStep) { try await client.verifySMS(code: "123456") }
     }
 }
-
 private final class WeLearnFixture: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
-
     override func startLoading() {
         let target = "/connect/authorize/callback?client_id=welearn_web&redirect_uri=https%3A%2F%2Fwelearn.sflep.com%2Fsignin-sflep&state=fixture"
         var url = request.url!
@@ -173,7 +162,6 @@ private final class WeLearnFixture: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
-
 private final class ExpiredFixture: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -185,7 +173,6 @@ private final class ExpiredFixture: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
-
 private final class OfflineFixture: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -194,15 +181,12 @@ private final class OfflineFixture: URLProtocol {
         client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
     }
 }
-
-/// One sequential test owns this script. Each request must match the next step.
 private final class RenewalFixture: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var step = 0
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
-
     override func startLoading() {
         let index = Self.lock.withLock { Self.step += 1; return Self.step }
         var url = request.url!

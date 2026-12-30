@@ -1,8 +1,6 @@
 import Foundation
-
 public enum PTAError: LocalizedError, Sendable {
     case invalidAccount, loginRequired, loginRejected, captchaRequired, mfaRequired, requestFailed, invalidResponse
-
     public var errorDescription: String? {
         switch self {
         case .invalidAccount: "请输入 PTA 邮箱或手机号和密码。"
@@ -15,16 +13,12 @@ public enum PTAError: LocalizedError, Sendable {
         }
     }
 }
-
-/// Contains sensitive session data. Keep in the host's per-account Keychain.
 public struct PTASessionSnapshot: Codable, Sendable {
     public let account: String?
     fileprivate let cookies: [Cookie]
-
     fileprivate struct Cookie: Codable, Sendable {
         let domain, name, value, path: String
         let expires: Date?
-
         init?(_ cookie: HTTPCookie) {
             guard Self.domains.contains(cookie.domain) else { return nil }
             domain = cookie.domain
@@ -33,9 +27,7 @@ public struct PTASessionSnapshot: Codable, Sendable {
             path = cookie.path
             expires = cookie.expiresDate
         }
-
         static let domains = ["pintia.cn", ".pintia.cn", "passport.pintia.cn", ".passport.pintia.cn"]
-
         var restored: HTTPCookie? {
             guard Self.domains.contains(domain), expires.map({ $0 > Date() }) ?? true else { return nil }
             var properties: [HTTPCookiePropertyKey: Any] = [
@@ -46,7 +38,6 @@ public struct PTASessionSnapshot: Codable, Sendable {
         }
     }
 }
-
 private final class PTARedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -54,12 +45,10 @@ private final class PTARedirects: NSObject, URLSessionTaskDelegate {
         completionHandler(nil)
     }
 }
-
 public final class PTAClient: Sendable {
     static let school = "武汉科技大学"
     private let session: URLSession
     public let account: String?
-
     init(account: String?, cookies: [HTTPCookie] = []) {
         self.account = account
         let config = URLSessionConfiguration.ephemeral
@@ -72,14 +61,11 @@ public final class PTAClient: Sendable {
         }
         session = URLSession(configuration: config, delegate: PTARedirects(), delegateQueue: nil)
     }
-
     deinit { session.invalidateAndCancel() }
-
     public func sessionSnapshot() -> PTASessionSnapshot {
         let cookies = session.configuration.httpCookieStorage?.cookies ?? []
         return PTASessionSnapshot(account: account, cookies: cookies.compactMap(PTASessionSnapshot.Cookie.init))
     }
-
     public static func restoreSession(_ snapshot: PTASessionSnapshot) async throws -> PTAClient? {
         let cookies = snapshot.cookies.compactMap(\.restored)
         guard !cookies.isEmpty else { return nil }
@@ -89,14 +75,12 @@ public final class PTAClient: Sendable {
             return client
         } catch PTAError.loginRequired { return nil }
     }
-
     struct Login: Encodable {
         let email, phone: String?
         let password: String
         let rememberMe: Bool
         var ticket: String?
         var randStr: String?
-
         init(account: String, password: String, rememberMe: Bool) throws {
             guard !password.isEmpty else { throw PTAError.invalidAccount }
             self.password = password
@@ -113,18 +97,14 @@ public final class PTAClient: Sendable {
             }
         }
     }
-
-    /// Automatic CAPTCHA is experimental and opt-in; a verified SDK ticket is required before retrying.
     public static func login(account: String, password: String, rememberMe: Bool = true,
                              automaticallyVerifyCaptcha: Bool = false) async throws -> PTAClient {
         struct Reply: Decodable { let requireMfa: Bool? }
         let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
         var body = try Login(account: account, password: password, rememberMe: rememberMe)
         let client = PTAClient(account: account)
-        // Match the web login sequence. Keep any cookies from the anonymous
-        // current-user request in the same ephemeral session as the login.
         do { try await client.validateSession() }
-        catch PTAError.loginRequired { /* Expected before authentication. */ }
+        catch PTAError.loginRequired {}
         try Task.checkCancellation()
         let loginURL = URL(string: "https://passport.pintia.cn/api/users/sessions")!
         let reply: Reply
@@ -139,7 +119,6 @@ public final class PTAClient: Sendable {
             body.ticket = result.ticket
             body.randStr = result.randStr
             try Task.checkCancellation()
-            // One verification and one retry in the original HTTP session. No retry loop.
             reply = try await client.request(loginURL, login: body)
             #else
             throw PTAError.captchaRequired
@@ -149,7 +128,6 @@ public final class PTAClient: Sendable {
         try await client.validateSession()
         return client
     }
-
     public func validateSession() async throws {
         struct Current: Decodable {
             struct User: Decodable { let id: String }
@@ -161,8 +139,6 @@ public final class PTAClient: Sendable {
         guard current.phoneLogin == false, current.emailLogin == false else { throw PTAError.invalidResponse }
         throw PTAError.loginRequired
     }
-
-    /// Separate, opt-in lookup. Fetching tasks never requests the student's name or number.
     public func fetchBoundStudents() async throws -> [PTAStudent] {
         struct Bindings: Decodable {
             struct Binding: Decodable {
@@ -179,7 +155,6 @@ public final class PTAClient: Sendable {
             return PTAStudent(studentNumber: number, name: name)
         }
     }
-
     public func fetchCourseTasks(includeClosed: Bool = false) async throws -> [PTATask] {
         var page = 0
         var total: Int?
@@ -213,7 +188,6 @@ public final class PTAClient: Sendable {
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
     }
-
     private func request<T: Decodable>(_ url: URL, login: Login? = nil) async throws -> T {
         var req = URLRequest(url: url)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -239,7 +213,6 @@ public final class PTAClient: Sendable {
         do { return try decoder.decode(T.self, from: data) }
         catch { throw PTAError.invalidResponse }
     }
-
     private struct Failure: Decodable {
         struct Detail: Decodable { let code: String }
         let error: Detail

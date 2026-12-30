@@ -1,5 +1,4 @@
 import Foundation
-
 public enum ZhihuishuListFailure: String, Error, Equatable, Sendable, LocalizedError {
     case http
     case rejected
@@ -25,7 +24,6 @@ public enum ZhihuishuListFailure: String, Error, Equatable, Sendable, LocalizedE
     case invalidTotal
     case timedOut
     case unavailable
-
     public var errorDescription: String? {
         switch self {
         case .http: "智慧树列表请求未成功。"
@@ -55,7 +53,6 @@ public enum ZhihuishuListFailure: String, Error, Equatable, Sendable, LocalizedE
         }
     }
 }
-
 public struct ZhihuishuCourse: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable { case shared, flipped }
     public let kind: Kind
@@ -63,7 +60,6 @@ public struct ZhihuishuCourse: Codable, Hashable, Sendable {
     public let courseID: String
     public let recruitID: String?
 }
-
 public struct ZhihuishuCourseTask: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable { case assignment, exam }
     public let id: String
@@ -74,12 +70,10 @@ public struct ZhihuishuCourseTask: Codable, Equatable, Sendable, Identifiable {
     public let deadline: Date?
     public let durationMinutes: Int?
     public let allowsLateSubmission: Bool
-
     public func isExpired(at date: Date = Date()) -> Bool {
         !allowsLateSubmission && (deadline.map { $0 <= date } ?? false)
     }
 }
-
 public struct ZhihuishuCourseTasks: Equatable, Sendable {
     public enum MissingList: Equatable, Sendable {
         case directory(ZhihuishuCourse.Kind)
@@ -96,11 +90,9 @@ public struct ZhihuishuCourseTasks: Equatable, Sendable {
     public var missingLists: [MissingList] { issues.map(\.list) }
     public var isComplete: Bool { issues.isEmpty }
 }
-
 public enum ZhihuishuCourseError: Error, Equatable, Sendable, LocalizedError {
     case directoryUnavailable, invalidList, timedOut
     case directoriesFailed(shared: ZhihuishuListFailure, flipped: ZhihuishuListFailure)
-
     public var errorDescription: String? {
         switch self {
         case .directoriesFailed(let shared, let flipped):
@@ -111,19 +103,15 @@ public enum ZhihuishuCourseError: Error, Equatable, Sendable, LocalizedError {
         }
     }
 }
-
-// Shared field normalization for the native directory and task endpoints.
 struct ZHSListPage: Decodable, Sendable {
     static func string(_ value: Any?) -> String? {
         if let string = value as? String { return string }
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         return number.stringValue
     }
-
     struct Row: Decodable, Sendable {
         let id, name, course, recruit, start, end: String?
         let status, duration, closed, ended, late: Int?
-
         func directoryEntry(_ kind: ZhihuishuCourse.Kind) throws -> ZhihuishuCourse {
             guard let course, !course.isEmpty, course.utf8.allSatisfy({ (48...57).contains($0) }),
                   let name, !name.isEmpty else { throw ZhihuishuListFailure.invalidCourse }
@@ -134,7 +122,6 @@ struct ZHSListPage: Decodable, Sendable {
             }
             return ZhihuishuCourse(kind: kind, name: name, courseID: course, recruitID: kind == .shared ? recruit : nil)
         }
-
         func task(in source: ZhihuishuCourse, kind: ZhihuishuCourseTask.Kind) throws -> ZhihuishuCourseTask? {
             guard let id, !id.isEmpty, let name, !name.isEmpty else { throw ZhihuishuListFailure.invalidTask }
             guard course == nil || course == source.courseID else { throw ZhihuishuListFailure.courseMismatch }
@@ -142,14 +129,12 @@ struct ZHSListPage: Decodable, Sendable {
                 guard let status, (1...5).contains(status) else { throw ZhihuishuListFailure.invalidStatus }
                 guard status <= 2, closed != 1, kind != .exam || ended != 3 else { return nil }
             }
-            // Shared records are read only from the official 未提交 tab.
             let key = [source.kind.rawValue, source.courseID, source.recruitID ?? "", kind.rawValue, id]
             return try ZhihuishuCourseTask(id: key.joined(separator: ":"), course: source, kind: kind, title: name,
                 startsAt: Self.date(start), deadline: Self.date(end),
                 durationMinutes: kind == .exam ? duration.flatMap { $0 > 0 ? $0 : nil } : nil,
                 allowsLateSubmission: source.kind == .flipped && kind == .assignment && late == 1)
         }
-
         static func date(_ value: String?) throws -> Date? {
             guard let value, !value.isEmpty, value != "0" else { return nil }
             if let milliseconds = Int64(value), milliseconds > 0 {
@@ -163,17 +148,14 @@ struct ZHSListPage: Decodable, Sendable {
             return date
         }
     }
-
     let rows: [Row]
     let total: Int?
     let next: Int?
 }
-
 struct ZHSTaskCollection {
     var courses: [ZhihuishuCourse] = []
     var tasks: [ZhihuishuCourseTask] = []
     var issues: [ZhihuishuCourseTasks.ListIssue] = []
-
     mutating func record(_ list: ZhihuishuCourseTasks.MissingList, _ error: Error) {
         let reason: ZhihuishuListFailure = switch error {
         case let failure as ZhihuishuListFailure: failure
@@ -183,7 +165,6 @@ struct ZHSTaskCollection {
         }
         issues.append(.init(list: list, reason: reason))
     }
-
     func result(now: Date = Date()) throws -> ZhihuishuCourseTasks {
         if courses.isEmpty,
            let shared = issues.first(where: { $0.list == .directory(.shared) }),

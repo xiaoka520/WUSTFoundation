@@ -1,10 +1,7 @@
 import Foundation
 import SwiftSoup
-
-/// A task advertised on the current student's homepage. No submission status is inferred.
 public struct EducgTask: Identifiable, Codable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable { case assignment, exam, experiment, other }
-
     public let id: String
     public let kind: Kind
     public let category: String
@@ -12,10 +9,7 @@ public struct EducgTask: Identifiable, Codable, Hashable, Sendable {
     public let startTime: Date
     public let deadline: Date
 }
-
 enum EducgHome {
-    // Only follow known read-only panel routes. Never execute script or request
-    // arbitrary URLs found in a course page, assignment link or announcement.
     private static let panels = [
         "activeAssignsDIV": "assignment/mainActiveAssigns.jsp",
         "activeGraphLearnDIV": "assignment/mainActiveAILearn.jsp",
@@ -25,7 +19,6 @@ enum EducgHome {
         "activeMOOCsDIV": "MOOC/mainActiveMOOCs.jsp",
         "activeContestsDIV": "pages/contest/mainActiveContests.jsp"
     ]
-
     static func paths(in doc: Document) throws -> [String] {
         let load = try NSRegularExpression(
             pattern: ##"\$\s*\(\s*["']#(\w+)["']\s*\)\s*\.load\s*\(\s*["']/?([^"']+)["']"##
@@ -42,13 +35,11 @@ enum EducgHome {
         }
         return paths
     }
-
     static func tasks(in doc: Document, now: Date,
                       fetch: @escaping @Sendable (String, Date) async throws -> [EducgTask]) async throws -> [EducgTask] {
         let routes = try paths(in: doc)
         let inline = try parse(doc, now: now)
         guard !routes.isEmpty else { return inline }
-        // Keep declaration order deterministic even when two panels contain the same task.
         let batches = try await withThrowingTaskGroup(of: (Int, [EducgTask]).self) { group in
             for (index, path) in routes.enumerated() {
                 group.addTask {
@@ -67,7 +58,6 @@ enum EducgHome {
         }
         return sorted(result)
     }
-
     static func parse(_ doc: Document, now: Date) throws -> [EducgTask] {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -134,7 +124,6 @@ enum EducgHome {
         }
         return sorted(result)
     }
-
     private static func sorted(_ result: [String: EducgTask]) -> [EducgTask] {
         result.values.sorted {
             if $0.deadline != $1.deadline { return $0.deadline < $1.deadline }
