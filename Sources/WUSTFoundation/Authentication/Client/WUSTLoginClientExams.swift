@@ -1,6 +1,7 @@
 import Foundation
 
 extension WUSTLoginClient {
+    /// 读取当前可选的考试查询条件。
     public func fetchExamQueryOptions() async throws -> ExamQueryOptions {
         do { return try await fetchExamQueryOptionsCore() }
         catch { throw WUSTOperation.exam.outward(error) }
@@ -22,6 +23,7 @@ extension WUSTLoginClient {
         return options
     }
 
+    /// 查询考试安排。查询成功但无记录时保留空结果。
     public func fetchExamSchedule(query: ExamQuery) async throws -> ExamSchedule {
         do { return try await fetchExamScheduleCore(query: query) }
         catch { throw WUSTOperation.exam.outward(error) }

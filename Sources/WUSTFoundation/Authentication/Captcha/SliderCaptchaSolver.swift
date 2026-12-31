@@ -6,8 +6,10 @@ import Accelerate
 /// Matches the opaque interior of the piece against the background using normalized correlation.
 /// Unlike text recognition, this is invariant to the challenge's darkened target region.
 public struct SliderCaptchaSolver: Sendable {
+    /// 创建用于计算拼图位置的本地求解器。
     public init() {}
 
+    /// 根据挑战图像与显示宽度计算滑块位置，不向服务器发送验证请求。
     public func solve(_ challenge: SliderCaptcha, canvasLength: Int = 280,
                       diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) throws -> SliderCaptchaSolution {
         do { return try solveCore(challenge, canvasLength: canvasLength, diagnostics: diagnostics) }

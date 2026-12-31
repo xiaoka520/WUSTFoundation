@@ -1,10 +1,14 @@
 import Foundation
 import Vision
 
+/// 验证图片缺少可识别文本或算式无法解析。
 public enum CaptchaRecognitionError: Error, LocalizedError {
+    /// 未识别到验证码文字。
     case noText //没识别到文字
+    /// 无法识别验证码中的算式。
     case invalidExpression //识别结果是不支持的算式
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .noText: "未识别到验证码文字。"
@@ -13,7 +17,9 @@ public enum CaptchaRecognitionError: Error, LocalizedError {
     }
 }
 
+/// 从验证图片识别算式并计算结果。
 public struct VisionCaptchaSolver {
+    /// 创建使用设备文字识别能力的算式读取器。
     public init() {}
     private func recognizaExpression(from imageData: Data) throws -> String {
         let request = VNRecognizeTextRequest()
@@ -89,6 +95,7 @@ public struct VisionCaptchaSolver {
         }
     }
     
+    /// 从图像数据识别验证码。识别结果仍需由原服务校验。
     public func solve(imageData: Data) throws -> String {
         do { return try solveCore(imageData: imageData) }
         catch { throw WUSTOperation.login.outward(error) }

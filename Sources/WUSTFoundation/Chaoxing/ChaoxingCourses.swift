@@ -1,6 +1,7 @@
 import Foundation
 import SwiftSoup
 extension WUSTLoginClient {
+    /// 读取超星课程任务，检查返回值中缺失的列表以判断结果是否完整。
     public func fetchChaoxingCourseTasks(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> ChaoxingCourseTasks {
@@ -13,6 +14,7 @@ extension WUSTLoginClient {
     ) async throws -> ChaoxingCourseTasks {
         try await siteRead(.chaoxing, renew: renewSession) { try await $0.fetchChaoxingCourseTasks() }
     }
+    /// 尝试恢复课程站点会话，以返回值判断是否可继续查询。
     public func restoreChaoxingCourses() async throws -> Bool {
         do { return try await restoreChaoxingCoursesCore() }
         catch { throw WUSTOperation.inbox.outward(error) }
@@ -33,6 +35,7 @@ extension WUSTLoginClient {
             return false
         }
     }
+    /// 读取超星课程任务，检查返回值中缺失的列表以判断结果是否完整。
     public func fetchChaoxingCourseTasks() async throws -> ChaoxingCourseTasks {
         do { return try await fetchChaoxingCourseTasksCore() }
         catch { throw WUSTOperation.inbox.outward(error) }
@@ -121,6 +124,12 @@ struct ChaoxingCourses {
             }
         }
     }
+    private struct InterruptedHomework: Error {
+        let tasks: [ChaoxingCourseTask]
+        let failure: WUSTFailure
+        let retry: Bool
+    }
+
     static func collect(
         _ courses: [ChaoxingCourse],
         load: @escaping @Sendable (ChaoxingCourse, ChaoxingCourseTask.Icon) async throws -> (tasks: [ChaoxingCourseTask], issue: ChaoxingCourseError?)
@@ -162,12 +171,19 @@ struct ChaoxingCourses {
                             rows[index] = page.tasks
                         }
                         missing[index] = page.issue.map {
-                            .init(courseName: course.name, icon: icon, reason: $0)
+                            let failure = WUSTOperation.inbox.failure(for: $0)
+                            return .init(courseName: course.name, icon: icon, reason: $0,
+                                         fieldPath: failure.fieldPath, failureReason: failure.reason)
                         }
                         if page.issue != nil { retry.append(index) }
                     case .failure(let error):
-                        missing[index] = .init(courseName: course.name, icon: icon, reason: error as? ChaoxingCourseError ?? .requestFailed)
-                        if shouldRetry(error) { retry.append(index) }
+                        let partial = error as? InterruptedHomework
+                        if let partial, partial.tasks.count >= rows[index].count { rows[index] = partial.tasks }
+                        let failure = partial?.failure ?? WUSTOperation.inbox.failure(for: error)
+                        let reason = error as? ChaoxingCourseError ?? (failure.category == .data ? .invalidTasks : .requestFailed)
+                        missing[index] = .init(courseName: course.name, icon: icon, reason: reason,
+                                               fieldPath: failure.fieldPath, failureReason: failure.reason)
+                        if partial?.retry ?? shouldRetry(error) { retry.append(index) }
                     }
                     if let next = queue.next() { enqueue(next) }
                 }
@@ -250,9 +266,13 @@ struct ChaoxingCourses {
                     issue = issue ?? page.issue
                 } catch ChaoxingInboxError.authenticationRequired {
                     throw ChaoxingInboxError.authenticationRequired
+                } catch let issue as ChaoxingCourseError {
+                    return (tasks, issue)
                 } catch {
                     try Task.checkCancellation()
-                    return (tasks, error as? ChaoxingCourseError ?? .requestFailed)
+                    let cause = WUSTOperation.inbox.outward(error)
+                    guard let failure = cause as? WUSTFailure else { throw cause }
+                    throw InterruptedHomework(tasks: tasks, failure: failure, retry: shouldRetry(error))
                 }
             }
         }

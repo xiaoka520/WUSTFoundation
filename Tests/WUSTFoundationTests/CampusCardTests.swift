@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import Synchronization
 @testable import WUSTFoundation
 
 struct CampusCardTests {
@@ -117,6 +116,17 @@ struct CampusCardTests {
         } throws: { ($0 as? WUSTFailure)?.code == .accessExpired }
     }
 
+    @Test func pickupListRequiresExplicitHistory() async throws {
+        for (token, expected) in [("absent-list", WUSTErrorCode.missing), ("wrong-list", .type)] {
+            await #expect {
+                try await CampusCardClient(token: token, session: session).pickupRecords()
+            } throws: { error in
+                guard let failure = error as? WUSTFailure else { return false }
+                return failure.code == expected && failure.fieldPath == ["resultData"]
+            }
+        }
+    }
+
     @Test func pickupValidationAndRejection() async throws {
         let client = CampusCardClient(token: "reject-pickup", session: session)
         for phone in ["  ", "012345678901"] {
@@ -181,7 +191,7 @@ struct CampusCardTests {
     @Test func nativeLoginAndBoundMeter() async throws {
         let challenge = try await CampusCardLogin.challenge(session: session)
         let client = try await challenge.login(account: "student", password: "012345", captcha: "1234")
-        #expect(try await client.cardBalance() == 0)
+        #expect(try await client.fetchCardBalance().exactFen == 0)
         let meter = try await client.electricity()
         #expect(meter.address == "宿舍一楼")
         #expect(meter.cardBalance == 12)
@@ -328,8 +338,8 @@ struct CampusCardTests {
     }
 
     @Test func P0ReliabilityRefresh() async throws {
-        let events = Mutex<[WUSTDiagnosticEvent]>([])
-        let warnings = Mutex<[WUSTFailure]>([])
+        let events = TestLocked<[WUSTDiagnosticEvent]>([])
+        let warnings = TestLocked<[WUSTFailure]>([])
         let client = CampusCardClient(snapshot: .init(accessToken: "expired", refreshToken: "first"), session: session)
         let reads = CampusCardReadSession(client: client, diagnostics: { event in
             events.withLock { $0.append(event) }
@@ -402,7 +412,7 @@ struct CampusCardTests {
 }
 
 private final class CardProtocol: URLProtocol, @unchecked Sendable {
-    static let checks = Mutex(0)
+    static let checks = TestLocked(0)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -522,7 +532,9 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             #expect(fields == ["idSerial":"00042"])
             result = token == "empty" ? "null" : #"[{"publishTime":"2026-12-27","address":"服务台","contactUsername":"联系人","tel":"01234567890"}]"#
         case "/server/card/pickupList":
-            if token == "no-history" { return reply(Data(#"{"success":false,"message":"没有查询到历史记录"}"#.utf8)) }
+            if token == "absent-list" { return reply(Data(CompatibilitySamples.absentCardList.utf8)) }
+            if token == "wrong-list" { return reply(Data(CompatibilitySamples.wrongCardList.utf8)) }
+            if token == "no-history" { return reply(Data(CompatibilitySamples.noPickupHistory.utf8)) }
             if token == "unavailable" { return reply(Data(#"{"success":false,"message":"服务维护"}"#.utf8)) }
             if token == "unauthorized" { return reply(Data(#"{"success":false,"code":401,"message":"没有查询到历史记录"}"#.utf8)) }
             #expect(token == "finder" || token == "empty")

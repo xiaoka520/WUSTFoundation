@@ -76,7 +76,7 @@ struct ZHSNativeLists {
             let previous = seen.count
             for item in rows {
                 let row = ZHSListPage.Row(id: nil, name: item["courseName"] as? String,
-                    course: ZHSListPage.string(item["courseId"]), recruit: ZHSListPage.string(item["recruitId"]),
+                    course: try ZHSListPage.optionalText(item["courseId"], failure: .courseMismatch), recruit: try ZHSListPage.optionalText(item["recruitId"], failure: .courseMismatch),
                     start: nil, end: nil, status: nil, duration: nil, closed: nil, ended: nil, late: nil)
                 let course = try row.directoryEntry(kind)
                 if seen.insert(course.recruitID ?? course.courseID).inserted { courses.append(course) }
@@ -119,13 +119,13 @@ struct ZHSNativeLists {
             else { throw ZhihuishuListFailure.structure }
             let previous = seen.count
             for item in rows {
-                if let recruit = ZHSListPage.string(item["recruitId"]), recruit != course.recruitID {
+                if let recruit = try ZHSListPage.optionalText(item["recruitId"], failure: .courseMismatch), recruit != course.recruitID {
                     throw ZhihuishuListFailure.courseMismatch
                 }
                 let row = ZHSListPage.Row(id: ZHSListPage.string(item["id"]) ?? ZHSListPage.string(item["examId"]),
-                    name: item["examName"] as? String, course: ZHSListPage.string(item["courseId"]), recruit: nil,
-                    start: ZHSListPage.string(item["startTime"]), end: ZHSListPage.string(item["endDate"]),
-                    status: nil, duration: ZHSListPage.string(item["limitTime"]).flatMap(Int.init),
+                    name: item["examName"] as? String, course: try ZHSListPage.optionalText(item["courseId"], failure: .courseMismatch), recruit: nil,
+                    start: try ZHSListPage.optionalText(item["startTime"], failure: .invalidDate), end: try ZHSListPage.optionalText(item["endDate"], failure: .invalidDate),
+                    status: nil, duration: try ZHSListPage.optionalInteger(item["limitTime"]),
                     closed: nil, ended: nil, late: nil)
                 if let task = try row.task(in: course, kind: kind), seen.insert(task.id).inserted { tasks.append(task) }
             }

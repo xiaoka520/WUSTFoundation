@@ -1,13 +1,20 @@
 import Foundation
 import ImageIO
 
+/// 头像请求、身份校验或图像内容错误。
 public enum StudentAvatarError: Error, Equatable, Sendable, LocalizedError {
+    /// 读取头像需要有效的登录会话。
     case authenticationRequired
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
+    /// 服务拒绝请求，关联值保留返回的拒绝信息，禁止直接记录。
     case rejected(String)
+    /// 头像图片超过大小限制。
     case imageTooLarge
+    /// 无法识别头像图片格式。
     case invalidImage
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .authenticationRequired: "读取头像需要有效的登录会话。"
@@ -19,13 +26,16 @@ public enum StudentAvatarError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
+/// 获取当前会话对应的学生头像。
 public struct StudentAvatarService: Sendable {
     private static let pageURL = URL(string: "https://auth.wust.edu.cn/personalInfo/personCenter/index.html")!
     private static let maximumImageBytes = 8 * 1024 * 1024
     private static let maximumResponseBytes = 12 * 1024 * 1024
 
+    /// 创建读取当前账号头像的服务。
     public init() {}
 
+    /// 读取当前账号头像。未提供头像时返回 nil，响应错误应单独处理。
     public func fetchAvatar(using session: URLSession) async throws -> Data? {
         do { return try await fetchAvatarCore(using: session) }
         catch { throw WUSTOperation.personalProfile.outward(error) }

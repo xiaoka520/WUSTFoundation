@@ -2,11 +2,32 @@ import Foundation
 
 /// The observer receives schema constants only, never course data or the original text.
 public enum TimetableTimeDiagnostic {
-    public enum Field: String, Sendable { case weeks, sections, time }
+    /// 课表时间表达式中出现问题的字段。
+    public enum Field: String, Sendable {
+        /// 上课周次。
+        case weeks
+        /// 上课节次。
+        case sections
+        /// 课程时间。
+        case time
+    }
+    /// 无法解析周次或节次的具体原因。
     public enum Reason: String, Sendable {
-        case unsupportedFormat, emptySegment, invalidNumber, invalidRange, outOfBounds, emptyParity
+        /// 当前格式不受支持。
+        case unsupportedFormat
+        /// 列表中存在空白分段。
+        case emptySegment
+        /// 无法解析为要求的数值。
+        case invalidNumber
+        /// 范围边界或顺序无效。
+        case invalidRange
+        /// 数值超出允许范围。
+        case outOfBounds
+        /// 筛选单双周后没有有效周次。
+        case emptyParity
     }
 
+    /// 本次查询生成的报告。
     @TaskLocal public static var report: (@Sendable (Field, Reason) -> Void)?
 }
 

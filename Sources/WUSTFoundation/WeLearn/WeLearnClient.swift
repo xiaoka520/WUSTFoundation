@@ -1,12 +1,28 @@
 import Foundation
+/// 登录后可能需要图片验证码、短信验证码或已完成验证。
 public enum WeLearnLoginStep: Sendable, Equatable {
+    /// 需要输入图片验证码。
     case imageRequired
+    /// 等待输入短信验证码。
     case smsRequired
+    /// 本次登录已通过。
     case authenticated
 }
+/// 学习平台登录中的输入、验证步骤或服务端拒绝原因。
 public enum WeLearnLoginError: LocalizedError, Equatable, Sendable {
-    case invalidInput, busy, invalidStep, sessionNotConfirmed
-    case rejected(Int), httpStatus(Int)
+    /// 请检查外教社邮箱或手机号、密码和验证码。
+    case invalidInput
+    /// WE Learn 正在处理上一次请求。
+    case busy
+    /// 验证步骤已失效，请重新登录。
+    case invalidStep
+    /// 未能确认 WE Learn 登录状态，请重新登录。
+    case sessionNotConfirmed
+    /// 请求未被接受，关联值为服务返回的业务状态码。
+    case rejected(Int)
+    /// 响应状态码不符合接口约定。
+    case httpStatus(Int)
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidInput: "请检查外教社邮箱或手机号、密码和验证码。"
@@ -18,7 +34,9 @@ public enum WeLearnLoginError: LocalizedError, Equatable, Sendable {
         }
     }
 }
+/// 管理 WE Learn 登录步骤、会话恢复和待办查询。
 public actor WeLearnClient {
+    /// 当前流程使用的账号，禁止写入日志。
     public nonisolated let account: String
     private static let sso = URL(string: "https://sso.sflep.com/idsvr/")!
     private static let confirm = URL(string: "https://welearn.sflep.com/User/loginconfirm.aspx")!
@@ -32,6 +50,7 @@ public actor WeLearnClient {
     private var smsToken: String?
     private var failures = 0
     private var needsImage = false
+    /// 为指定账号创建登录流程，后续验证应继续使用同一实例。
     public init(account: String) throws {
         do { try self.init(account: account, protocols: []) }
         catch { throw WUSTOperation.weLearnLogin.outward(error) }
@@ -58,6 +77,7 @@ public actor WeLearnClient {
         guard !busy else { throw WeLearnLoginError.busy }
         busy = true
     }
+    /// 清除当前登录会话，后续访问需恢复或重新认证。
     public func clearSession() async throws {
         do { return try await clearSessionCore() }
         catch { throw WUSTOperation.weLearnLogin.outward(error) }
@@ -78,6 +98,7 @@ public actor WeLearnClient {
         needsImage = false
         await session.reset()
     }
+    /// 提交密码和可选的图片验证码，根据返回步骤继续认证。
     public func login(password: String, imageCode: String? = nil) async throws -> WeLearnLoginStep {
         do { return try await loginCore(password: password, imageCode: imageCode) }
         catch { throw WUSTOperation.weLearnLogin.outward(error) }
@@ -120,6 +141,7 @@ public actor WeLearnClient {
         failures = 0
         return try await finish(reply)
     }
+    /// 获取当前登录步骤需要用户识别的图片验证码。
     public func loadCaptcha() async throws -> Data {
         do { return try await loadCaptchaCore() }
         catch { throw WUSTOperation.weLearnLogin.outward(error) }
@@ -144,6 +166,7 @@ public actor WeLearnClient {
         imageSign = value.sign
         return bytes
     }
+    /// 在需要短信验证的步骤申请验证码。
     public func sendSMS() async throws {
         do { return try await sendSMSCore() }
         catch { throw WUSTOperation.weLearnLogin.outward(error) }
@@ -156,6 +179,7 @@ public actor WeLearnClient {
         let result = try await post("LoginVerifyCode/Produce", ["account": account, "token": smsToken])
         guard result.code == 0 else { throw WeLearnLoginError.rejected(result.code) }
     }
+    /// 提交本次短信验证码，返回当前的登录步骤。
     public func verifySMS(code: String) async throws -> WeLearnLoginStep {
         do { return try await verifySMSCore(code: code) }
         catch { throw WUSTOperation.weLearnLogin.outward(error) }
@@ -172,8 +196,10 @@ public actor WeLearnClient {
         guard result.code == 0 else { throw WeLearnLoginError.rejected(result.code) }
         return try await finish(result)
     }
+    /// 读取未完成任务。无截止时间与时间解析失败分别处理。
+    /// 新调用请使用 fetchCourseTasks。
     public func pendingTasks() async throws -> [WeLearnPendingTask] {
-        do { return try await pendingTasksCore() }
+        do { return try await fetchCourseTasks() }
         catch { throw WUSTOperation.weLearnTasks.outward(error) }
     }
 
@@ -201,6 +227,7 @@ public actor WeLearnClient {
             throw WUSTOperation.weLearnTasks.issue(.inconsistent, "renewal")
         }
     }
+    /// 检查当前站点会话是否仍然可用，网络失败会抛出错误。
     public func isLoggedIn() async throws -> Bool {
         do { return try await isLoggedInCore() }
         catch { throw WUSTOperation.weLearnLogin.outward(error) }
@@ -211,6 +238,7 @@ public actor WeLearnClient {
         defer { busy = false }
         return try await confirmed()
     }
+    /// 导出当前账号的会话快照，应隔离保存并避免将内容写入日志。
     public func sessionSnapshot() throws -> WeLearnSessionSnapshot {
         do { return try sessionSnapshotCore() }
         catch { throw WUSTOperation.weLearnLogin.outward(error) }
@@ -225,6 +253,7 @@ public actor WeLearnClient {
         guard !cookies.isEmpty else { throw WUSTOperation.weLearnLogin.issue(.missing, "cookies") }
         return WeLearnSessionSnapshot(account: account, cookies: cookies)
     }
+    /// 验证已有快照并恢复客户端，返回空值时需重新登录。
     public static func restoreSession(_ snapshot: WeLearnSessionSnapshot) async throws -> WeLearnClient? {
         do { return try await restoreSessionCore(snapshot) }
         catch { throw WUSTOperation.weLearnLogin.outward(error) }
@@ -346,7 +375,7 @@ public actor WeLearnClient {
         enum CodingKeys: CodingKey { case code, extraCheck, data }
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
-            code = try values.decode(Int.self, forKey: .code)
+            code = try values.decode(FlexibleInteger.self, forKey: .code).value
             extraCheck = try values.decodeIfPresent(Check.self, forKey: .extraCheck)
             // A successful sign-in must carry a callback unless a further challenge was issued.
             if code == 0, extraCheck?.vcToken == nil {

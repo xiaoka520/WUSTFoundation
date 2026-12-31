@@ -3,6 +3,23 @@ import Testing
 @testable import WUSTFoundation
 
 struct AuthServerPasswordRecoveryTests {
+    @Test func recoveryPayloadDistinguishesMalformedDataFromRejection() async throws {
+        let cases: [(String, WUSTFailureReason)] = [
+            ("missing", .missing), ("null", .null), ("array", .type), ("invalid", .format),
+            ("empty", .format), ("rejected", .business(.denied))
+        ]
+        for (fixture, reason) in cases {
+            let recovery = makeRecovery()
+            let captcha = try await recovery.loadCaptcha()
+            await #expect {
+                try await recovery.identifyAccount(fixture, captcha: captcha, answer: "abcd")
+            } throws: {
+                guard let failure = $0 as? WUSTFailure else { return false }
+                return failure.reason == reason && (fixture == "rejected" || failure.fieldPath == ["datas"])
+            }
+        }
+    }
+
     @Test func smsUsesASeparateCaptchaAndOnlyResetsAfterVerification() async throws {
         let recovery = makeRecovery()
         let accountCaptcha = try await identify(recovery)
@@ -107,6 +124,15 @@ private final class PasswordRecoveryProtocol: URLProtocol, @unchecked Sendable {
         let body = try request.httpMethod == "POST" ? jsonBody() : [:]
         switch path {
         case "/retrieve-password/passwordRetrieve/checkUserInfo":
+            switch body["loginNo"] as? String {
+            case "missing": return ["code": "0"]
+            case "null": return ["code": "0", "datas": NSNull()]
+            case "array": return ["code": "0", "datas": "[]"]
+            case "invalid": return ["code": "0", "datas": "{broken"]
+            case "empty": return ["code": "0", "datas": [:]]
+            case "rejected": return ["code": "invalid", "datas": "{broken"]
+            default: break
+            }
             #expect(body["loginNo"] as? String == "fixture")
             #expect(body["captcha"] as? String == "abcd")
             return ["code": "0", "datas": #"{"sign":"identified"}"#]

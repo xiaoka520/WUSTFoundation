@@ -30,6 +30,21 @@ struct ShowerPaymentTests {
         #expect(payment.orderID == "fixture-formal")
         #expect(String(reflecting: payment) == "CampusCardPayment")
     }
+    @Test func interruptedSettlementResumesWithOriginalOrder() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ShowerPaymentProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let credential = LaundryCredential(userID: "resume", firstVerifiedAt: .now, lastVerifiedAt: .now, token: "fixture-token")
+        let service = ShowerPaymentService(session: session)
+        await #expect {
+            try await service.prepareCampusCardPayment(orderID: "resume-123", credential: credential)
+        } throws: { ($0 as? WUSTFailure)?.recovery == .checkResult }
+        let snapshot = try await ShowerPaymentService(session: session).fetchPaymentStatus(orderID: "resume-123", credential: credential)
+        #expect(snapshot.order.id == "resume-123" && snapshot.order.orderStatus == 3)
+        #expect(ShowerPaymentProtocol.interrupted.withLock { $0 } == 1)
+    }
+
     @Test func pendingSettlementIsNotReportedAsPaid() throws {
         let pending = try JSONDecoder().decode(ShowerSettlement.self, from: Data("{}".utf8))
         #expect(pending.orderID == nil)
@@ -72,6 +87,7 @@ struct ShowerPaymentTests {
     }
 }
 private final class ShowerPaymentProtocol: URLProtocol, @unchecked Sendable {
+    static let interrupted = OSAllocatedUnfairLock(initialState: 0)
     static let polls = OSAllocatedUnfairLock(initialState: 0)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -89,7 +105,14 @@ private final class ShowerPaymentProtocol: URLProtocol, @unchecked Sendable {
         #expect(request.url?.host == DeviceHosts.laundryAPI)
         #expect(field("token") == "fixture-token")
         let payload: Any
-        if request.url?.path == "/machine/msg/sync" {
+        if request.url?.path == "/pay/unify/prePay", field("orderNo") == "resume-123" {
+            Self.interrupted.withLock { $0 += 1 }
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            return
+        } else if request.url?.path == "/order/detail" {
+            #expect(field("orderId") == "resume-123")
+            payload = ["id": "resume-123", "orderStatus": "3", "orderType": 1]
+        } else if request.url?.path == "/machine/msg/sync" {
             #expect(field("msgId") == "123")
             let count = Self.polls.withLock { $0 += 1; return $0 }
             if count == 1 { payload = NSNull() } else { payload = ["state": "OK"] }
@@ -115,5 +138,16 @@ private final class ShowerPaymentProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+extension ShowerPaymentTests {
+    @Test func cashierRejectsBooleanAndOversizedAmounts() throws {
+        for value in ["true", "false", "\"1.20junk\"", "\"123456789012345678901234567890123456789\""] {
+            let json = #"{"vcode":"x","journo":"x","txamt":\#(value),"payResultUrl":"x"}"#
+            #expect(throws: ShowerPaymentError.invalidCashierParameters) {
+                try ShowerPaymentService.cashierURL(parameters: json)
+            }
+        }
     }
 }

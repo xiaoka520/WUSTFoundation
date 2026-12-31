@@ -4,6 +4,7 @@ import Foundation
 /// The save closure must use an account-specific key. It runs synchronously on this actor
 /// so a completed close is a barrier for outstanding saves.
 public actor CampusCardReadSession {
+    /// 刷新凭证后由调用方提供的持久化操作。
     public typealias Save = @Sendable (CampusCardSessionSnapshot) throws -> Void
     private var client: CampusCardClient?
     private var generation = 0
@@ -12,6 +13,7 @@ public actor CampusCardReadSession {
     private let warning: @Sendable (WUSTFailure) -> Void
     private let diagnostics: WUSTDiagnosticHandler?
 
+    /// 绑定一卡通客户端和可选诊断、凭证保存及保存失败回调。
     public init(client: CampusCardClient, diagnostics: WUSTDiagnosticHandler? = nil,
                 save: Save? = nil, onPersistenceFailure: @escaping @Sendable (WUSTFailure) -> Void) {
         self.client = client
@@ -33,8 +35,10 @@ public actor CampusCardReadSession {
         return client
     }
 
+    /// 当前会话或业务状态快照。
     public var snapshot: CampusCardSessionSnapshot? { client?.snapshot }
 
+    /// 取消未完成的刷新并清除客户端。切换账号前应等待关闭完成。
     public func close() {
         client = nil
         refresh?.cancel()
@@ -42,30 +46,61 @@ public actor CampusCardReadSession {
         generation += 1
     }
 
+    /// 查询可用余额，单位为元。凭证失效时复用同账号的刷新任务。
     public func cardBalance() async throws -> Decimal {
-        try await read(.balance) { try await $0.cardBalance() }
+        do { return try await fetchCardBalance().yuan }
+        catch { throw WUSTOperation.balance.outward(error) }
     }
 
+    /// 查询当前账号的人民币余额，凭证过期时共享刷新任务。
+    public func fetchCardBalance() async throws -> WUSTMoney {
+        try await read(.balance) { try await $0.fetchCardBalance() }
+    }
+
+    /// 读取当前账号的领取记录。不会自动执行领取操作。
+    public func fetchPickupRecords() async throws -> [CampusCardPickupRecord] {
+        try await read(.pickupRecords) { try await $0.fetchPickupRecords() }
+    }
+
+    /// 兼容旧调用。新代码请使用 fetchPickupRecords()。
     public func pickupRecords() async throws -> [CampusCardPickupRecord] {
-        try await read(.pickupRecords) { try await $0.pickupRecords() }
+        do { return try await fetchPickupRecords() }
+        catch { throw WUSTOperation.pickupRecords.outward(error) }
     }
 
+    /// 取得普通流水查询的可用交易类别，保留服务端原始编码。
+    public func fetchTransactionTypes() async throws -> [CampusCardTradeType] {
+        try await read(.transactions) { try await $0.fetchTransactionTypes() }
+    }
+
+    /// 兼容旧调用。新代码请使用 fetchTransactionTypes()。
     public func transactionTypes() async throws -> [CampusCardTradeType] {
-        try await read(.transactions) { try await $0.transactionTypes() }
+        do { return try await fetchTransactionTypes() }
+        catch { throw WUSTOperation.transactions.outward(error) }
     }
 
+    /// 取得余额流水的账户与交易类别。查询时使用同一份结果中的筛选项。
+    public func fetchBalanceFilters() async throws -> CampusCardBalanceFilters {
+        try await read(.transactions) { try await $0.fetchBalanceFilters() }
+    }
+
+    /// 兼容旧调用。新代码请使用 fetchBalanceFilters()。
     public func balanceFilters() async throws -> CampusCardBalanceFilters {
-        try await read(.transactions) { try await $0.balanceFilters() }
+        do { return try await fetchBalanceFilters() }
+        catch { throw WUSTOperation.transactions.outward(error) }
     }
 
+    /// 查询指定页的普通流水或余额流水。指定账户时读取余额流水，页码从 1 开始。
     public func transactions(type: CampusCardTradeType, account: CampusCardBalanceAccount? = nil,
                              in range: ClosedRange<Date>? = nil, page: Int = 1, pageSize: Int = 10) async throws -> CampusCardTransactionPage {
-        try await read(.transactions) { client in
-            if let account {
-                return try await client.balanceTransactions(account: account, type: type, in: range, page: page, pageSize: pageSize)
-            }
-            return try await client.transactions(type: type, in: range, page: page, pageSize: pageSize)
-        }
+        do {
+            return try await fetchTransactions(query: .init(type: type, account: account, in: range, pageSize: pageSize), page: page)
+        } catch { throw WUSTOperation.transactions.outward(error) }
+    }
+
+    /// 通过账号会话读取指定页，账户非空时读取余额流水。页码从 1 开始。
+    public func fetchTransactions(query: CampusCardTransactionQuery, page: Int = 1) async throws -> CampusCardTransactionPage {
+        try await read(.transactions) { try await $0.fetchTransactions(query: query, page: page) }
     }
 
     // Intentionally private: callers cannot register a payment or write for replay.

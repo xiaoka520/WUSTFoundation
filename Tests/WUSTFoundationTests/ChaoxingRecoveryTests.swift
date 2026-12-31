@@ -70,5 +70,6 @@ struct ChaoxingRecoveryTests {
         #expect(result.assignments.count == 4)
         #expect(Set(result.assignments.map(\.title)).count == 4)
         #expect(result.missingLists.map(\.icon) == [.exam, .homework])
+        #expect(result.missingLists.map(\.failureReason) == [.http(403), .network(.networkConnectionLost)])
     }
 }

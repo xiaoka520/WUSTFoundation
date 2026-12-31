@@ -15,6 +15,7 @@ extension WUSTLoginClient {
         try await siteRead(.secondClass, renew: renewSession) { try await $0.fetchSecondClassTranscriptCore() }
     }
 
+    /// 查询第二课堂成绩与要求，学分保留十进制精度。
     public func fetchSecondClassTranscript() async throws -> SecondClassTranscript {
         do { return try await fetchSecondClassTranscriptCore() }
         catch { throw WUSTOperation.secondClassTranscript.outward(error) }

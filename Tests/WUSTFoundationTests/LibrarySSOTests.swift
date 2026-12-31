@@ -140,3 +140,53 @@ private final class LibraryProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 }
+
+extension LibrarySSOTests {
+    @Test func libraryFinePrecisionAndAbsence() throws {
+        func parse(_ amount: String) throws -> LibraryStatistics {
+            let data = Data(#"{"loanCount":0,"fineSum":\#(amount),"extra":true}"#.utf8)
+            return try LibraryService.statistics(JSONDecoder().decode(LibraryRecord.self, from: data))
+        }
+        let precise = "123456789012345.67"
+        #expect(try parse(precise).fineSum == JSONScalar.decimal(precise))
+        #expect(try parse("\"1.25\"").fineSum == Decimal(1.25))
+        #expect(try parse("0").fineSum == 0)
+        #expect(try parse("null").fineSum == nil)
+        for value in ["true", "\"1.00元\"", "\"\"", "[]"] {
+            #expect(throws: WUSTFailure.self) { try parse(value) }
+        }
+    }
+
+    @Test func libraryDoesNotRenewForMaintenanceOrMislabeledJSON() throws {
+        let url = try #require(URL(string: "https://libsys.wust.edu.cn/test"))
+        func read(_ text: String, redirect: String? = nil) throws -> Data {
+            var headers = ["Content-Type": "text/html"]
+            headers["Location"] = redirect
+            let http = try #require(HTTPURLResponse(url: url, statusCode: redirect == nil ? 200 : 302,
+                httpVersion: nil, headerFields: headers))
+            let response = HTTPResponse(data: Data(text.utf8), http: http, url: url)
+            return try LibraryPageLoader().validatedData(response, for: URLRequest(url: url))
+        }
+        #expect(try read("\u{feff}{}") == Data("{}".utf8))
+        #expect(throws: LibraryError.authenticationRequired) { try read("<form id='pwdFromId'></form>") }
+        #expect(throws: LibraryError.unexpectedRedirect) { try read("", redirect: "/maintenance") }
+        do { _ = try read("<html>系统维护<form id='pwdFromId'></form></html>"); Issue.record("Maintenance accepted") }
+        catch let failure as WUSTFailure { #expect(failure.reason == .maintenance) }
+    }
+}
+
+extension LibrarySSOTests {
+    @Test func libraryReadRequestsUseTheSamePolicy() throws {
+        let factory = LibraryRequestFactory()
+        let plain = try factory.makeStatisticsRequest(cookie: "fixture")
+        let paged = try factory.makeCurrentLoansRequest(cookie: "fixture", page: 2, pageSize: 10)
+        let books = try factory.makeBooklistBooksRequest(id: "abc", cookie: "fixture", page: 1, pageSize: 5)
+        for request in [plain, paged, books] {
+            #expect(request.timeoutInterval == 30)
+            #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
+            #expect(request.value(forHTTPHeaderField: "Cookie") == "fixture")
+        }
+        #expect(books.httpMethod == "POST")
+        #expect(paged.url?.query == "page=2&pageSize=10")
+    }
+}

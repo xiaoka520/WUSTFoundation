@@ -159,6 +159,33 @@ private func smartLaundryService() -> SmartLaundryDiscovery {
         try await service.fetchRunningOrders(credential: SmartLaundryCredential(token: "expired"))
     } throws: { ($0 as? WUSTFailure)?.code == .expired }
 }
+@Test func smartOrderNegativeCountdownIsNotAnAbsentField() async throws {
+    let service = smartLaundryService()
+    let token = try SmartLaundryCredential(token: "demo")
+    for id in ["negative", "negativeText"] {
+        await #expect { try await service.fetchOrderDetail(orderID: id, credential: token) }
+            throws: { error in
+                guard let failure = error as? WUSTFailure else { return false }
+                return failure.code == .inconsistent && failure.fieldPath == ["data", "remainTime"]
+            }
+    }
+    let absent = try await service.fetchOrderDetail(orderID: "absent", credential: token)
+    let zero = try await service.fetchOrderDetail(orderID: "zero", credential: token)
+    #expect(absent.remainingSeconds == nil)
+    #expect(zero.remainingSeconds == 0)
+}
+
+@Test func smartOrderIDSeparatesInvalidFieldsFromWrongOrder() async throws {
+    let service = smartLaundryService()
+    let token = try SmartLaundryCredential(token: "demo")
+    for (id, code) in [("missing", WUSTErrorCode.missing), ("null", .null), ("type", .type), ("format", .format), ("3", .inconsistent)] {
+        await #expect { try await service.fetchOrderDetail(orderID: id, credential: token) }
+            throws: { error in
+                guard let failure = error as? WUSTFailure else { return false }
+                return failure.code == code && failure.fieldPath == ["data", "orderId"]
+            }
+    }
+}
 private final class SmartLaundryProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -189,8 +216,12 @@ private final class SmartLaundryProtocol: URLProtocol, @unchecked Sendable {
             {"code":0,"data":[{"orderId":3,"deviceNo":8,"deviceId":"sample-id","status":50,
              "statusRemark":"订单完成","remainTime":50,"createAt":"2026-09-22T10:05:51Z"}]}
             """
-        case "/api/v1/orders/3/detail":
-            json = #"{"code":0,"data":{"orderId":4}}"#
+        case let path where path.hasPrefix("/api/v1/orders/") && path.hasSuffix("/detail"):
+            guard let body = LaundrySamples.orderDetails[url.deletingLastPathComponent().lastPathComponent] else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                return
+            }
+            json = body
         case "/api/v1/captcha":
             #expect(auth == nil)
             #expect(query == ["mobile": "10000000000", "type": "1"])

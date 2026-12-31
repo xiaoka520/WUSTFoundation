@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import Synchronization
 @testable import WUSTFoundation
 
 @Suite(.serialized)
@@ -44,7 +43,7 @@ struct HTTPTransportTests {
     }
 
     @Test func ordinaryTransportReportsRetryAndRedactsHeaders() async throws {
-        let events = Mutex<[WUSTDiagnosticEvent]>([])
+        let events = TestLocked<[WUSTDiagnosticEvent]>([])
         let id = UUID()
         let source = session(failures: 1, headers: ["Content-Type": "text/html; secret=sentinel"])
         let request = URLRequest(url: URL(string: "https://example.invalid/query?secret=sentinel")!)
@@ -258,7 +257,7 @@ private final class NetworkProtocol: URLProtocol, @unchecked Sendable {
 }
 
 private final class StalledBodyProtocol: URLProtocol, @unchecked Sendable {
-    static let events = Mutex((started: false, stopped: false))
+    static let events = TestLocked((started: false, stopped: false))
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -293,4 +292,70 @@ private final class StalledBodyProtocol: URLProtocol, @unchecked Sendable {
     }
     #expect(StalledBodyProtocol.events.withLock { $0.stopped })
     await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+extension HTTPTransportTests {
+    @Test func declaredTeachingAndNoticeEncodings() throws {
+        let url = try #require(URL(string: "https://example.invalid/"))
+        func decode(_ charset: String, _ data: Data) throws -> String {
+            let http = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "text/html; charset=\(charset)"]))
+            return try HTTPResponse(data: data, http: http, url: url).htmlText()
+        }
+        let legacy = Data([0xd6, 0xd0, 0xce, 0xc4])
+        for charset in ["GBK", "gb2312", "GB18030"] {
+            #expect(try decode(charset, legacy) == "中文")
+            #expect(try decode(charset, Data("中文".utf8)) == "中文")
+        }
+        #expect(throws: HTTPError.self) { try decode("utf-8", legacy) }
+    }
+}
+
+extension HTTPTransportTests {
+    @Test func businessPagesDistinguishStatusFromContent() throws {
+        let url = try #require(URL(string: "https://example.invalid/"))
+        let http = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+            headerFields: ["Content-Type": "text/html; charset=GBK"]))
+        func business(_ data: Data) throws -> String {
+            try HTTPResponse(data: data, http: http, url: url).businessHTMLText()
+        }
+        for html in CompatibilitySamples.ordinaryBusinessPages {
+            let data = Data(html.utf8)
+            #expect(try business(data) == html)
+            #expect(throws: WUSTFailureReason.unexpectedContent) { try ParsingDiagnostics.validate(data, expecting: .json) }
+        }
+        for encoding in [String.Encoding.utf8, HTTPResponse.legacyChinese] {
+            let data = try #require(CompatibilitySamples.delayedMaintenance.data(using: encoding))
+            #expect(throws: WUSTFailureReason.maintenance) { try business(data) }
+            #expect(throws: WUSTFailureReason.maintenance) { try ParsingDiagnostics.validate(data, expecting: .json) }
+        }
+        for form in ["<form id='loginFromId'></form>", "<FORM id=qrLoginForm></FORM>",
+                     "<form action='/authserver/login'><input type=password></form>"] {
+            let data = Data(form.utf8)
+            #expect(throws: WUSTFailureReason.loginPage) { try business(data) }
+            #expect(throws: WUSTFailureReason.loginPage) { try ParsingDiagnostics.validate(data, expecting: .json) }
+            try ParsingDiagnostics.validate(data, expecting: .html)
+        }
+        #expect(throws: WUSTFailureReason.unexpectedContent) { try business(Data("{}".utf8)) }
+        #expect(throws: WUSTFailureReason.empty) { try business(Data()) }
+    }
+}
+
+extension HTTPTransportTests {
+    @Test func serviceLandingRequiresExplicitSchoolLoginEvidence() throws {
+        func landing(_ path: String, _ body: String, status: Int = 200) throws -> Bool {
+            let url = try #require(URL(string: "https://" + path))
+            let http = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+            return try HTTPResponse(data: Data(body.utf8), http: http, url: url).landedOnSchoolLogin()
+        }
+        let login = "auth.wust.edu.cn/authserver/login"
+        let form = "<form id='pwdFromId'></form>"
+        #expect(try landing(login, form))
+        #expect(try !landing("bkjx.wust.edu.cn/example", form))
+        #expect(throws: WUSTFailureReason.maintenance) { try landing(login, CompatibilitySamples.delayedMaintenance) }
+        #expect(throws: WUSTFailureReason.unexpectedContent) { try landing(login, "<html></html>") }
+        #expect(throws: WUSTFailureReason.http(503)) { try landing(login, form, status: 503) }
+        #expect(throws: WUSTFailureReason.redirect) { try landing("auth.wust.edu.cn/unrelated", form) }
+        #expect(throws: WUSTFailureReason.gateway) { try landing("atrust.wust.edu.cn/controller/v1/public/verify", "") }
+    }
 }

@@ -1,14 +1,25 @@
 import Foundation
+/// 洗衣服务短信登录、凭证核验或会话恢复失败。
 public enum LaundryAuthError: Error, Equatable, LocalizedError {
+    /// 手机号格式有误。
     case invalidPhoneNumber
+    /// 短信验证码须为数字。
     case invalidSMSCode
+    /// 设备平台要求在官方登录页完成人机验证，当前短信申请已停止。
     case captchaRequired
+    /// 设备平台服务端判定凭据已失效，请重新登录。
     case loginRequired
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
+    /// 请求未被接受，关联值为服务返回的业务状态码。
     case rejected(Int)
+    /// 服务响应无法用于当前操作，关联值说明原因。
     case responseFailure(LaundryResponseFailure)
+    /// 设备平台返回的账号与已保存的凭据不一致。
     case accountMismatch
+    /// 请在设备平台官方网页完成登录。
     case unexpectedWebOrigin
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidPhoneNumber: "手机号格式有误。"
@@ -23,14 +34,18 @@ public enum LaundryAuthError: Error, Equatable, LocalizedError {
         }
     }
 }
+/// 使用短信验证码登录洗衣服务，或核验已保存凭证。
 public struct LaundryAuthService: Sendable {
     private let api: LaundryAPI
+    /// 创建短信登录和凭证验证服务，默认由服务管理网络会话。
     public init() {
         api = LaundryAPI(profile: .iosApp)
     }
+    /// 使用调用方提供的网络会话，后续请求沿用该会话的配置。
     public init(session: URLSession) {
         api = LaundryAPI(profile: .iosApp, session: session)
     }
+    /// 向指定手机号申请本次登录的短信验证码，避免重复调用。
     public func sendSMSCode(to phone: String) async throws {
         do { return try await sendSMSCodeCore(to: phone) }
         catch { throw WUSTOperation.deviceLogin.outward(error) }
@@ -45,6 +60,7 @@ public struct LaundryAuthService: Sendable {
             "phone": phone, "template": "reg",
         ])
     }
+    /// 使用同一手机号和收到的短信验证码换取服务凭证。
     public func login(phone: String, smsCode: String) async throws -> LaundryCredential {
         do { return try await loginCore(phone: phone, smsCode: smsCode) }
         catch { throw WUSTOperation.deviceLogin.outward(error) }
@@ -61,6 +77,7 @@ public struct LaundryAuthService: Sendable {
         guard let token = response?.token, !token.isEmpty else { throw WUSTOperation.deviceLogin.issue(.missing, "token") }
         return try await validate(token: token)
     }
+    /// 在服务端核验令牌并返回所属账号凭证。
     public func validate(token: String) async throws -> LaundryCredential {
         do { return try await validateCore(token: token) }
         catch { throw WUSTOperation.deviceLogin.outward(error) }
@@ -71,6 +88,7 @@ public struct LaundryAuthService: Sendable {
         let now = Date()
         return LaundryCredential(userID: userID, firstVerifiedAt: now, lastVerifiedAt: now, token: token)
     }
+    /// 使用已保存的凭证重新核验账号，成功后返回更新的凭证。
     public func restore(_ credential: LaundryCredential) async throws -> LaundryCredential {
         do { return try await restoreCore(credential) }
         catch { throw WUSTOperation.deviceLogin.outward(error) }
@@ -118,11 +136,7 @@ public struct LaundryAuthService: Sendable {
         let id: String
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            if let textID = try? container.decode(String.self, forKey: .id) {
-                id = textID
-            } else {
-                id = String(try container.decode(Int64.self, forKey: .id))
-            }
+            id = try container.laundryID(forKey: .id)
         }
         private enum CodingKeys: String, CodingKey { case id }
     }

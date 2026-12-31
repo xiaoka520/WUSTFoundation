@@ -1,10 +1,16 @@
 import Foundation
 import SwiftSoup
+/// 作业通知的标识、正文及可用的截止时间。
 public struct ChaoxingAssignmentNotice: Sendable, Equatable {
+    /// 通知原始标识。
     public let noticeID: String?
+    /// 条目的展示标题。
     public let title: String
+    /// 正文内容。
     public let content: String
+    /// 服务给出的截止时间。
     public let deadline: Date?
+    /// 判断截止时间是否已到，未提供截止时间时返回 false。
     public func isExpired(at date: Date = Date()) -> Bool {
         deadline.map { $0 <= date } ?? false
     }

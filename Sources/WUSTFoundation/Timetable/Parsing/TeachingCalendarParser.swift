@@ -1,9 +1,12 @@
 import Foundation
 import SwiftSoup
 
+/// 读取教务页面上的教学周信息并关联参考日期。
 public struct TeachingCalendarParser: Sendable {
+    /// 创建可离线解析教学周页面的解析器。
     public init() {}
 
+    /// 从页面解析教学周并关联传入的参考日期。
     public func parse(from html: String, referenceDate: AcademicDate) throws -> TeachingCalendar {
         do { return try parseCore(from: html, referenceDate: referenceDate) }
         catch { throw WUSTOperation.timetable.outward(error) }

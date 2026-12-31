@@ -1,6 +1,7 @@
 import Foundation
 
 extension WUSTLoginClient {
+    /// 获取成绩查询可用的学期、课程性质和展示方式。
     public func fetchGradeQueryOptions() async throws -> GradeQueryOptions {
         do { return try await fetchGradeQueryOptionsCore() }
         catch { throw WUSTOperation.grade.outward(error) }
@@ -13,6 +14,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 使用当前教务会话查询成绩。课程名或学期与结果不符时抛出错误。
     public func fetchGrades(query: GradeQuery = GradeQuery()) async throws -> GradeReport {
         do { return try await fetchGradesCore(query: query) }
         catch { throw WUSTOperation.grade.outward(error) }

@@ -1,6 +1,7 @@
 import Foundation
 import CoreFoundation
 
+/// 按来源和日期策略读取通知列表、正文及附件。
 public struct NoticeService: Sendable {
     /// Only transfer the campus site's own cookies from the in-flight school login.
     static func copyCampusCookies(from source: HTTPCookieStorage, to target: HTTPCookieStorage) {
@@ -12,6 +13,7 @@ public struct NoticeService: Sendable {
     private let datePolicy: NoticeDatePolicy
     private let maximumPDFBytes: Int
 
+    /// 配置列表和正文共用的日期策略及 PDF 下载大小限制。
     public init(
         datePolicy: NoticeDatePolicy = NoticeDatePolicy(),
         maximumPDFBytes: Int = 20 * 1024 * 1024
@@ -20,6 +22,7 @@ public struct NoticeService: Sendable {
         self.maximumPDFBytes = maximumPDFBytes
     }
 
+    /// 读取通知列表。首次省略链接，后续使用同一栏目的下一页链接。
     public func fetchPage(
         source: NoticeSource,
         at pageURL: URL? = nil,
@@ -45,6 +48,7 @@ public struct NoticeService: Sendable {
         )
     }
 
+    /// 读取通知正文，保留附件信息。使用列表查询时的会话。
     public func fetchDetail(_ summary: NoticeSummary, using session: URLSession) async throws -> NoticeDetail {
         do { return try await fetchDetailCore(summary, using: session) }
         catch { throw WUSTOperation.notice.outward(error) }
@@ -69,10 +73,11 @@ public struct NoticeService: Sendable {
         guard NoticeURL.isUniversityURL(url) else { throw NoticeError.unsupportedURL }
         let request = makeRequest(url)
         let result = try await fetchResponse(request, using: session)
-        do { return (try result.htmlText(), result.url) }
-        catch { throw NoticeError.invalidEncoding }
+        do { return (try result.businessHTMLText(), result.url) }
+        catch HTTPError.invalidEncoding { throw NoticeError.invalidEncoding }
     }
 
+    /// 下载通知附件。超过构造服务时指定的大小限制将中止读取。
     public func fetchPDF(_ document: NoticeDocument, using session: URLSession) async throws -> Data {
         do { return try await fetchPDFCore(document, using: session) }
         catch { throw WUSTOperation.notice.outward(error) }
@@ -101,10 +106,12 @@ public struct NoticeService: Sendable {
                                                     maximumResponseBytes: maximumBytes)
         } catch HTTPError.responseTooLarge {
             throw NoticeError.documentTooLarge
+        } catch HTTPError.unexpectedRedirect {
+            throw NoticeError.unexpectedRedirect
         } catch is HTTPError {
             throw WUSTOperation.notice.issue(.unexpectedContent, "http")
         }
-        if result.http.statusCode == 401 || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(result.url.host ?? "") {
+        if try result.landedOnSchoolLogin() || result.http.statusCode == 401 {
             throw NoticeError.authenticationRequired
         }
         guard result.http.statusCode == 200 else { throw NoticeError.unexpectedStatusCode(result.http.statusCode) }

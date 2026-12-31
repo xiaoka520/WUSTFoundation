@@ -19,7 +19,7 @@ struct UtilityTests {
         #expect(try JSONDecoder().decode(UtilityCredential.self, from: legacy) == token)
         #expect(try JSONEncoder().encode(token) == legacy)
         let device = try #require(UtilityDevice("https://\(DeviceHosts.utilityLink)/q/1/001234567890123"))
-        let info = try await client.status(device, credential: token)
+        let info = try await client.fetchDeviceStatus(device, credential: token)
         #expect(info.isDispensing)
         #expect(info.name == nil)
         let detail = try await client.details(device, credential: token)
@@ -27,6 +27,19 @@ struct UtilityTests {
         #expect(detail.merchantName == "Campus")
         #expect(!detail.isDispensing)
         #expect(detail.payments == [.wallet, .paymentAgreement])
+        #expect(detail.paymentCodes == [91, 21, 99])
+    }
+    @Test func unknownStatusBlocksStart() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [UtilityFixture.self]
+        let client = UtilityClient(session: URLSession(configuration: config))
+        let device = try #require(UtilityDevice("https://\(DeviceHosts.utilityLink)/q/1/001234567890124"))
+        let token = try UtilityCredential(token: "other")
+        let result = try await client.details(device, credential: token)
+        #expect(result.statusCode == 97 && result.paymentCodes == [91])
+        await #expect {
+            try await client.startDispensing(device, payment: .wallet, credential: token)
+        } throws: { ($0 as? WUSTFailure)?.code == .unavailable }
     }
     @Test func paymentFixtureOnly() async throws {
         let config = URLSessionConfiguration.ephemeral
@@ -40,6 +53,22 @@ struct UtilityTests {
         } throws: { ($0 as? WUSTFailure)?.code == .agreementRequired }
         try await client.endDispensing(device, credential: token)
     }
+    @Test func malformedOptionalMessagePreservesRejection() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [UtilityFixture.self]
+        config.httpAdditionalHeaders = ["X-Fixture": "bad-message"]
+        let client = UtilityClient(session: URLSession(configuration: config))
+        let events = TestLocked<[WUSTDiagnosticEvent]>([])
+        await #expect {
+            try await WUSTOperation.utilityRead.perform(diagnostics: { event in events.withLock { $0.append(event) } }) {
+                try await client.sendSMSCore(phone: "fixture", answer: "12345", key: "key")
+            }
+        } throws: { ($0 as? WUSTFailure)?.reason == .business(.denied) }
+        let recorded = events.withLock { $0 }
+        #expect(recorded.contains { $0.failure?.reason == .type })
+        #expect(!String(reflecting: recorded).contains("private-fixture"))
+    }
+
     @Test func authenticationFailureDetails() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [UtilityFixture.self]
@@ -83,6 +112,8 @@ private final class UtilityFixture: URLProtocol, @unchecked Sendable {
             data = #"{"al":{"token":"fixtureUtility"}}"#
         case "/api/v1/ui/app/dev/status" where request.httpMethod == "GET" && request.value(forHTTPHeaderField: "Authorization") == "fixtureUtility" && url.query == "did=001234567890123&more=false":
             data = #"{"device":{"gene":{"status":1}}}"#
+        case "/api/v1/ui/app/dev/home/1" where url.query == "did=001234567890124":
+            data = #"{"prepay":"0","payItems":[{"type":"91"}],"device":{"gene":{"status":"97"}}}"#
         case "/api/v1/ui/app/dev/home/1" where request.httpMethod == "GET"
             && request.value(forHTTPHeaderField: "Authorization") == "fixtureUtility"
             && url.query == "did=001234567890123":
@@ -98,6 +129,8 @@ private final class UtilityFixture: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         if url.path == "/api/v1/dev/start" && url.query?.contains("ptype=21") == true {
             client?.urlProtocol(self, didLoad: Data(#"{"code":-88}"#.utf8))
+        } else if request.value(forHTTPHeaderField: "X-Fixture") == "bad-message" {
+            client?.urlProtocol(self, didLoad: Data(CompatibilitySamples.malformedRejection.utf8))
         } else if request.value(forHTTPHeaderField: "X-Fixture") == "failure" {
             let reason = url.path.hasSuffix("/code") ? "错误 12345" : "请升级最新版应用"
             client?.urlProtocol(self, didLoad: Data("{\"code\":-1,\"msg\":\"\(reason)\"}".utf8))

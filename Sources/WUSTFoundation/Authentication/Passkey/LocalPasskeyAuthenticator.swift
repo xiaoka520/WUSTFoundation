@@ -10,8 +10,19 @@ import Security
 /// This is not an Apple Passwords passkey and does not import or copy browser credentials.
 @MainActor
 public final class LocalPasskeyAuthenticator {
+    /// 本地通行密钥请求或用户验证失败的原因。
     public enum Failure: Error, LocalizedError {
-        case invalidRequest, unsupportedAlgorithm, keyUnavailable, cancelled, storage(OSStatus)
+        /// 通行密钥请求无效或不属于学校官方来源。
+        case invalidRequest
+        /// 学校要求的认证器参数不受本机实现支持。
+        case unsupportedAlgorithm
+        /// 本机安全密钥不可用，请检查设备密码和 Secure Enclave 支持。
+        case keyUnavailable
+        /// 已取消系统身份验证。
+        case cancelled
+        /// 本地密钥读写失败，关联值为系统错误码。
+        case storage(OSStatus)
+        /// 供调用方展示的本地化错误说明。
         public var errorDescription: String? {
             switch self {
             case .invalidRequest: "通行密钥请求无效或不属于学校官方来源。"
@@ -33,6 +44,7 @@ public final class LocalPasskeyAuthenticator {
     private static let origin = "https://auth.wust.edu.cn"
     private var busy = false
 
+    /// 本地通行密钥操作采用的用户验证方式。
     public enum VerificationMode: Sendable {
         /// Requests system user verification for each registration and assertion.
         case system
@@ -47,9 +59,12 @@ public final class LocalPasskeyAuthenticator {
         var registrationFlags: UInt8 { requiresUserVerification ? 0x45 : 0x41 }
     }
 
+    /// 当前选用的验证方式。
     public let verificationMode: VerificationMode
+    /// 是否允许跨设备同步凭证。
     public let synchronizesCredentials: Bool
 
+    /// 指定本地验证方式以及是否同步新凭证。
     public init(verificationMode: VerificationMode = .system, synchronizesCredentials: Bool = true) {
         self.verificationMode = verificationMode
         self.synchronizesCredentials = synchronizesCredentials
@@ -169,6 +184,7 @@ public final class LocalPasskeyAuthenticator {
                 "clientDataJSON": AuthServerPasskeyService.encode(clientData)], "clientExtensionResults": [String: String]()])
     }
 
+    /// 使用本机凭证响应指定认证请求。断言只能交给发起挑战的服务。
     public func assert(_ request: AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion {
         do { return try await assertCore(request) }
         catch { throw WUSTOperation.registerPasskey.outward(error) }

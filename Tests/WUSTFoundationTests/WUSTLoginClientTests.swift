@@ -922,8 +922,13 @@ struct WUSTLoginClientTests {
     @Test func unknownCheckPageIsAnErrorRatherThanLoginRequired() async throws {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
-        LoginTestServer.shared.update { $0.blankPageBody = "unexpected response" }
-        await #expect { try await client.ensureSession() } throws: { ($0 as? WUSTFailure)?.code == .unexpectedContent }
+        let pages = ["unexpected response", "<script>setTimeout(showNotice, 500)</script>",
+                     "<script>const text = '系统维护';</script><p>未知页面</p>"]
+        for page in pages {
+            LoginTestServer.shared.update { $0.blankPageBody = page }
+            await #expect { try await client.ensureSession() } throws: { ($0 as? WUSTFailure)?.code == .unexpectedContent }
+        }
+        #expect(LoginTestServer.shared.count("/authserver/login") == 0)
         LoginTestServer.shared.update { $0.blankPageBody = "" }
         #expect(isAuthenticated(try await client.ensureSession()))
     }

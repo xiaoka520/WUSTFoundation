@@ -1,11 +1,14 @@
 import Foundation
 
+/// 使用学工会话读取第二课堂成绩。
 public struct SecondClassService: Sendable {
     private static let baseURL = URL(string: "https://xg.wust.edu.cn/xsfw/sys/dektapp/")!
     static let entryURL = baseURL.appendingPathComponent("*default/index.do")
 
+    /// 创建通过学工会话读取第二课堂成绩的服务。
     public init() {}
 
+    /// 读取第二课堂成绩单。保留服务端课程类别与十进制学分。
     public func fetchTranscript(using session: URLSession) async throws -> SecondClassTranscript {
         do { return try await fetchTranscriptCore(using: session) }
         catch { throw WUSTOperation.secondClassTranscript.outward(error) }

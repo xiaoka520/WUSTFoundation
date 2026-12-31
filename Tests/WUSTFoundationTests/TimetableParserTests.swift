@@ -56,9 +56,10 @@ struct TimetableParserTests {
         } throws: { ($0 as? WUSTFailure)?.code == .missing }
     }
 
-    @Test func wrongWeekdayOrderAndMissingCellAreRejected() {
+    @Test func duplicateWeekdayAndMissingCellAreRejected() {
         let cells = Array(repeating: "", count: 7)
-        let weekdays = Array(TimetableHTML.weekdays.reversed())
+        var weekdays = TimetableHTML.weekdays
+        weekdays[0] = "周日"
         #expect {
             try TimetableParser().parse(
                 from: TimetableHTML.page(cells: cells, weekdays: weekdays),
@@ -172,6 +173,24 @@ struct TimetableParserTests {
     func unsupportedTimeFormatsThrow(_ text: String) {
         #expect(throws: TimetableError.invalidTimeFormat) {
             try TimetableTimeParser().parse(from: text, maxWeek: 30, maxSection: 12)
+        }
+    }
+}
+
+extension TimetableParserTests {
+    @Test func mapsReorderedWeekdaysAndChecksTerm() throws {
+        let course = TimetableHTML.course(name: "示例", time: "1-6(周)[1-2节]", location: "A")
+        let html = TimetableHTML.page(cells: [course] + Array(repeating: "", count: 6),
+            weekdays: ["周　日"] + Array(TimetableHTML.weekdays.dropLast()))
+            .replacingOccurrences(of: "<th></th>", with: "<th></th><th>备注</th>")
+            .replacingOccurrences(of: "第一大节</th>", with: "第一大节</th><td>备注</td>")
+        func parse(_ page: String) throws -> Timetable {
+            try TimetableParser().parseCore(from: page, term: TimetableHTML.term, maxWeek: 30, maxSection: 12)
+        }
+        #expect(try parse(html).meetings.first?.weekday == .sunday)
+        for bad in [html + html, html + "<a rel=next>更多</a>",
+                    "<select id=xnxq01id><option selected value=wrong>其他</option></select>" + html] {
+            #expect(throws: TimetableError.self) { try parse(bad) }
         }
     }
 }

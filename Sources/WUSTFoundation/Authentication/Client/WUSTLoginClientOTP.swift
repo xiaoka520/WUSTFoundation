@@ -45,9 +45,11 @@ extension WUSTLoginClient {
     // exclusive. Each step also re-checks the pending challenge id and generation after every await.
     // The actor's isolation alone is *not* relied on for mutual exclusion.
 
+    /// 本机当前账号的动态口令配置状态。
     public enum OTPStatus: Sendable, Equatable {
         /// No confirmed secret for this account on this client.
         case notConfigured
+        /// 本机已有动态口令，关联值提供签发方和账号标签。
         case configured(issuer: String?, accountLabel: String?)
     }
 
@@ -203,18 +205,21 @@ extension WUSTLoginClient {
         return image
     }
 
+    /// 用于导入动态口令的配置链接或二维码图片。
     public enum OTPImportSource: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
         /// A standard `otpauth://` URI pasted by the user (or a school QR link in that format).
         case uri(String)
         /// QR image data (JPEG/PNG bytes or a `data:` URL) to decode.
         case qrImage(Data)
 
+        /// 供调用方阅读的文本表示。
         public var description: String {
             switch self {
             case .uri: "OTPImportSource.uri(<redacted>)"
             case .qrImage(let data): "OTPImportSource.qrImage(\(data.count) bytes)"
             }
         }
+        /// 供调试器展示的文本表示。
         public var debugDescription: String { description }
     }
 
@@ -235,11 +240,13 @@ extension WUSTLoginClient {
         return secret
     }
 
+    /// 确认动态口令时的位数限制或本机校验失败。
     public enum OTPConfirmationError: Error, Sendable, Equatable, LocalizedError {
         /// The user's code did not match what this secret generates for the current step ±1.
         case localMismatch
-        /// The school's OTP submission only accepts six digits.
+        /// 动态口令位数不受支持，保留原始位数。
         case unsupportedDigits(Int)
+        /// 供调用方展示的本地化错误说明。
         public var errorDescription: String? {
             switch self {
             case .localMismatch: "输入的动态口令与导入的令牌不一致，请确认验证器已保存同一条目、手机时间准确后重试。"
@@ -286,17 +293,22 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 需要动态口令但本机没有对应配置。
     public struct OTPNotConfiguredError: Error, Sendable, Equatable, LocalizedError {
+        /// 表示当前账号没有可用的动态口令配置。
         public init() {}
+        /// 供调用方展示的本地化错误说明。
         public var errorDescription: String? { "尚未配置 OTP 安全令牌，请先绑定或导入。" }
     }
 
+    /// 动态口令被拒绝或已用尽允许的验证次数。
     public enum OTPVerificationError: Error, Sendable, Equatable, LocalizedError {
         /// Bounded attempts exhausted for this challenge; fall back to another method.
         case attemptsExhausted
         /// Rejected by the school. Secret kept.
         case rejectedByServer
 
+        /// 供调用方展示的本地化错误说明。
         public var errorDescription: String? {
             switch self {
             case .attemptsExhausted: "动态口令多次未通过，请检查验证器时间后重试，或改用短信验证。"

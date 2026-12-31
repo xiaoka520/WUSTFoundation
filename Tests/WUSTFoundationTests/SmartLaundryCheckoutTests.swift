@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import Synchronization
 @testable import WUSTFoundation
 private func checkoutService() -> SmartLaundryDiscovery {
     let config = URLSessionConfiguration.ephemeral
@@ -33,8 +32,8 @@ private let sampleQR = "http://\(DeviceHosts.washerLink)/u_download.html?type=\(
     } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
 }
 private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
-    static let attempts = Mutex((arguments: 0, queries: 0))
-    static let cancellations = Mutex(0)
+    static let attempts = TestLocked((arguments: 0, queries: 0))
+    static let cancellations = TestLocked(0)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -62,6 +61,12 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
             data = #"{"orderId":9,"deviceId":"A","payPrice":"1.00","status":10,"payFlag":0}"#
         case "/api/v1/payment/methods" where query.contains(URLQueryItem(name: "orderId", value: "9")):
             data = #"{"channels":null}"#
+        case "/api/v1/orders/10/detail":
+            data = #"{"orderId":10,"deviceId":"A","payPrice":"1.00","payFlag":0}"#
+        case "/api/v1/orders/11/detail":
+            data = #"{"orderId":11,"deviceId":"A","payPrice":"1.00","status":10,"payFlag":null}"#
+        case "/api/v1/orders/12/detail":
+            data = #"{"orderId":12,"deviceId":"A","payPrice":"1.00","status":10,"payFlag":0,"deviceWashModelId":true}"#
         case "/api/v1/orders/8/detail":
             data = #"{"orderId":8,"deviceId":"A","payPrice":true,"status":10,"payFlag":0}"#
         case "/api/v1/payment/arguments" where query.contains(URLQueryItem(name: "orderId", value: "7")):
@@ -214,10 +219,10 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
     let api = checkoutService()
     let washer = try await api.scanWasher(qrCode: sampleQR, credential: token)
     let bill = try await api.fetchBill(orderID: "1", washer: washer, credential: token)
-    let key = LaundryMutations.Resource.order(bill.orderID)
+    let key = DeviceMutations.Resource.order(bill.orderID)
     let isolated = try SmartLaundryCredential(token: "isolated")
-    try await LaundryMutations.shared.perform(key, for: isolated) {
-        try await LaundryMutations.shared.perform(key, for: other) {}
+    try await DeviceMutations.shared.perform(key, for: isolated) {
+        try await DeviceMutations.shared.perform(key, for: other) {}
         await #expect {
             try await checkoutService().prepareWalletPayment(bill: bill, credential: isolated)
         } throws: { ($0 as? WUSTFailure)?.code == .busy }
@@ -225,7 +230,7 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
             try await api.cancelWasherOrder(bill: bill, credential: isolated)
         } throws: { ($0 as? WUSTFailure)?.code == .busy }
     }
-    try await LaundryMutations.shared.perform(key, for: isolated) {}
+    try await DeviceMutations.shared.perform(key, for: isolated) {}
 }
 
 @Test func paymentMethodFailureKeepsOriginalBill() async throws {
@@ -236,5 +241,26 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
     let failure = try #require(bill.paymentMethodFailure)
     #expect(failure.reason == .null)
     #expect(failure.fieldPath == ["data", "channels"])
-    await #expect(throws: failure) { try await api.prepareWalletPayment(bill: bill, credential: token) }
+    #expect(failure.operation == .laundryOrder && failure.submissionOutcome == nil)
+    await #expect { try await api.prepareWalletPayment(bill: bill, credential: token) } throws: {
+        guard let change = $0 as? WUSTFailure else { return false }
+        return change.operation == .laundryChange && change.submissionOutcome == .notSubmitted
+            && change.reason == failure.reason && change.fieldPath == failure.fieldPath
+            && change.diagnosticID == failure.diagnosticID
+    }
+}
+
+@Test func malformedBillCannotSilentlyBecomeInactive() async throws {
+    let api = checkoutService(), token = try SmartLaundryCredential(token: "demo")
+    let washer = try await api.scanWasher(qrCode: sampleQR, credential: token)
+    let cases: [(String, String, WUSTFailureReason)] = [
+        ("8", "payPrice", .type), ("10", "status", .missing),
+        ("11", "payFlag", .null), ("12", "deviceWashModelId", .type)
+    ]
+    for (order, field, reason) in cases {
+        await #expect { try await api.fetchBill(orderID: order, washer: washer, credential: token) } throws: {
+            guard let failure = $0 as? WUSTFailure else { return false }
+            return failure.fieldPath == ["data", field] && failure.reason == reason
+        }
+    }
 }

@@ -3,6 +3,24 @@ import Testing
 @testable import WUSTFoundation
 @Suite(.serialized)
 struct ChaoxingInboxTests {
+    @Test func invalidCourseProgressCannotBecomeEmptyHomework() throws {
+        let course = ChaoxingCourse(name: "课程", course: "1", clazz: "2", cpi: "3", entry: URL(string: "https://example.invalid")!)
+        for progress in ["0/?/0", "0//0", "2/1", "1/-1"] {
+            let html = "<div class='work-progress-box'><span>\(progress)</span></div>"
+            #expect(throws: ChaoxingCourseError.invalidPagination) { try course.homework(html, reference: Date()) }
+        }
+        let cases: [(String, WUSTFailureReason, [String])] = [
+            (#"{"status":true}"#, .missing, ["data"]),
+            (#"{"status":true,"data":null}"#, .null, ["data"]),
+            (#"{"status":true,"data":{"activeList":{}}}"#, .type, ["data", "activeList"]),
+            (#"{"status":true,"data":{"activeList":[{"type":77,"nameOne":42,"nameFour":"other"}]}}"#, .type, ["data", "activeList", "nameOne"])
+        ]
+        for (json, reason, path) in cases {
+            #expect { try course.tasks(Data(json.utf8), icon: .aiPractice) } throws: {
+                ($0 as? WUSTFailure)?.reason == reason && ($0 as? WUSTFailure)?.fieldPath == path
+            }
+        }
+    }
     @Test func deadlineInShanghai() throws {
         let notice = try #require(try ChaoxingAssignmentNotice(row: [
             "title": " 作业：《英语》朗读 ",
@@ -75,6 +93,10 @@ struct ChaoxingInboxTests {
         ]
         for (body, reason, type) in cases {
             let expected = ChaoxingInboxError.response(.init(page: 2, httpStatus: 200, reason: reason, valueType: type))
+            let failure = WUSTOperation.inbox.failure(for: expected)
+            #expect(failure.inboxReason == reason && failure.inboxPage == 2)
+            #expect(failure.diagnosticCopy.inboxReason == reason && !failure.fieldPath.isEmpty)
+            #expect(!String(reflecting: failure).contains("private-"))
             #expect(throws: expected) {
                 try ChaoxingInboxPage(data: Data(body.utf8), httpStatus: 200, page: 2, seen: &seen)
             }
@@ -95,7 +117,10 @@ struct ChaoxingInboxTests {
         #expect(partial.notices.map(\.title) == ["作业：练习2", "作业：练习10"])
         #expect(partial.incompleteReason == issue)
         InboxProtocol.reset([first, second, ambiguous])
-        await #expect { try await client.fetchChaoxingAssignmentNotices() } throws: { ($0 as? WUSTFailure)?.code == .format }
+        await #expect { try await client.fetchChaoxingAssignmentNotices() } throws: {
+            guard let failure = $0 as? WUSTFailure else { return false }
+            return failure.code == .missing && failure.inboxPage == 3 && failure.inboxReason == .invalidNotices
+        }
         InboxProtocol.reset([first, #"{"status":true,"notices":{"list":[]}}"#])
         let complete = try await client.fetchChaoxingAssignmentResult()
         #expect(complete.incompleteReason == nil && complete.notices.count == 1)
@@ -106,11 +131,12 @@ struct ChaoxingInboxTests {
         let result = try await client.fetchChaoxingAssignmentResult()
         #expect(result.incompleteReason == nil)
         #expect(result.notices.map(\.title) == ["作业:第二页", "作业：练习", "作业:英语朗读 5-5"])
+        let expected: [WUSTErrorCode] = [.missing, .denied, .inconsistent, .null, .type]
         for (index, pages) in [[tail], [first, #"{"status":false}"#], [first, first],
                       [first, #"{"status":true,"notices":null}"#], [first, #"{"status":true,"notices":[]}"#]].enumerated() {
             InboxProtocol.reset(pages)
             await #expect { try await client.fetchChaoxingAssignmentResult() } throws: {
-                ($0 as? WUSTFailure)?.code == (index == 1 ? .denied : .format)
+                ($0 as? WUSTFailure)?.code == expected[index]
             }
         }
     }

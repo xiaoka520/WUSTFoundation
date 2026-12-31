@@ -1,4 +1,5 @@
 import Foundation
+/// 用于恢复 WE Learn 账号会话的敏感信息。
 public struct WeLearnSessionSnapshot: Codable, Sendable, Equatable {
     let account: String
     let cookies: [Cookie]

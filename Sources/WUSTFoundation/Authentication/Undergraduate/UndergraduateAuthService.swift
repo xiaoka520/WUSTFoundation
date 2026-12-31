@@ -1,21 +1,37 @@
 import Foundation
 
+/// 从校园登录进入本科教务系统时的跳转和会话错误。
 public enum UndergraduateAuthServiceError: Error, Equatable, Sendable, LocalizedError {
+    /// 教务请求地址无效。
     case invalidURL
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
+    /// 校验前没有适用于学生信息页的教务 Cookie。
     case cookieMissing
+    /// 教务会话响应无法按 UTF-8 解码。
     case invalidEncoding //UTF-8解码失败
-    case invalidSession //html.contains("script")
+    /// 教务会话校验未通过，需要重新登录。
+    case invalidSession // Explicit teaching-to-CAS navigation.
+    /// 教务系统提示服务正在维护或已停用。
     case systemUnavailable //"禁用"
+    /// 教务系统提示学生记录不存在。
     case studentRecordNotFound //"不存在"
+    /// 教务系统返回服务异常页面。
     case remoteSystemError //"500"
+    /// 当前会话没有可用的 Cookie 容器。
     case cookieStorageUnavailable
+    /// 导入来源中没有教务域 Cookie，无法确认教务会话已建立。
     case teachingCookieNotReceived
+    /// 收到的教务 Cookie 已过期或路径不适用于学生信息页。
     case teachingCookieScopeMismatch
+    /// 来源中存在可用教务 Cookie，但复制后的会话中没有。
     case cookieCopyFailed
+    /// 教务 Cookie 在会话校验后已不可用。
     case cookieLostDuringValidation
+    /// 教务会话校验跳离预期页面，需要重新登录。
     case sessionRedirected
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidURL: "教务请求地址无效。"
@@ -37,8 +53,10 @@ public enum UndergraduateAuthServiceError: Error, Equatable, Sendable, Localized
 
 }
 
+/// 使用现有校园身份建立本科教务会话。
 public struct UndergraduateAuthService: Sendable {
 
+    /// 创建用于校验本科教务登录状态的服务。
     public init() {}
 
     func importSessionCookies(
@@ -140,24 +158,32 @@ public struct UndergraduateAuthService: Sendable {
         }
 
         try AuthServerNavigation.checkGateway(data: data, url: httpResponse.url)
-        guard let finalURL = httpResponse.url,
-              finalURL.scheme == url.scheme,
-              finalURL.host == url.host,
-              finalURL.path == url.path else {
-            throw UndergraduateAuthServiceError.sessionRedirected
+        do { try ParsingDiagnostics.inspectPage(data) }
+        catch WUSTFailureReason.maintenance { throw UndergraduateAuthServiceError.systemUnavailable }
+        catch WUSTFailureReason.http(500) { throw UndergraduateAuthServiceError.remoteSystemError }
+        guard let finalURL = httpResponse.url, HTTPRedirectPolicy.validate(.sameResource, from: url, to: finalURL) else {
+            if let destination = httpResponse.url, AuthServerNavigation.target(for: destination)?.requiresLogin == true {
+                throw UndergraduateAuthServiceError.sessionRedirected
+            }
+            throw WUSTOperation.teaching.issue(.redirect, "sessionPage")
         }
 
+        // This endpoint alone uses a blank document as success. A script, a number in
+        // a URL, or an unrelated redirect cannot prove the teaching cookie has expired.
+        if ParsingDiagnostics.shape(data) == .blank { return }
         guard let html = String(data: data, encoding: .utf8) else {
             throw UndergraduateAuthServiceError.invalidEncoding
         }
-
-        if html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
-        if ["禁用", "系统维护", "服务维护", "维护中"].contains(where: html.contains) {
+        let message = html.trimmingCharacters(in: .whitespacesAndNewlines)
+        if message.isEmpty { return }
+        if message.contains("禁用") || ["系统维护", "服务维护", "维护中"].contains(message) {
             throw UndergraduateAuthServiceError.systemUnavailable
         }
-        if html.contains("不存在") { throw UndergraduateAuthServiceError.studentRecordNotFound }
-        if html.contains("500") { throw UndergraduateAuthServiceError.remoteSystemError }
-        if html.lowercased().contains("script") { throw UndergraduateAuthServiceError.invalidSession }
+        if message.contains("不存在") { throw UndergraduateAuthServiceError.studentRecordNotFound }
+        if message == "500" { throw UndergraduateAuthServiceError.remoteSystemError }
+        if AuthServerNavigation.targets(in: data, relativeTo: finalURL).contains(where: \.requiresLogin) {
+            throw UndergraduateAuthServiceError.invalidSession
+        }
         throw WUSTOperation.teaching.issue(.unexpectedContent, "sessionPage")
 
     }
@@ -181,6 +207,7 @@ public struct UndergraduateAuthService: Sendable {
         return cookie
     }
 
+    /// 读取指定会话当前的教务 Cookie。返回值不能作为长期有效的登录证明。
     public func currentSessionCookie(
         using session: URLSession,
         diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil

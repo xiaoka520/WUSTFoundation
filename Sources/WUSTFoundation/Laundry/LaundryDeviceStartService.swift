@@ -1,15 +1,19 @@
 import Foundation
+/// 解析设备、查询程序和支付方式并处理设备订单。
 public struct LaundryDeviceStartService: Sendable {
     private let api: LaundryAPI
     private let orders: LaundryOrderService
+    /// 创建设备操作服务，后续请求需传入对应账号的凭证。
     public init() {
         api = LaundryAPI(profile: .signedApp)
         orders = LaundryOrderService()
     }
+    /// 使用调用方提供的网络会话，后续请求沿用该会话的配置。
     public init(session: URLSession) {
         api = LaundryAPI(profile: .signedApp, session: session)
         orders = LaundryOrderService(session: session)
     }
+    /// 用扫码结果解析设备和所属门店，不创建订单。
     public func resolveQRCode(_ code: LaundryQRCode, credential: LaundryCredential) async throws -> LaundryScannedDevice {
         do { return try await resolveQRCodeCore(code, credential: credential) }
         catch { throw WUSTOperation.deviceRead.outward(error) }
@@ -20,6 +24,7 @@ public struct LaundryDeviceStartService: Sendable {
         guard Self.isGoodsID(result.id) else { throw LaundryQueryError.responseFailure(.invalidDeviceID) }
         return result
     }
+    /// 使用商品标识查询设备、机构和支持的付款方式。
     public func fetchDetails(goodsID: String, credential: LaundryCredential) async throws -> LaundryDeviceDetails {
         do { return try await fetchDetailsCore(goodsID: goodsID, credential: credential) }
         catch { throw WUSTOperation.deviceRead.outward(error) }
@@ -34,6 +39,7 @@ public struct LaundryDeviceStartService: Sendable {
         }
         return result
     }
+    /// 查询设备当前可选的运行程序与价格。
     public func fetchModes(goodsID: String, credential: LaundryCredential) async throws -> [LaundryDeviceMode] {
         do { return try await fetchModesCore(goodsID: goodsID, credential: credential) }
         catch { throw WUSTOperation.deviceRead.outward(error) }
@@ -48,6 +54,7 @@ public struct LaundryDeviceStartService: Sendable {
         }
         return result
     }
+    /// 将扫码记录、设备详情和运行程序组合成可供选择的选项。
     public func fetchOptions(qrCode: LaundryQRCode, credential: LaundryCredential) async throws -> LaundryDeviceOptions {
         do { return try await fetchOptionsCore(qrCode: qrCode, credential: credential) }
         catch { throw WUSTOperation.deviceRead.outward(error) }
@@ -59,10 +66,11 @@ public struct LaundryDeviceStartService: Sendable {
         let modes = try await fetchModes(goodsID: scanned.id, credential: credential)
         return LaundryDeviceOptions(scannedDevice: scanned, device: device, modes: modes)
     }
+    /// 提交一次下单请求。同一账号对同一设备的并发下单会被拒绝。
     public func createTrade(goodsID: String, modeID: String, promotions: [LaundryPromotion] = [],
                             credential: LaundryCredential) async throws -> LaundryTrade {
         do {
-            return try await LaundryMutations.shared.perform(.device(goodsID), for: credential) {
+            return try await DeviceMutations.shared.perform(.device(goodsID), for: credential) {
                 try await createTradeCore(goodsID: goodsID, modeID: modeID, promotions: promotions, credential: credential)
             }
         }
@@ -85,10 +93,11 @@ public struct LaundryDeviceStartService: Sendable {
         guard Self.isOrderID(result.orderID), !result.tradeNo.isEmpty else { throw LaundryQueryError.responseFailure(.invalidTrade) }
         return result
     }
+    /// 以已有订单准备支付，不会新建订单。返回参数仅供支付流程使用。
     public func preparePayment(orderID: String, method: LaundryPaymentMethod = LaundryPaymentMethod(rawValue: 1501)!,
                                credential: LaundryCredential) async throws -> LaundryPayment {
         do {
-            return try await LaundryMutations.shared.perform(.order(orderID), for: credential) {
+            return try await DeviceMutations.shared.perform(.order(orderID), for: credential) {
                 try await preparePaymentCore(orderID: orderID, method: method, credential: credential)
             }
         }
@@ -109,6 +118,7 @@ public struct LaundryDeviceStartService: Sendable {
         }
         return result
     }
+    /// 以已有订单准备支付，不会新建订单。返回参数仅供支付流程使用。
     public func preparePayment(binding: LaundryPaymentBinding, credential: LaundryCredential) async throws -> LaundryPayment {
         do { return try await preparePaymentCore(binding: binding, credential: credential) }
         catch { throw WUSTOperation.deviceChange.outward(error) }
@@ -117,6 +127,7 @@ public struct LaundryDeviceStartService: Sendable {
     func preparePaymentCore(binding: LaundryPaymentBinding, credential: LaundryCredential) async throws -> LaundryPayment {
         try await preparePayment(orderID: binding.orderID, method: binding.method, credential: credential)
     }
+    /// 检查设备支持的支付类型。指定未支持的付款方式时抛出错误。
     public func selectPaymentMethod(options: LaundryDeviceOptions,
                                     preferred: LaundryPaymentMethod? = nil) throws -> LaundryPaymentMethod {
         do { return try selectPaymentMethodCore(options: options, preferred: preferred) }
@@ -130,10 +141,11 @@ public struct LaundryDeviceStartService: Sendable {
         }
         return LaundryPaymentMethod(rawValue: 1501)!
     }
+    /// 创建订单并准备预支付。若失败包含 pendingPayment，请保留绑定以便核对原单。
     public func prepareStart(options: LaundryDeviceOptions, modeID: String, paymentMethod: LaundryPaymentMethod? = nil,
                              promotions: [LaundryPromotion] = [], credential: LaundryCredential) async throws -> LaundryPreparedDeviceStart {
         do {
-            return try await LaundryMutations.shared.perform(.device(options.device.goodsID), for: credential) {
+            return try await DeviceMutations.shared.perform(.device(options.device.goodsID), for: credential) {
                 try await prepareStartCore(options: options, modeID: modeID, paymentMethod: paymentMethod, promotions: promotions, credential: credential)
             }
         }
@@ -158,6 +170,7 @@ public struct LaundryDeviceStartService: Sendable {
             throw LaundryPaymentPreparationError(trade: trade, binding: binding, underlyingError: error)
         }
     }
+    /// 通过原订单查询启动状态。响应丢失时先查询，避免再次创建订单。
     public func fetchStartStatus(orderID: String, credential: LaundryCredential) async throws -> LaundryOrderSnapshot {
         do { return try await fetchStartStatusCore(orderID: orderID, credential: credential) }
         catch { throw WUSTOperation.deviceRead.outward(error) }

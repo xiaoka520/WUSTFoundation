@@ -84,3 +84,71 @@ struct IPv4NetworkTests {
         print("IPv4 anonymous probe: status=\(http.statusCode), HTTPS hostname and cookie checks passed")
     }
 }
+
+#if os(macOS)
+extension IPv4NetworkTests {
+    /// Opt-in anonymous field check. Create "second" and "restored" markers in a
+    /// private temporary directory after each confirmed change of network.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WUST_ROAM_DIR"] != nil))
+    func anonymousReadAcrossNetworkChange() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["WUST_ROAM_DIR"])
+        let base = URL(fileURLWithPath: path, isDirectory: true)
+        let client = try WUSTLoginClient(username: "synthetic")
+        let endpoint = try #require(URL(string: "https://bkjx.wust.edu.cn/jsxsd/"))
+        for stage in ["first", "second", "restored"] {
+            let marker = base.appendingPathComponent(stage)
+            if stage != "first" {
+                for _ in 0..<1200 {
+                    if FileManager.default.fileExists(atPath: marker.path) { break }
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                }
+                try #require(FileManager.default.fileExists(atPath: marker.path))
+            }
+            let start = Date()
+            let tunnel = await client.ipv4Tunnel
+            let before = tunnel?.connectionCount ?? 0
+            async let reference = Self.anonymousReference(endpoint)
+            var result: String
+            do {
+                let status = try await client.withSiteSession { session in
+                    let request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+                    let response = try await HTTPTransport().send(request, using: session, replay: .readOnly)
+                    try ParsingDiagnostics.inspectPage(response.data)
+                    return response.http.statusCode
+                }
+                result = String(status)
+            } catch {
+                let code = (error as? URLError)?.errorCode
+                result = code.map(String.init) ?? WUSTOperation.transport.failure(for: error).code.rawValue
+            }
+            let elapsed = Int(Date().timeIntervalSince(start) * 1000)
+            let count = (tunnel?.connectionCount ?? 0) - before
+            let report = await "sdk=\(result) ms=\(elapsed) connections=\(count) direct=\(reference)"
+            try Data(report.utf8).write(to: marker.appendingPathExtension("result"), options: .atomic)
+            #expect(result == "200", "Stage: \(stage)")
+        }
+    }
+
+    private static func anonymousReference(_ url: URL) async -> String {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (_, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: 8))
+            return String((response as? HTTPURLResponse)?.statusCode ?? 0)
+        } catch { return String((error as NSError).code) }
+    }
+}
+#endif
+
+extension IPv4NetworkTests {
+    @Test func sameInterfaceWithDifferentGatewayRetiresOldRoute() {
+        let initial = IPv4Route(usable: true, gateways: [.hostPort(host: "192.0.2.1", port: .any)], interfaces: [1])
+        let changed = IPv4Route(usable: true, gateways: [.hostPort(host: "192.0.2.2", port: .any)], interfaces: [1])
+        let lost = IPv4Route(usable: false, gateways: [], interfaces: [])
+        #expect(!initial.invalidated(by: initial))
+        #expect(initial.invalidated(by: changed))
+        #expect(changed.invalidated(by: initial))
+        #expect(initial.invalidated(by: lost))
+        #expect(!lost.invalidated(by: changed))
+    }
+}

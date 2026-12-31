@@ -1,6 +1,7 @@
 import Foundation
 
-struct LibraryRequestFactory {
+struct LibraryRequestFactory: Sendable {
+    private let site = SiteConfiguration(timeout: 30)
     private let baseURL = "https://libsys.wust.edu.cn"
     private let statisticsPath = "/meta-local/opac/users/stats"
 
@@ -74,19 +75,11 @@ struct LibraryRequestFactory {
             URLQueryItem(name: "pageSize", value: String(pageSize))
         ]
         guard let requestURL = components?.url else { throw LibraryError.invalidURL }
-        var request = URLRequest(url: requestURL)
-        request.httpMethod = "GET"
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        return request
+        return site.request(url: requestURL, cookie: cookie)
     }
 
     private func get(path: String, cookie: String) throws -> URLRequest {
-        var request = URLRequest(url: try url(path: path))
-        request.httpMethod = "GET"
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        return request
+        return site.request(url: try url(path: path), cookie: cookie)
     }
 
     private func url(path: String) throws -> URL {

@@ -10,6 +10,49 @@ struct LaundryOrderTests {
     private var credential: LaundryCredential {
         LaundryCredential(userID: "fixture", firstVerifiedAt: .now, lastVerifiedAt: .now, token: "fixture+token")
     }
+    private func account(_ token: String) -> LaundryCredential {
+        LaundryCredential(userID: "fixture", firstVerifiedAt: .now, lastVerifiedAt: .now, token: token)
+    }
+    @Test func limitedPageSizeStillFindsLateOrder() async throws {
+        for scenario in ["limited", "limited-marker"] {
+            let api = service()
+            let first = try await api.fetchOrders(credential: account(scenario))
+            #expect(first.items.count == 2 && first.nextPage == 2)
+            let second = try await api.fetchOrders(credential: account(scenario), page: 2)
+            #expect(second.items.map(\.id) == ["running-washer"] && second.nextPage == nil)
+            let running = try await api.fetchRunningWashers(credential: account(scenario))
+            #expect(running.map(\.order.id) == ["running-washer"])
+        }
+    }
+
+    @Test func changingPagesCannotPublishPartialOrders() async throws {
+        LaundrySamples.headChanged.withLock { $0 = false }
+        for scenario in ["changed-count", "changed-head"] {
+            await #expect { try await service().fetchRunningWashers(credential: account(scenario)) }
+                throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
+        }
+    }
+
+    @Test func livePaginationAndContradictoryCounts() async throws {
+        let api = service()
+        let noHistory = try await api.fetchOrders(credential: account("no-history"))
+        #expect(noHistory.items.isEmpty && noHistory.nextPage == nil)
+        let first = try await api.fetchOrders(credential: account("marker"))
+        #expect(first.items.count == 10 && first.nextPage == 2)
+        let last = try await api.fetchOrders(credential: account("marker"), page: 2)
+        #expect(last.items.count == 1 && last.nextPage == nil)
+        let empty = try await api.fetchRunningWashers(credential: account("exact"))
+        #expect(empty.isEmpty)
+        for (token, code) in [("absent", WUSTErrorCode.missing), ("null", .null)] {
+            await #expect { try await api.fetchRunningWashers(credential: account(token)) }
+                throws: { ($0 as? WUSTFailure)?.code == code }
+        }
+        for token in ["repeat", "truncated", "oversize"] {
+            await #expect { try await api.fetchRunningWashers(credential: account(token)) }
+                throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
+        }
+    }
+
     @Test func creationTimeUsesBeijingTimeAndToleratesInvalidEntries() async throws {
         let orders = try await service().fetchOrders(credential: credential).items
         #expect(orders.count == 10)
@@ -67,20 +110,20 @@ private final class LaundryOrderProtocol: URLProtocol, @unchecked Sendable {
             }
             let token = fields.first { $0.name == "token" }?.value
             let data: [String: Any]
-            if token == "expired" {
+            if token == "absent" { data = ["code": 0] }
+            else if token == "null" { data = ["code": 0, "data": NSNull()] }
+            else if token == "expired" {
                 data = ["code": 2, "data": NSNull()]
             } else {
-                guard token == "fixture+token" else { throw URLError(.userAuthenticationRequired) }
+                guard let token else { throw URLError(.userAuthenticationRequired) }
                 switch (request.httpMethod, url.path) {
                 case ("GET", "/order/list"):
-                    let page = fields.first { $0.name == "page" }?.value
-                    let items = page == "1" ? (0..<9).map { order(id: "done-\($0)", status: 3) } +
-                        [order(id: "running-water", washer: false)] :
-                        [order(id: "running-washer"), order(id: "completed", status: 3)]
-                    data = ["code": 0, "data": ["total": 12, "items": items]]
+                    let page = try #require(fields.first { $0.name == "page" }?.value.flatMap(Int.init))
+                    let size = try #require(fields.first { $0.name == "pageSize" }?.value.flatMap(Int.init))
+                    data = try LaundrySamples.list(scenario: token, page: page, size: size)
                 case ("POST", "/order/detail"):
                     let id = fields.first { $0.name == "orderId" }?.value ?? ""
-                    var detail = order(id: id, status: id == "completed" ? 3 : 2)
+                    var detail = LaundrySamples.order(id: id, status: id == "completed" ? 3 : 2)
                     if id != "unknown-time" { detail["completeTime"] = "2026-11-09 21:02:22" }
                     data = ["code": 0, "data": detail]
                 default:
@@ -111,20 +154,5 @@ private final class LaundryOrderProtocol: URLProtocol, @unchecked Sendable {
             result.append(contentsOf: buffer.prefix(count))
         }
         return result
-    }
-    private func order(id: String, status: Int = 2, washer: Bool = true) -> [String: Any] {
-        var item: [String: Any] = [
-            "id": id, "orderType": washer ? 1 : 3, "orderStatus": status, "machineName": "测试设备",
-            "parentTypeId": washer ? "c9892cb4-bd78-40f6-83c2-ba73383b090a" : "other"
-        ]
-        switch id {
-        case "done-0", "running-water", "running-washer": item["createTime"] = "2026-11-09 21:00:00"
-        case "done-1": item["createTime"] = NSNull()
-        case "done-2": item["createTime"] = 123
-        case "done-3": item["createTime"] = "2026-02-30 12:00:00"
-        case "done-4": item["createTime"] = ""
-        default: break
-        }
-        return item
     }
 }

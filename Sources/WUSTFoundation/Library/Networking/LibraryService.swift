@@ -1,12 +1,15 @@
 import Foundation
 
+/// 通过图书馆会话查询借阅、预约、费用和书单。
 public struct LibraryService: Sendable {
     private let pageSize: Int
 
+    /// 设置借阅查询的默认每页条数，取值限制在 1 到 100。
     public init(pageSize: Int = 100) {
         self.pageSize = min(max(pageSize, 1), 100)
     }
 
+    /// 在同一图书馆会话中读取统计、当前借阅和即将到期的首屏数据。
     public func fetchDashboard(
         using session: URLSession
     ) async throws -> LibraryDashboard {
@@ -29,6 +32,7 @@ public struct LibraryService: Sendable {
         }
     }
 
+    /// 读取借阅统计。缺少有效借阅数量或欠费金额格式错误时抛出错误。
     public func fetchStatistics(cookie: String, using session: URLSession) async throws -> LibraryStatistics {
         do { return try await fetchStatisticsCore(cookie: cookie, using: session) }
         catch { throw WUSTOperation.libraryPage.outward(error) }
@@ -38,10 +42,20 @@ public struct LibraryService: Sendable {
         let request = try LibraryRequestFactory().makeStatisticsRequest(cookie: cookie)
         let payload = try await fetchPayload(request, using: session)
         let fields = try record(from: payload)
-        guard let loans = fields["loanCount"]?.integerValue, loans >= 0 else { throw LibraryError.payloadFailure(.invalidStatistics) }
-        return LibraryStatistics(fields: fields)
+        return try Self.statistics(fields)
     }
 
+    static func statistics(_ fields: LibraryRecord) throws -> LibraryStatistics {
+        guard let loans = fields["loanCount"]?.integerValue, loans >= 0 else { throw LibraryError.payloadFailure(.invalidStatistics) }
+        let result = LibraryStatistics(fields: fields)
+        if let amount = fields["fineSum"], amount != .null, result.fineSum == nil {
+            if case .string = amount { throw WUSTOperation.libraryPage.issue(.format, "fineSum") }
+            throw WUSTOperation.libraryPage.issue(.type, "fineSum")
+        }
+        return result
+    }
+
+    /// 按页读取当前借阅。页码从 1 开始，省略每页条数时使用初始化配置。
     public func fetchCurrentLoans(
         cookie: String,
         page: Int = 1,
@@ -65,6 +79,7 @@ public struct LibraryService: Sendable {
         )
     }
 
+    /// 按页读取即将到期的借阅记录。使用当前账号的图书馆 Cookie。
     public func fetchOverdueSoon(
         cookie: String,
         page: Int = 1,
@@ -88,6 +103,7 @@ public struct LibraryService: Sendable {
         )
     }
 
+    /// 按页查询预约记录，默认每页 5 条。
     public func fetchRequests(
         cookie: String, page: Int = 1, pageSize: Int = 5, using session: URLSession
     ) async throws -> LibraryPage<LibraryRecord> {
@@ -102,6 +118,7 @@ public struct LibraryService: Sendable {
         return try await fetchRecords(request, requestedPage: page, requestedSize: pageSize, using: session)
     }
 
+    /// 按页查询费用明细，默认每页 10 条。
     public func fetchFines(
         cookie: String, page: Int = 1, pageSize: Int = 10, using session: URLSession
     ) async throws -> LibraryPage<LibraryRecord> {
@@ -116,6 +133,7 @@ public struct LibraryService: Sendable {
         return try await fetchRecords(request, requestedPage: page, requestedSize: pageSize, using: session)
     }
 
+    /// 列出当前账号的书单，保留服务返回的书单字段。
     public func fetchBooklists(cookie: String, using session: URLSession) async throws -> [LibraryBooklist] {
         do { return try await fetchBooklistsCore(cookie: cookie, using: session) }
         catch { throw WUSTOperation.libraryPage.outward(error) }
@@ -128,6 +146,7 @@ public struct LibraryService: Sendable {
         return try items.map { try LibraryBooklist(fields: record(from: $0)) }
     }
 
+    /// 用书单列表返回的标识符读取书单详情。
     public func fetchBooklistInfo(
         id: String, cookie: String, using session: URLSession
     ) async throws -> LibraryBooklist {
@@ -143,6 +162,7 @@ public struct LibraryService: Sendable {
         return try LibraryBooklist(fields: record(from: payload))
     }
 
+    /// 用书单标识符按页读取书目，默认每页 10 条。
     public func fetchBooklistBooks(
         id: String, cookie: String, page: Int = 1, pageSize: Int = 10, using session: URLSession
     ) async throws -> LibraryPage<LibraryRecord> {
@@ -203,12 +223,7 @@ public struct LibraryService: Sendable {
 
     private func fetchPayload(_ request: URLRequest, using session: URLSession) async throws -> LibraryJSONValue {
         let data = try await LibraryPageLoader().fetch(request, using: session)
-        let json: LibraryJSONValue
-        do {
-            json = try JSONDecoder().decode(LibraryJSONValue.self, from: data)
-        } catch {
-            throw LibraryError.payloadFailure(.invalidJSON)
-        }
+        let json = try WUSTOperation.libraryPage.decode(LibraryJSONValue.self, from: data)
         guard case .object(let root) = json else { return json }
         if let value = root["code"] {
             guard let code = value.integerValue else { throw LibraryError.payloadFailure(.invalidCode) }

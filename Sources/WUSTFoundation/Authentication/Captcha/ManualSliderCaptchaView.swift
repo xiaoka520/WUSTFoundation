@@ -11,6 +11,7 @@ public struct ManualSliderCaptchaView: View {
     private let onVerified: @MainActor () -> Void
     private let onCancel: @MainActor () -> Void
 
+    /// 绑定当前滑块会话，并在验证完成时通知调用方。
     public init(session: ManualSliderCaptchaSession,
                 onVerified: @escaping @MainActor () -> Void,
                 onCancel: @escaping @MainActor () -> Void = {}) {
@@ -19,6 +20,7 @@ public struct ManualSliderCaptchaView: View {
         self.onCancel = onCancel
     }
 
+    /// 当前验证步骤对应的界面。
     public var body: some View {
         VStack(spacing: 8) {
             ZStack {

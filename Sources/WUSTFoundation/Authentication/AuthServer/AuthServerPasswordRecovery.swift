@@ -1,20 +1,32 @@
 import Foundation
 import Security
 
+/// 学校当前允许使用的密码找回渠道。
 public enum AuthServerPasswordRecoveryMethod: String, Sendable, CaseIterable {
+    /// 短信验证码。
     case sms = "cellphone"
+    /// 邮箱验证码。
     case email
+    /// 企业微信验证码。
     case enterpriseWeChat = "weixinQy"
 }
 
+/// 找回密码时的步骤、验证和提交失败原因。
 public enum AuthServerPasswordRecoveryError: Error, Sendable, Equatable, LocalizedError {
+    /// 找回密码的输入信息无效。
     case invalidInput
+    /// 当前步骤已失效，请重新发起密码找回。
     case invalidStep
+    /// 上一次密码找回操作尚未结束。
     case operationInProgress
+    /// 学校要求进一步核验身份，请在学校页面完成验证。
     case additionalIdentityVerificationRequired
+    /// 找回密码请求被拒，保留业务码、可选提示与重发等待秒数。不要记录原始提示。
     case rejected(code: String, message: String?, retryAfterSeconds: Int?)
+    /// 学校未接受新密码，可选关联值为本次拒绝提示，请勿直接记录。
     case passwordRejected(message: String?)
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidInput: "找回密码的输入信息无效。"
@@ -29,7 +41,9 @@ public enum AuthServerPasswordRecoveryError: Error, Sendable, Equatable, Localiz
 
 /// A transaction for one account. The caller collects all CAPTCHA and verification code input.
 public actor AuthServerPasswordRecovery {
+    /// 当前找回流程的图片验证码，切换账号后请重新获取。
     public struct Captcha: Sendable {
+        /// 当前验证图像。
         public let image: Data
         fileprivate let id: String
     }
@@ -38,6 +52,7 @@ public actor AuthServerPasswordRecovery {
 
     private static let origin = "https://auth.wust.edu.cn"
     private static let encodedService = "https%3A%2F%2Fauth.wust.edu.cn%2FpersonalInfo%2FpersonCenter%2Findex.html"
+    /// 服务网站入口。
     public static let website = URL(string: origin + "/retrieve-password/retrievePassword/index.html?service=" + encodedService + "#/")!
     private static let base = URL(string: origin + "/retrieve-password/")!
 
@@ -55,6 +70,7 @@ public actor AuthServerPasswordRecovery {
     private var pendingMethod: AuthServerPasswordRecoveryMethod?
     private var publicKey: SecKey?
 
+    /// 使用指定的网络配置开始独立的找回流程，默认使用临时配置。
     public init(sessionConfiguration: URLSessionConfiguration = .ephemeral) {
         let configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
         configuration.httpCookieStorage = URLSessionConfiguration.ephemeral.httpCookieStorage
@@ -89,6 +105,7 @@ public actor AuthServerPasswordRecovery {
         return Captcha(image: image.data, id: id)
     }
 
+    /// 确认待找回的账号并取得可用验证方式。后续步骤应使用同一个找回会话。
     public func identifyAccount(
         _ account: String, captcha: Captcha, answer: String
     ) async throws -> [AuthServerPasswordRecoveryMethod] {
@@ -119,7 +136,11 @@ public actor AuthServerPasswordRecovery {
         }
         let basic = methodList.split(separator: ",")
         let other = try await post("getRetrieveOtherMethod", ["sign": sign])
-        let secondary = (other.fields["type"] as? String ?? "").split(separator: ",")
+        let otherFields = try other.optionalFields()
+        if let type = otherFields["type"], !(type is String) {
+            throw WUSTOperation.recoverPassword.badField(type, "datas.type", expected: String.self)
+        }
+        let secondary = (otherFields["type"] as? String ?? "").split(separator: ",")
         methods = [
             basic.contains("1") ? .sms : nil,
             basic.contains("2") ? .email : nil,
@@ -130,6 +151,7 @@ public actor AuthServerPasswordRecovery {
         return methods
     }
 
+    /// 向账号已绑定的手机申请验证码。需要再次发送时遵守服务端的等待时间。
     @discardableResult
     public func sendSMS(
         to phoneNumber: String, countryCode: String = "+86", captcha: Captcha, answer: String
@@ -150,6 +172,7 @@ public actor AuthServerPasswordRecovery {
     }
 
     /// The recipient can open the school's link in a browser or pass it to a new recovery transaction.
+    /// 申请通过已绑定邮箱接收验证码。调用前先确认该方式可用。
     @discardableResult
     public func sendEmail(to address: String) async throws -> Int {
         do { return try await sendEmailCore(to: address) }
@@ -185,16 +208,18 @@ public actor AuthServerPasswordRecovery {
         submission["code"] = parameters.code
         submission["service"] = Self.encodedService
         let result = try await post("passwordRetrieve/resetLink", submission)
-        guard let account = result.fields["loginNo"] as? String, !account.isEmpty else {
-            throw WUSTOperation.recoverPassword.badField(result.fields["loginNo"], "loginNo", expected: String.self)
+        let verified = try result.requiredFields()
+        guard let account = verified["loginNo"] as? String, !account.isEmpty else {
+            throw WUSTOperation.recoverPassword.badField(verified["loginNo"], "datas.loginNo", expected: String.self)
         }
 
-        fields = (submission as [String: Any]).merging(result.fields, uniquingKeysWith: { _, new in new })
+        fields = (submission as [String: Any]).merging(verified, uniquingKeysWith: { _, new in new })
         captchaID = nil
         step = .password
         return account
     }
 
+    /// 申请通过企业微信接收验证码。不要因收不到回执而自动重复发送。
     @discardableResult
     public func sendEnterpriseWeChatCode() async throws -> Int {
         do { return try await sendEnterpriseWeChatCodeCore() }
@@ -206,6 +231,7 @@ public actor AuthServerPasswordRecovery {
         try await sendCode(.enterpriseWeChat)
     }
 
+    /// 在当前找回流程中验证用户输入的验证码，成功后才能设置新密码。
     public func verifyCode(_ code: String, via method: AuthServerPasswordRecoveryMethod) async throws {
         do { return try await verifyCodeCore(code, via: method) }
         catch { throw WUSTOperation.recoverPassword.outward(error) }
@@ -224,7 +250,7 @@ public actor AuthServerPasswordRecovery {
         var submission = fields
         submission["code"] = code
         let result = try await post("passwordRetrieve/checkCode", try await encryptContact(in: submission))
-        fields = submission.merging(result.fields, uniquingKeysWith: { _, new in new })
+        fields = submission.merging(try result.requiredFields(), uniquingKeysWith: { _, new in new })
         pendingMethod = nil
         captchaID = nil
         step = .password
@@ -246,6 +272,7 @@ public actor AuthServerPasswordRecovery {
         return rules
     }
 
+    /// 在验证成功后提交新密码与确认值。若无法确认结果，先检查账号状态再继续。
     public func resetPassword(to password: String, confirmation: String) async throws {
         do { return try await resetPasswordCore(to: password, confirmation: confirmation) }
         catch { throw WUSTOperation.recoverPassword.outward(error) }
@@ -264,7 +291,7 @@ public actor AuthServerPasswordRecovery {
         let score = try await post("common/passwordScoreCheck", [
             "password": ciphertext, "sign": try sign(), "operationSource": 1
         ])
-        try Self.checkPasswordScore(score.fields)
+        try Self.checkPasswordScore(score.requiredFields())
         var submission = try await encryptContact(in: fields)
         submission["password"] = ciphertext
         submission["confirmPassword"] = try await encrypt(confirmation)
@@ -300,12 +327,13 @@ public actor AuthServerPasswordRecovery {
             outgoing.merge(try consume(captcha, answer: answer), uniquingKeysWith: { _, new in new })
         }
         let result = try await post("passwordRetrieve/sendCode", try await encryptContact(in: outgoing))
-        fields = verificationFields.merging(result.fields, uniquingKeysWith: { _, new in new })
+        let receipt = try result.optionalFields()
+        fields = verificationFields.merging(receipt, uniquingKeysWith: { _, new in new })
         // Keep the user-entered plaintext only for the subsequent encrypted requests.
         fields["cellphone"] = verificationFields["cellphone"]
         fields["email"] = ""
         pendingMethod = method == .email ? nil : method
-        return result.retryAfterSeconds ?? 120
+        return Response.delay(receipt) ?? 120
     }
 
     private func beginOperation() throws {
@@ -432,38 +460,64 @@ private extension AuthServerPasswordRecovery {
 
     struct Response {
         let payload: Any?
-        let fields: [String: Any]
 
-        var retryAfterSeconds: Int? {
-            Self.integer(fields["limitTime"]).flatMap { $0 >= 0 ? $0 : nil }
+        // Timing metadata is advisory. A malformed value must not undo a successful send.
+        static func delay(_ fields: [String: Any]) -> Int? {
+            guard let value = fields["limitTime"] else { return nil }
+            guard let delay = integer(value), (0...86400).contains(delay) else {
+                _ = invalidInteger(value, "datas.limitTime")
+                return nil
+            }
+            return delay
+        }
+
+        static func invalidInteger(_ value: Any?, _ path: StaticString) -> WUSTFailure {
+            if value is String { return WUSTOperation.recoverPassword.issue(.format, path) }
+            if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return WUSTOperation.recoverPassword.issue(.type, path)
+            }
+            return WUSTOperation.recoverPassword.badField(value, path, expected: NSNumber.self)
         }
 
         init(_ value: [String: Any]) throws {
-            guard let code = value["code"] as? String ?? Self.integer(value["code"]).map(String.init) else {
-                throw WUSTOperation.recoverPassword.badField(value["code"], "code", expected: Int.self)
+            guard let code = value["code"] as? String ?? Self.integer(value["code"]).map(String.init),
+                  !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Self.invalidInteger(value["code"], "code")
             }
             payload = value["datas"]
-            if let string = payload as? String, let data = string.data(using: .utf8) {
-                if code == "0", ParsingDiagnostics.shape(data) == .json {
-                    fields = try WUSTOperation.recoverPassword.object(data)
-                } else {
-                    fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-                }
-            } else {
-                fields = payload as? [String: Any] ?? [:]
-            }
             guard code == "0" else {
+                // Never replace a business rejection with an error decoding optional retry metadata.
+                let delay: Int?
+                do { delay = Self.delay(try optionalFields()) }
+                catch is WUSTFailure { delay = nil }
                 throw AuthServerPasswordRecoveryError.rejected(
-                    code: code, message: value["message"] as? String, retryAfterSeconds: retryAfterSeconds
+                    code: code, message: value["message"] as? String, retryAfterSeconds: delay
                 )
             }
         }
 
-        func requiredFields() throws -> [String: Any] {
-            guard !fields.isEmpty else {
-                if payload is String { throw WUSTOperation.recoverPassword.issue(.format, "datas") }
-                throw WUSTOperation.recoverPassword.badField(payload, "datas", expected: [String: Any].self)
+        func optionalFields() throws -> [String: Any] {
+            if payload == nil || payload is NSNull { return [:] }
+            return try objectFields()
+        }
+
+        private func objectFields() throws -> [String: Any] {
+            if let fields = payload as? [String: Any] { return fields }
+            if let string = payload as? String {
+                let object: Any
+                do { object = try JSONSerialization.jsonObject(with: Data(string.utf8), options: .fragmentsAllowed) }
+                catch { throw WUSTOperation.recoverPassword.issue(.format, "datas") }
+                guard let fields = object as? [String: Any] else {
+                    throw WUSTOperation.recoverPassword.badField(object, "datas", expected: [String: Any].self)
+                }
+                return fields
             }
+            throw WUSTOperation.recoverPassword.badField(payload, "datas", expected: [String: Any].self)
+        }
+
+        func requiredFields() throws -> [String: Any] {
+            let fields = try objectFields()
+            guard !fields.isEmpty else { throw WUSTOperation.recoverPassword.issue(.format, "datas") }
             return fields
         }
 
@@ -473,9 +527,10 @@ private extension AuthServerPasswordRecovery {
     }
 
     static func checkPasswordScore(_ fields: [String: Any]) throws {
-        func number(_ key: String) throws -> Int {
-            guard let value = Response.integer(fields[key]) else {
-                throw WUSTOperation.recoverPassword.issue(.type, "passwordScore")
+        func number(_ key: StaticString) throws -> Int {
+            let raw = fields[key.description]
+            guard let value = Response.integer(raw) else {
+                throw Response.invalidInteger(raw, key)
             }
             return value
         }
@@ -487,10 +542,8 @@ private extension AuthServerPasswordRecovery {
         case 2:
             passes = try number("pwdKind") >= number("confPwdKind") && number("pwdLength") >= number("confPwdLength")
         case 3:
-            guard let provided = fields["pwdMatchTypes"] as? String,
-                  let required = fields["confPwdMatchTypes"] as? String else {
-                throw WUSTOperation.recoverPassword.issue(.type, "pwdMatchTypes")
-            }
+            let provided = try WUSTOperation.recoverPassword.required(fields, "pwdMatchTypes", as: String.self)
+            let required = try WUSTOperation.recoverPassword.required(fields, "confPwdMatchTypes", as: String.self)
             passes = try number("pwdLength") >= number("confPwdLength")
                 && Set(required.split(separator: ",")).isSubset(of: Set(provided.split(separator: ",")))
         default:

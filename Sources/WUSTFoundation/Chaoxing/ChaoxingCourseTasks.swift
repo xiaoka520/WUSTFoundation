@@ -21,21 +21,37 @@ extension Sequence where Element: ChaoxingDatedItem {
         }
     }
 }
+/// 超星课程目录、课程身份或任务列表读取错误。
 public enum ChaoxingCourseError: String, Error, Equatable, Sendable, LocalizedError {
+    /// 超星课程入口地址无效。
     case invalidLink
+    /// 超星课程编号缺失或无效。
     case invalidCourseID
+    /// 超星班级编号缺失或无效。
     case invalidClassID
+    /// 超星课程成员标识缺失或无效。
     case invalidCPI
+    /// 未找到超星课程列表或空列表提示。
     case missingDirectory
+    /// 未找到超星作业列表或空列表提示。
     case missingHomework
+    /// 超星作业页面缺少查询参数。
     case missingParameters
+    /// 超星任务响应无法解析为 JSON 对象。
     case invalidJSON
+    /// 超星任务接口未返回成功状态。
     case invalidStatus
+    /// 超星任务列表格式无效。
     case invalidTasks
+    /// 超星任务缺少标题。
     case missingTitle
+    /// 超星作业缺少标题或提交状态。
     case incompleteHomework
+    /// 超星作业页码或条目数量与分页信息不一致。
     case invalidPagination
+    /// 未能读取超星课程任务。
     case requestFailed
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidLink: "超星课程入口地址无效。"
@@ -55,27 +71,56 @@ public enum ChaoxingCourseError: String, Error, Equatable, Sendable, LocalizedEr
         }
     }
 }
+/// 课程下的单项任务，保留展示类别和截止信息。
 public struct ChaoxingCourseTask: Sendable, Codable, Equatable {
+    /// 标识任务列表来源的图标类别。
     public enum Icon: String, Sendable, Codable, CaseIterable {
-        case exam, homework, aiPractice
+        /// 考试。
+        case exam
+        /// 课后作业。
+        case homework
+        /// 智能练习。
+        case aiPractice
     }
+    /// 课程名称。
     public let courseName: String
+    /// 条目的展示标题。
     public let title: String
+    /// 展示该项目时使用的图标。
     public let icon: Icon
+    /// 服务给出的截止时间。
     public let deadline: Date?
+    /// 服务展示的剩余时间原文。
     public let remainingText: String?
+    /// 服务返回的任务状态。未识别的数值保留在这里，不能据此推断已完成。
+    public internal(set) var taskStatus: Int? = nil
+    /// 考试的学生状态或 AI 练习的作答状态。缺少状态时为 nil。
+    public internal(set) var studentStatus: Int? = nil
+    /// 判断截止时间是否已到，未提供截止时间时返回 false。
     public func isExpired(at date: Date = Date()) -> Bool {
         deadline.map { $0 <= date } ?? false
     }
 }
+/// 超星任务汇总，使用前检查是否有未读取的列表。
 public struct ChaoxingCourseTasks: Sendable, Equatable {
+    /// 未成功读取的课程任务列表及其来源。
     public struct MissingList: Sendable, Equatable {
+        /// 课程名称。
         public let courseName: String
+        /// 展示该项目时使用的图标。
         public let icon: ChaoxingCourseTask.Icon
+        /// 导致当前结果的具体原因。
         public let reason: ChaoxingCourseError
+        /// 列表解析失败时只保留结构字段，不包含任务标题、编号或响应值。
+        public internal(set) var fieldPath: [String] = []
+        /// 查询未完成时保留底层网络、业务或字段错误的脱敏分类。
+        public internal(set) var failureReason: WUSTFailureReason? = nil
     }
+    /// 本次读取到的考试。
     public let exams: [ChaoxingCourseTask]
+    /// 作业列表，读取不完整时还需检查缺失项。
     public let assignments: [ChaoxingCourseTask]
+    /// 未成功读取的任务列表，非空时结果不完整。
     public let missingLists: [MissingList]
     init(_ tasks: [ChaoxingCourseTask], missing: [MissingList], now: Date = Date()) {
         let active = tasks.filter { !$0.isExpired(at: now) }.sortedByDeadlineAndTitle()
@@ -152,8 +197,18 @@ struct ChaoxingCourse {
         let doc = try SwiftSoup.parse(html)
         let rows = try doc.select(".bottomList li")
         let progress = try doc.select(".work-progress-box span").last()?.text() ?? ""
-        let counts = progress.split(separator: "/").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        guard !rows.isEmpty() || html.contains("暂无作业") || counts == [0, 0] else {
+        let counts = progress.split(separator: "/", omittingEmptySubsequences: false)
+        let total: Int?
+        if progress.isEmpty {
+            total = nil
+        } else {
+            guard counts.count == 2, let done = Int(counts[0].trimmingCharacters(in: .whitespaces)),
+                  let all = Int(counts[1].trimmingCharacters(in: .whitespaces)), done >= 0, done <= all else {
+                throw ChaoxingCourseError.invalidPagination
+            }
+            total = all
+        }
+        guard !rows.isEmpty() || html.contains("暂无作业") || total == 0 else {
             throw ChaoxingCourseError.missingHomework
         }
         var issue: ChaoxingCourseError?
@@ -179,7 +234,6 @@ struct ChaoxingCourse {
             return Int(html[range].filter(\.isNumber))
         }
         let current = number("nowPage")
-        let total = counts.count == 2 ? counts[1] : nil
         let pages = number("pageNum")
         if pages == nil, let total, total > rows.size() { issue = .invalidPagination }
         return try HomeworkPage(tasks: tasks, issue: issue, rows: rows.size(), total: total,
@@ -199,28 +253,72 @@ struct ChaoxingCourse {
     }
     func tasks(_ data: Data, icon: ChaoxingCourseTask.Icon) throws -> [ChaoxingCourseTask] {
         typealias Row = [String: Any]
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? Row else { throw ChaoxingCourseError.invalidJSON }
-        guard ["1", "true"].contains(ChaoxingInbox.string(root["status"]) ?? "") else {
-            throw ChaoxingCourseError.invalidStatus
+        let op = WUSTOperation.inbox
+        let root = try op.object(data)
+        guard let success = JSONScalar.flag(root["status"]) else {
+            throw op.badField(root["status"], "status", expected: String.self)
         }
+        guard success else { throw ChaoxingCourseError.invalidStatus }
         let ai = icon == .aiPractice
-        let payload = ai ? (root["data"] as? Row)?["activeList"] : root["data"]
-        guard let rows = payload as? [Row] else { throw ChaoxingCourseError.invalidTasks }
+        let rows = try op.required(root, ai ? "data.activeList" : "data", as: [Row].self)
         return try rows.compactMap { row in
-            func int(_ key: String) -> Int? { ChaoxingInbox.string(row[key]).flatMap(Int.init) }
-            if ai {
-                guard int("type") == 77, int("aiEvaluateAnswerStatus") != 2 else { return nil }
-            } else {
-                guard int("taskStatus") != 2, int("stuStatus") != 3,
-                      !(int("stuStatus") == 4 && (int("evaluation") ?? 0) == 0) else { return nil }
+            func int(_ key: String, _ path: StaticString) throws -> Int? {
+                guard let raw = row[key], !(raw is NSNull) else { return nil }
+                guard let integer = JSONScalar.integer(raw) else {
+                    throw WUSTOperation.inbox.badField(raw, path, expected: String.self)
+                }
+                return integer
             }
-            let first = row["nameOne"] as? String ?? ""
-            let title = ai ? (first.isEmpty ? row["nameFour"] as? String : first) : row["title"] as? String
-            guard let title, !title.isEmpty else { throw ChaoxingCourseError.missingTitle }
-            let end = int("endTime") ?? 0
-            let deadline = end > 0 ? Date(timeIntervalSince1970: Double(end) / 1000) : nil
+            let taskStatus: Int?, studentStatus: Int?
+            if ai {
+                guard let type = try int("type", "data.activeList.type") else {
+                    throw WUSTOperation.inbox.badField(row["type"], "data.activeList.type", expected: Int.self)
+                }
+                guard type == 77 else { return nil }
+                taskStatus = nil
+                studentStatus = try int("aiEvaluateAnswerStatus", "data.activeList.aiEvaluateAnswerStatus")
+                guard studentStatus != 2 else { return nil }
+            } else {
+                taskStatus = try int("taskStatus", "data.taskStatus")
+                studentStatus = try int("stuStatus", "data.stuStatus")
+                guard taskStatus != 2, studentStatus != 3 else { return nil }
+                if studentStatus == 4 {
+                    guard let evaluation = try int("evaluation", "data.evaluation") else {
+                        throw WUSTOperation.inbox.badField(row["evaluation"], "data.evaluation", expected: Int.self)
+                    }
+                    if evaluation == 0 { return nil }
+                }
+            }
+            let key: String
+            let path: StaticString
+            if ai {
+                let primary = row["nameOne"]
+                if primary == nil || primary is NSNull || (primary as? String) == "" {
+                    key = "nameFour"
+                    path = "data.activeList.nameFour"
+                } else {
+                    key = "nameOne"
+                    path = "data.activeList.nameOne"
+                }
+            } else {
+                key = "title"
+                path = "data.title"
+            }
+            guard let title = row[key] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw op.badField(row[key], path, expected: String.self)
+            }
+            let deadline: Date?
+            if let raw = row["endTime"], !(raw is NSNull) {
+                guard let text = (raw as? String) ?? JSONScalar.integer(raw).map(String.init) else {
+                    throw op.issue(.type, "data.endTime", actualField: .observed(raw))
+                }
+                if text == "0" { deadline = nil }
+                else if let date = JSONScalar.taskDate(text) { deadline = date }
+                else { throw op.issue(.format, "data.endTime", actualField: .observed(raw)) }
+            } else { deadline = nil }
             return ChaoxingCourseTask(courseName: name, title: title, icon: icon,
-                                      deadline: deadline, remainingText: nil)
+                                      deadline: deadline, remainingText: nil,
+                                      taskStatus: taskStatus, studentStatus: studentStatus)
         }
     }
 }

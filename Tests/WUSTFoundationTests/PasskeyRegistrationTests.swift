@@ -16,6 +16,7 @@ private final class RegistrationServer: @unchecked Sendable {
         var finishCode = "0"
         var finishStatus = 200
         var disconnectOnFinish = false
+        var missingFinishOwner = false
         var rejectPostVerificationProbes = false
         var deleteCode = "0"
         var deviceQueryCode = "0"
@@ -23,6 +24,7 @@ private final class RegistrationServer: @unchecked Sendable {
         var listedDevice = "saved-device"
         var listedOwner: String? = "personal-center-owner"
         var foreignRP = false
+        var malformedRP = false
         var expired = false
         var requests: [URLRequest] = []
     }
@@ -42,6 +44,7 @@ private final class RegistrationServer: @unchecked Sendable {
         if url.host == "bkjx.wust.edu.cn" {
             var rows = Array(repeating: Array(repeating: "synthetic", count: 5), count: 50)
             rows[2] = ["院系：示例院系", "专业：示例专业", "", "班级：示例班级", "学号：test-account"]
+            CompatibilitySamples.labelStudentCard(&rows)
             let html = url.path.hasSuffix("/xsxx")
                 ? "<table id='xjkpTable'><tbody>" + rows.map { "<tr>" + $0.map { "<td>" + $0 + "</td>" }.joined() + "</tr>" }.joined() + "</tbody></table>"
                 : ""
@@ -85,12 +88,16 @@ private final class RegistrationServer: @unchecked Sendable {
             case "/personalInfo/accountSecurity/deleteDevice":
                 object["code"] = state.deleteCode
             case "/personalInfo/accountSecurity/startRegister":
+                var options = Self.options(foreign: state.foreignRP)
+                if state.malformedRP { options["rp"] = ["id": 99] }
                 object["datas"] = ["request": ["requestId": "synthetic-request", "sessionToken": "synthetic-token",
-                    "publicKeyCredentialCreationOptions": Self.options(foreign: state.foreignRP)]]
+                    "publicKeyCredentialCreationOptions": options]]
             case "/personalInfo/accountSecurity/finishRegister":
                 if state.disconnectOnFinish { throw URLError(.networkConnectionLost) }
                 object["code"] = state.finishCode
-                object["datas"] = ["result": "synthetic-school-user", "anonbiometricsd": "synthetic-device"]
+                var receipt = ["anonbiometricsd": "synthetic-device"]
+                if !state.missingFinishOwner { receipt["result"] = "synthetic-school-user" }
+                object["datas"] = receipt
             default: throw URLError(.unsupportedURL)
             }
         }
@@ -319,6 +326,12 @@ struct PasskeyRegistrationTests {
     @Test func missingDeviceOrMissingOwnerNeverSendsDeletion() async throws {
         let server = RegistrationServer.shared
         let binding = AuthServerPasskeyBinding(userID: "login-handle", deviceID: "saved-device")
+        server.reset { $0.needsVerification = false; $0.listedDevice = "" }
+        let malformed = try registration()
+        await #expect { try await malformed.remove(binding: binding) } throws: {
+            ($0 as? WUSTFailure)?.fieldPath == ["datas", "id"]
+        }
+        #expect(server.requests("deleteDevice").isEmpty)
         server.reset { $0.needsVerification = false; $0.listedDevice = "another-device" }
         let missing = try registration()
         guard case .removed = try await missing.remove(binding: binding) else {
@@ -450,6 +463,21 @@ struct PasskeyRegistrationTests {
         #expect(server.requests("recheckUserInfo").count == 1)
     }
 
+    @Test func malformedRPDoesNotFallBackToSchoolOrigin() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.needsVerification = false; $0.malformedRP = true }
+        let record = RegistrationRecord()
+        let flow = try registration(record: record)
+        await #expect {
+            try await flow.register(createCredential: { _ in try await record.create() })
+        } throws: {
+            guard let failure = $0 as? WUSTFailure else { return false }
+            return failure.reason == .type && failure.fieldPath == ["datas", "request", "publicKeyCredentialCreationOptions", "rp", "id"]
+        }
+        #expect(await record.created == 0)
+        #expect(server.requests("finishRegister").isEmpty)
+    }
+
     @Test func rejectsForeignRPBeforeCreatingAKeyAndDiscardsInvalidOrigin() async throws {
         let server = RegistrationServer.shared
         server.reset { $0.needsVerification = false; $0.foreignRP = true }
@@ -483,6 +511,22 @@ struct PasskeyRegistrationTests {
         }
         #expect(server.requests("finishRegister").isEmpty)
         #expect(await record.discarded == 1)
+    }
+
+    @Test func malformedReceiptKeepsKeyAndIdentifiesUnconfirmedField() async throws {
+        let server = RegistrationServer.shared
+        server.reset { $0.needsVerification = false; $0.missingFinishOwner = true }
+        let record = RegistrationRecord()
+        let flow = try registration(record: record)
+        await #expect {
+            try await flow.register(createCredential: { _ in try await record.create() },
+                                    discardCredential: { _ in await record.discard() })
+        } throws: {
+            guard let failure = $0 as? WUSTFailure else { return false }
+            return failure.code == .unconfirmed && failure.recovery == .checkResult && failure.fieldPath == ["datas", "result"]
+        }
+        #expect(await record.discarded == 0)
+        #expect(server.requests("finishRegister").count == 1)
     }
 
     @Test func lostFinishResponseKeepsKeyAndNeverAutomaticallyCreatesAnotherDevice() async throws {

@@ -1,12 +1,19 @@
 import Foundation
 
+/// 通知所属栏目，用于确定列表入口及允许的页面范围。
 public enum NoticeSource: String, CaseIterable, Codable, Hashable, Sendable {
+    /// 校园通知。
     case campus
+    /// 教务通知。
     case academicAffairs
+    /// 学工通知。
     case studentAffairs
+    /// 科研通知。
     case research
+    /// 研究生院通知。
     case graduateSchool
 
+    /// 供界面展示的名称。
     public var name: String {
         switch self {
         case .campus: return "校园通知"
@@ -17,6 +24,7 @@ public enum NoticeSource: String, CaseIterable, Codable, Hashable, Sendable {
         }
     }
 
+    /// 对应列表页的地址。
     public var listURL: URL {
         switch self {
         case .campus: return URL(string: "https://www.wust.edu.cn/index/tzgg.htm")!

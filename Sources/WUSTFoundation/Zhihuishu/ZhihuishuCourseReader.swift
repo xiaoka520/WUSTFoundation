@@ -1,5 +1,6 @@
 import Foundation
 extension ZhihuishuSchoolSession {
+    /// 读取共享课和翻转课任务，调用方应检查结果中缺失的列表。
     public func fetchCourseTasks() async throws -> ZhihuishuCourseTasks {
         do { return try await fetchCourseTasksCore() }
         catch { throw WUSTOperation.zhihuishuCourses.outward(error) }

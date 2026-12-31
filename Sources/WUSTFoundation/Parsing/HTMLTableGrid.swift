@@ -77,3 +77,45 @@ struct HTMLTableGrid {
         return value
     }
 }
+
+extension HTMLTableGrid {
+    /// Physical columns keyed by normalized leaf headers. Group headers never supply field values.
+    func header(_ names: [String], aliases: [String: String] = [:]) throws -> (row: Int, columns: [Int])? {
+        var match: (Int, [Int])?
+        let required = Set(names)
+        var rows = [Int: [String: [Int]]]()
+        for cell in cells where cell.columnSpan == 1 {
+            let label = try cell.element.text().filter { !$0.isWhitespace }
+            let name = aliases[label] ?? label
+            guard required.contains(name), try cell.element.select("table").isEmpty() else { continue }
+            rows[cell.row + cell.rowSpan - 1, default: [:]][name, default: []].append(cell.column)
+        }
+        for (row, fields) in rows where fields.count == required.count {
+            guard match == nil, fields.values.allSatisfy({ $0.count == 1 }) else { throw Failure.invalidTableStructure }
+            match = (row, names.compactMap { fields[$0]?.first })
+        }
+        return match
+    }
+
+    /// Expand only vertical spans. A value covering two business fields is ambiguous.
+    func records(after header: Int, columns: [Int], ignoringFullWidthNotes: Bool = false) throws -> [[Cell]] {
+        let grouped = Dictionary(grouping: cells, by: \.row)
+        var active = [Int: Cell]()
+        var output = [[Cell]]()
+        for index in (header + 1)..<rowCount {
+            let current = grouped[index] ?? []
+            active = active.filter { $0.value.row + $0.value.rowSpan > index }
+            if ignoringFullWidthNotes, current.count == 1, current.first?.columnSpan == columnCount { continue }
+            for cell in current {
+                for column in columns where (cell.column..<(cell.column + cell.columnSpan)).contains(column) {
+                    guard cell.columnSpan == 1, try cell.element.select("table").isEmpty() else { throw Failure.invalidTableStructure }
+                    active[column] = cell
+                }
+            }
+            let row = columns.compactMap { active[$0] }
+            guard row.count == columns.count else { throw Failure.invalidTableStructure }
+            output.append(row)
+        }
+        return output
+    }
+}

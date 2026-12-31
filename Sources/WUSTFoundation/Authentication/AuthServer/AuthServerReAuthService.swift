@@ -6,9 +6,9 @@ import Foundation
 public enum AuthServerReAuthMethod: Sendable, Equatable, CustomStringConvertible {
     /// SMS code sent to the account's bound phone (`reAuthType=3`).
     case sms
-    /// Enterprise WeChat code (`reAuthType=4`), reserved.
+    /// 通过企业微信接收验证码。
     case weCom
-    /// Hardware token OTP (`reAuthType=10`), reserved for later research.
+    /// 动态口令。可由已绑定的密钥生成，也可由用户手动输入。
     case otp
     /// Any other method the server offers but this library does not implement.
     case other(String)
@@ -23,6 +23,7 @@ public enum AuthServerReAuthMethod: Sendable, Equatable, CustomStringConvertible
         }
     }
 
+    /// 以服务端返回的原始验证方式标识构造选项。
     public init(rawValue: String) {
         switch rawValue {
         case "3": self = .sms
@@ -32,11 +33,13 @@ public enum AuthServerReAuthMethod: Sendable, Equatable, CustomStringConvertible
         }
     }
 
-    /// Methods this library can drive on the reAuth page (code sent to the user, entered here).
+    /// 当前客户端是否支持该方式。仅短信和企业微信需要先请求发送验证码。
     public var isSupported: Bool { self == .sms || self == .weCom || self == .otp }
 
+    /// 供调用方阅读的文本表示。
     public var description: String { rawValue }
 
+    /// 供界面展示的名称。
     public var displayName: String {
         switch self {
         case .sms: "短信验证码"
@@ -50,7 +53,9 @@ public enum AuthServerReAuthMethod: Sendable, Equatable, CustomStringConvertible
 /// A pending secondary verification. Carries no password; the user id and salt come from the
 /// server-rendered reAuth page and are only meaningful within the same URLSession.
 public struct AuthServerReAuthChallenge: Sendable, Equatable, CustomStringConvertible {
+    /// 当前操作所属的服务。
     public let service: URL
+    /// 本次认证是否要求额外验证。
     public let isMultifactor: Bool
     /// Methods the page offers, in display order. SMS is often under "更多".
     public let availableMethods: [AuthServerReAuthMethod]
@@ -63,11 +68,13 @@ public struct AuthServerReAuthChallenge: Sendable, Equatable, CustomStringConver
     /// `reAuthUserId` from the page; used as `userName` for the SMS request. Not the login name.
     let userID: String
 
+    /// 供调用方阅读的文本表示。
     public var description: String {
         "AuthServerReAuthChallenge(method: \(currentMethod.rawValue), available: \(availableMethods.map(\.rawValue)), multifactor: \(isMultifactor))"
     }
 }
 
+/// 学校要求补充验证的原因，包括多因素验证和休眠账号。
 public enum AuthServerReAuthReason: Sendable, Equatable {
     /// `isMultifactor=true`: multifactor check demanded for this login (e.g. off-campus IP).
     case multifactor
@@ -75,9 +82,11 @@ public enum AuthServerReAuthReason: Sendable, Equatable {
     case sleepAccount
     /// `ipAnomaly>0`: login from an unusual location.
     case ipAnomaly
+    /// 当前状态无法确定。
     case unknown
 }
 
+/// 验证码错误或当前账号不允许使用该验证方式。
 public enum AuthServerReAuthRejection: Sendable, Equatable {
     /// Wrong code; the same challenge remains usable for another attempt.
     case invalidCode
@@ -86,6 +95,7 @@ public enum AuthServerReAuthRejection: Sendable, Equatable {
     /// A business code this library does not classify. Never treated as acceptance.
     case other(code: String)
 
+    /// 当前步骤的提示信息。
     public var message: String {
         switch self {
         case .invalidCode: "验证码错误，请重新输入。"
@@ -95,6 +105,7 @@ public enum AuthServerReAuthRejection: Sendable, Equatable {
     }
 }
 
+/// 补充验证过程中发码、验证或会话失效的原因。
 public enum AuthServerReAuthError: Error, Sendable, Equatable, LocalizedError {
     /// The server did not confirm sending the SMS (business `res` other than success).
     case smsNotSent(String)
@@ -109,6 +120,7 @@ public enum AuthServerReAuthError: Error, Sendable, Equatable, LocalizedError {
     /// The server switched to a different method than requested.
     case unexpectedMethod(AuthServerReAuthMethod)
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .smsNotSent: "学校未确认发送二次验证短信，请稍后重试或使用官方网页登录。"
@@ -131,7 +143,9 @@ public struct AuthServerReAuthSMSReceipt: Sendable, Equatable {
     public let message: String?
 }
 
+/// 当前短信发送结果，冷却期内应等待后再申请。
 public enum AuthServerReAuthSMSSending: Sendable, Equatable {
+    /// 验证码发送请求已受理，关联值为回执。
     case sent(AuthServerReAuthSMSReceipt)
     /// `code_time_fail`: not sent because the cooldown has not elapsed; `seconds` is remaining wait.
     case cooldown(seconds: Int?)
@@ -140,7 +154,9 @@ public enum AuthServerReAuthSMSSending: Sendable, Equatable {
 /// Outcome of submitting a code. `.verified` means the follow-up CAS navigation landed on the
 /// service; the JSON answer alone is never enough.
 public enum AuthServerReAuthOutcome: Sendable, Equatable {
+    /// 验证已通过。
     case verified
+    /// 额外验证未通过，关联值说明具体拒绝原因。
     case rejected(AuthServerReAuthRejection)
 }
 
@@ -155,6 +171,7 @@ enum AuthServerPasswordOutcome: Sendable {
 /// Parses the server-rendered reAuth page and drives SMS secondary verification.
 /// All calls must use the same caller-owned session that submitted the password.
 public struct AuthServerReAuthService: Sendable {
+    /// 创建补充验证服务，接续学校要求的身份核验。
     public init() {}
 
     static let host = "auth.wust.edu.cn"
@@ -300,10 +317,12 @@ public struct AuthServerReAuthService: Sendable {
     public struct OTPBindingState: Sendable, Equatable {
         /// Masked phone / security e-mail the page would use for OTP re-binding verification.
         public let maskedPhone: String?
+        /// 经遮蔽的邮箱提示。
         public let maskedEmail: String?
         /// Server wall-clock (`data.systemTime`, `yyyy-MM-dd HH:mm:ss`, fixed Asia/Shanghai),
         /// captured with `receivedAt` so callers can estimate the clock offset.
         public let serverTime: Date?
+        /// 客户端收到本次结果的时间。
         public let receivedAt: Date
 
         /// `server − local` in seconds, rounded to whole seconds (TOTP steps are integral).
@@ -346,6 +365,7 @@ public struct AuthServerReAuthService: Sendable {
     /// Switches the server-side active method to `method`. Returns the method the server
     /// actually selected; anything other than what was asked fails closed.
     @discardableResult
+    /// 在当前验证挑战中切换到学校允许的方式。需要具体切换结果时使用 switchMethodDetailed。
     public func switchMethod(_ method: AuthServerReAuthMethod, for challenge: AuthServerReAuthChallenge,
                              using session: URLSession,
                              sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthMethod {
@@ -413,29 +433,46 @@ public struct AuthServerReAuthService: Sendable {
 
     // MARK: - OTP binding (recover / rebind)
 
-    public enum OTPVerificationChannel: String, Sendable, Equatable { case phone = "phone", email = "email" }
+    /// 绑定动态口令前可用于核验身份的渠道。
+    public enum OTPVerificationChannel: String, Sendable, Equatable {
+        /// 手机验证。
+        case phone = "phone"
+        /// 邮箱验证码。
+        case email = "email"
+    }
 
     /// Where an OTP-binding code goes. `phone` is the page's default when both exist.
     public struct OTPBindingOptions: Sendable, Equatable {
+        /// 当前验证是否支持手机。
         public let phoneAvailable: Bool
+        /// 当前验证是否支持邮箱。
         public let emailAvailable: Bool
+        /// 经遮蔽的手机号提示。
         public let maskedPhone: String?
+        /// 经遮蔽的邮箱提示。
         public let maskedEmail: String?
     }
 
+    /// 动态口令绑定验证码的发送回执，包含重发等待时长。
     public struct OTPBindingCodeReceipt: Sendable, Equatable {
+        /// 允许重新发送验证码前需等待的秒数。
         public let resendAfterSeconds: Int?
     }
 
+    /// 配置动态口令时缺少可用渠道或验证码发送失败。
     public enum OTPBindingError: Error, Sendable, Equatable, LocalizedError {
+        /// 账号没有可用于 OTP 绑定验证的手机号或邮箱，请联系管理员。
         case noVerificationChannel
         /// `sendFailed(code)`: the school answered with a non-success `errCode` (digits only).
         case sendFailed(String)
         /// The answer was not a recognisable binding response (HTTP status, redirect to another
         /// path, or a body without a numeric `errCode`). Carries the HTTP status for diagnosis.
         case malformedResponse(httpStatus: Int)
+        /// 绑定验证码错误或已过期。
         case codeRejected
+        /// 学校未签发 OTP 绑定二维码，请使用官方网页完成绑定。
         case tokenFailed
+        /// 供调用方展示的本地化错误说明。
         public var errorDescription: String? {
             switch self {
             case .noVerificationChannel: "账号没有可用于 OTP 绑定验证的手机号或邮箱，请联系管理员。"

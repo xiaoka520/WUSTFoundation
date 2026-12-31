@@ -28,7 +28,7 @@ struct ScriptRedirectAuthenticationTests {
     ])
     func teachingPageScriptNavigationToAuthIsAnAuthenticationFailure(_ body: String) {
         let data = Data(body.utf8)
-        #expect(AuthServerNavigation.redirectsToAuthentication(data: data, url: Self.teachingPage))
+        #expect(AuthServerNavigation.teachingAuthenticationTarget(data: data, url: Self.teachingPage) != nil)
     }
 
     @Test(arguments: [
@@ -41,14 +41,22 @@ struct ScriptRedirectAuthenticationTests {
     ])
     func legitimateTeachingPagesAreNotAuthenticationFailures(_ body: String) {
         let data = Data(body.utf8)
-        #expect(!AuthServerNavigation.redirectsToAuthentication(data: data, url: Self.teachingPage))
+        #expect(AuthServerNavigation.teachingAuthenticationTarget(data: data, url: Self.teachingPage) == nil)
+    }
+
+    @Test func verificationTakesPriorityOverLoginNavigation() throws {
+        let html = "<script>location.href='https://auth.wust.edu.cn/authserver/login';</script>"
+            + "<script>location.href='https://auth.wust.edu.cn/authserver/reAuthCheck/reAuthLoginView.do';</script>"
+        let target = try #require(AuthServerNavigation.teachingAuthenticationTarget(data: Data(html.utf8), url: Self.teachingPage))
+        #expect(target.requiresUserVerification)
+        #expect(!target.requiresLogin)
     }
 
     @Test func onlyTeachingHostPagesAreInspected() {
         let data = Data(Self.loginRedirect.utf8)
         let authPage = URL(string: "https://auth.wust.edu.cn/authserver/login")!
-        #expect(!AuthServerNavigation.redirectsToAuthentication(data: data, url: authPage))
-        #expect(!AuthServerNavigation.redirectsToAuthentication(data: data, url: nil))
+        #expect(AuthServerNavigation.teachingAuthenticationTarget(data: data, url: authPage) == nil)
+        #expect(AuthServerNavigation.teachingAuthenticationTarget(data: data, url: nil) == nil)
     }
 
     @Test func timetablePageWithScriptLoginRedirectRequiresAuthentication() async throws {
@@ -90,6 +98,7 @@ private final class ExpiredTimetableProtocol: URLProtocol, @unchecked Sendable {
         case "/jsxsd/grxx/xsxx":
             var rows = Array(repeating: Array(repeating: "synthetic", count: 5), count: 50)
             rows[2] = ["院系：示例院系", "专业：示例专业", "", "班级：示例班级", "学号：test-account"]
+            CompatibilitySamples.labelStudentCard(&rows)
             text = "<table id='xjkpTable'><tbody>" + rows.map { "<tr>" + $0.map { "<td>" + $0 + "</td>" }.joined() + "</tr>" }.joined() + "</tbody></table>"
         case "/jsxsd/xskb/xskb_list.do": text = Self.body
         default:
@@ -101,4 +110,18 @@ private final class ExpiredTimetableProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didLoad: Data(text.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
+}
+
+@Test func unreadableNavigationIsDiagnosedWithoutRenewingCAS() {
+    let events = TestLocked<[WUSTDiagnosticEvent]>([])
+    let trace = ParsingDiagnostics.Trace(operation: .login, id: UUID(), retry: 0) { event in
+        events.withLock { $0.append(event) }
+    }
+    let target = ParsingDiagnostics.$trace.withValue(trace) {
+        AuthServerNavigation.teachingAuthenticationTarget(data: Data([0xff, 0xfe, 0xff]), url: URL(string: "https://bkjx.wust.edu.cn/"))
+    }
+    #expect(target == nil)
+    let failures = events.withLock { $0.compactMap(\.failure) }
+    #expect(failures.count == 1 && failures.first?.code == .format)
+    #expect(failures.first?.requiresReauthentication == false)
 }

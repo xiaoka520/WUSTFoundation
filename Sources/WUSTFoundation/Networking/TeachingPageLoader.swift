@@ -20,7 +20,7 @@ struct TeachingPageLoader: Sendable {
                                                       maximumResponseBytes: 8 * 1024 * 1024)
         } catch HTTPError.unexpectedRedirect(let url) {
             if let url, let target = AuthServerNavigation.target(for: url) {
-                if target.requiresGatewayVerification { throw AuthServerLoginError.gatewayVerificationRequired }
+                if target.requiresUserVerification { throw AuthServerLoginError.gatewayVerificationRequired }
                 if target.requiresLogin { throw Failure.authenticationRequired }
             }
             throw HTTPError.unexpectedRedirect(url)
@@ -30,10 +30,11 @@ struct TeachingPageLoader: Sendable {
             throw Failure.authenticationRequired
         }
         try response.validate(redirect: .sameResource, requestedURL: original)
-        let targets = AuthServerNavigation.targets(in: response.data, relativeTo: response.url)
-        if targets.contains(where: \.requiresGatewayVerification) { throw AuthServerLoginError.gatewayVerificationRequired }
-        if targets.contains(where: \.requiresLogin) { throw Failure.authenticationRequired }
-        let html = try response.htmlText()
+        let html = try response.businessHTMLText()
+        if let target = AuthServerNavigation.teachingAuthenticationTarget(data: response.data, url: response.url) {
+            if target.requiresUserVerification { throw AuthServerLoginError.gatewayVerificationRequired }
+            throw Failure.authenticationRequired
+        }
         return Page(html: html, url: response.url, response: response.http)
     }
 }

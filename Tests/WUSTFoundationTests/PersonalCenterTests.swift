@@ -3,6 +3,27 @@ import Testing
 @testable import WUSTFoundation
 
 struct PersonalCenterTests {
+    @Test func identityCodePreservesOperationAndMissingImageCause() throws {
+        let scene = PersonalCenterService.Scene(wid: "test", sceneName: "通行")
+        let now = Date()
+        let cases: [(String, WUSTFailureReason)] = [
+            (#"{"errcode":0,"validTime":"15"}"#, .missing),
+            (#"{"errcode":"0","validTime":15,"qrCodeImageBase64":null}"#, .null),
+            (#"{"errcode":0,"validTime":15,"qrCodeImageBase64":3}"#, .type)
+        ]
+        for (body, reason) in cases {
+            #expect {
+                try PersonalCenterService.qrCode(from: Data(body.utf8), scene: scene, started: now, received: now)
+            } throws: {
+                guard let failure = $0 as? WUSTFailure else { return false }
+                return failure.operation == .identityCode && failure.reason == reason && failure.fieldPath == ["qrCodeImageBase64"]
+            }
+        }
+        let duplicate = #"<script>var x={tabList:'[{"wid":"1","sceneName":"A"},{"wid":"1","sceneName":"B"}]'}</script>"#
+        #expect { try PersonalCenterService.scenes(from: duplicate) } throws: {
+            ($0 as? WUSTFailure)?.fieldPath == ["tabList", "wid"] && ($0 as? WUSTFailure)?.reason == .inconsistent
+        }
+    }
     @Test func sceneConfigurationIsReadWithoutExecutingScripts() throws {
         let html = "<script>var app={tabList:'[{&quot;wid&quot;:&quot;synthetic&quot;,&quot;sceneName&quot;:&quot;通行&quot;}]'}</script>"
         let scenes = try PersonalCenterService.scenes(from: html)

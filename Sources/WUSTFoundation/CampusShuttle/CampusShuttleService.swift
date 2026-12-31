@@ -195,10 +195,18 @@ private final class CampusShuttleRedirectDelegate: NSObject, URLSessionTaskDeleg
     }
 }
 
-private struct PortalResponse<Value: Decodable>: Decodable {
+struct PortalResponse<Value: Decodable>: Decodable {
     struct Metadata: Decodable {
         let success: Bool
         let statusCode: Int
+
+        private enum CodingKeys: String, CodingKey { case success, statusCode }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            success = try fields.flag(forKey: .success)
+            statusCode = try fields.decode(FlexibleInteger.self, forKey: .statusCode).value
+        }
     }
 
     let meta: Metadata

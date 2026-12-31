@@ -1,9 +1,12 @@
 import Foundation
 import SwiftSoup
 
+/// 从通知详情页提取段落、链接和附件。
 public struct NoticeDetailParser: Sendable {
+    /// 创建可从已获取的通知页提取正文的解析器。
     public init() {}
 
+    /// 根据列表摘要和实际响应地址解析通知正文及附件链接。
     public func parse(
         from html: String,
         summary: NoticeSummary,

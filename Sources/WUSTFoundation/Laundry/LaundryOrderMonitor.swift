@@ -1,9 +1,11 @@
 import Foundation
+/// 跟踪单个订单的状态并保存最近一次查询快照。
 public actor LaundryOrderMonitor {
     private let fetch: @Sendable () async throws -> LaundryOrderSnapshot
     private let now: @Sendable () -> Date
     private var cached: LaundryOrderSnapshot?
     private var pending: (id: UUID, task: Task<LaundryOrderSnapshot, Error>)?
+    /// 指定被跟踪的订单号、所属账号凭证和订单查询服务。
     public init(
         orderID: String, credential: LaundryCredential,
         service: LaundryOrderService = LaundryOrderService(),
@@ -20,6 +22,7 @@ public actor LaundryOrderMonitor {
         self.now = now
         self.fetch = fetch
     }
+    /// 复用仍有效的订单快照，缓存过期时查询原订单。
     public func currentSnapshot() async throws -> LaundryOrderSnapshot {
         do { return try await currentSnapshotCore() }
         catch { throw WUSTOperation.deviceRead.outward(error) }

@@ -1,6 +1,25 @@
 import Foundation
+/// 设备连接、命令发送或确认回执错误。
 public enum SmartLaundryBluetoothError: Error, LocalizedError {
-    case unsupported, notReady, unavailable, notFound, ambiguous, connection, rejected, uncertain, busy
+    /// 无法确认蓝牙模块或设备标识，请在自助洗衣官方应用中操作。
+    case unsupported
+    /// 订单与设备不符或当前不处于已付款待启动状态，请刷新订单。
+    case notReady
+    /// 请打开蓝牙并允许此应用使用蓝牙。
+    case unavailable
+    /// 未找到能核对完整地址的洗衣机，请靠近设备或使用自助洗衣官方应用。
+    case notFound
+    /// 有多个设备匹配，已停止连接。
+    case ambiguous
+    /// 蓝牙连接中断或设备不支持所需服务。
+    case connection
+    /// 自助洗衣未返回有效启动指令，请核对订单。
+    case rejected
+    /// 已尝试发送启动指令，请查看机身和订单状态，勿重复启动。
+    case uncertain
+    /// 此设备正在处理启动请求。
+    case busy
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .unsupported: "无法确认蓝牙模块或设备标识，请在自助洗衣官方应用中操作。"
@@ -39,11 +58,25 @@ struct WasherTarget: Sendable {
         return bytes
     }
     init?(scan: [String: Any], program: [String: Any], api: SmartLaundryDiscovery) {
-        let addresses = [scan, program].compactMap { $0["macAddress"] as? String }.filter { !$0.isEmpty }
-        let types = [scan, program].compactMap { api.integer($0["moduleType"]) }
-        guard let first = addresses.first, let address = Self.mac(first),
-              addresses.allSatisfy({ Self.mac($0) == address }),
-              let raw = types.first, types.allSatisfy({ $0 == raw }), let module = Module(rawValue: raw) else { return nil }
+        // Either endpoint can supply the identity. Never discard a malformed or conflicting
+        // value from the other endpoint and use the remaining one to authorize a start.
+        var address: Data?
+        var module: Module?
+        for source in [scan, program] {
+            if let raw = source["macAddress"], !(raw is NSNull) {
+                guard let text = raw as? String else { return nil }
+                if !text.isEmpty {
+                    guard let bytes = Self.mac(text), address == nil || address == bytes else { return nil }
+                    address = bytes
+                }
+            }
+            if let raw = source["moduleType"], !(raw is NSNull) {
+                guard let type = api.integer(raw), let value = Module(rawValue: type),
+                      module == nil || module == value else { return nil }
+                module = value
+            }
+        }
+        guard let address, let module else { return nil }
         self.address = address
         self.module = module
     }
@@ -78,6 +111,7 @@ struct WasherFrames {
         }
         if header == nil && bytes[2] == 1 { header = packet.prefix(2) }
         guard header == packet.prefix(2) else { throw SmartLaundryBluetoothError.connection }
+        if let prior = parts[bytes[2]], prior != packet { throw SmartLaundryBluetoothError.connection }
         parts[bytes[2]] = packet
         guard parts.count == Int(bytes[1]) else { return nil }
         return parts.keys.sorted().compactMap { parts[$0] }
@@ -100,7 +134,7 @@ extension SmartLaundryDiscovery {
     @MainActor public func startBluetoothWasher(_ washer: SmartLaundryWasher, orderID: String,
                                                credential: SmartLaundryCredential) async throws -> SmartLaundryOrder {
         do {
-            return try await LaundryMutations.shared.perform(.order(orderID), for: credential) {
+            return try await DeviceMutations.shared.perform(.order(orderID), for: credential) {
                 try await startBluetoothWasherCore(washer, orderID: orderID, credential: credential)
             }
         }
@@ -168,15 +202,21 @@ extension SmartLaundryDiscovery {
     }
     private func checkStart(_ washer: SmartLaundryWasher, _ id: String, _ target: WasherTarget,
                             _ credential: SmartLaundryCredential) async throws {
-        let detail = try await orderDetail(id: id, credential: credential, includePrice: true)
+        let detail: Object
+        do { detail = try await orderDetail(id: id, credential: credential, includePrice: true) }
+        catch { throw WUSTOperation.laundryChange.submissionFailure(error, evidence: .notSubmitted) }
         guard orderField(detail["deviceId"]) == washer.deviceID, integer(detail["payFlag"]) == 1,
               integer(detail["status"]) == 20, washer.existingOrderID.map({ $0 == id }) ?? true else {
             throw SmartLaundryBluetoothError.notReady
         }
-        if let mac = detail["macAddress"] as? String, WasherTarget.mac(mac) != target.address {
+        if let raw = detail["macAddress"], !(raw is NSNull) {
+            guard let mac = raw as? String, WasherTarget.mac(mac) == target.address else {
+                throw SmartLaundryBluetoothError.notReady
+            }
+        }
+        if let raw = detail["moduleType"], !(raw is NSNull), integer(raw) != target.module.rawValue {
             throw SmartLaundryBluetoothError.notReady
         }
-        if let type = integer(detail["moduleType"]), type != target.module.rawValue { throw SmartLaundryBluetoothError.notReady }
     }
     private func acquireStart(_ target: WasherTarget, _ deviceID: String, _ id: String,
                               _ snapshot: [String: String], _ frames: [Data], _ credential: SmartLaundryCredential) async throws -> WasherCommand {
@@ -190,7 +230,7 @@ extension SmartLaundryDiscovery {
             body["orderId"] = id
             let response = try await request("ble/data/report/nordic", credential: credential, body: body)
             guard let data = response["data"] as? Object, orderField(data["orderId"]) == nil,
-                  [0,200].contains(integer(data["errorCode"] ?? 0) ?? -1),
+                  data["errorCode"] == nil || integer(data["errorCode"]) == 0 || integer(data["errorCode"]) == 200,
                   let value = data["command"] as? String, let bytes = Data(washerHex: value) else {
                 throw SmartLaundryBluetoothError.rejected
             }
@@ -204,8 +244,12 @@ extension SmartLaundryDiscovery {
             let mac = target.address.washerHex
             let report = try await request("ble/data/report", credential: credential,
                                            body: ["macAddress": mac, "reportData": frames.map(\.washerHex)])
-            if let data = report["data"] as? Object, integer(data["errorCode"] ?? 0) != 0 {
-                throw SmartLaundryBluetoothError.rejected
+            // Some gateways acknowledge the report with the top-level code alone.
+            if let payload = report["data"], !(payload is NSNull) {
+                guard let data = payload as? Object,
+                      data["errorCode"] == nil || integer(data["errorCode"]) == 0 else {
+                    throw SmartLaundryBluetoothError.rejected
+                }
             }
             try Task.checkCancellation()
             let response = try await request("ble/command/acquire", credential: credential,

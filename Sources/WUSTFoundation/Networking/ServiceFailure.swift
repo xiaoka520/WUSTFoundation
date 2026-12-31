@@ -128,6 +128,18 @@ extension WUSTOperation {
 }
 
 extension WUSTOperation {
+    /// A preflight read and a verification read can fail identically but carry opposite
+    /// implications for the write. Keep the original diagnostic and redact as usual.
+    func submissionFailure(_ error: Error, evidence: WUSTFailure.SubmissionOutcome) -> any Error {
+        let converted = outward(error)
+        guard let failure = converted as? WUSTFailure else { return converted }
+        return WUSTFailure(operation: self, reason: failure.reason, diagnosticID: failure.diagnosticID,
+                           fieldPath: failure.fieldPath, pendingPayment: failure.pendingPayment,
+                           retryAfterSeconds: failure.retryAfterSeconds, submissionEvidence: evidence,
+                           expectedField: failure.expectedField, actualField: failure.actualField,
+                           inboxReason: failure.inboxReason, inboxPage: failure.inboxPage)
+    }
+
     /// Convert only after the service has finished local recovery. Cancellation is control flow.
     func outward(_ error: Error) -> any Error {
         if let pending = error as? LaundryPaymentPreparationError {

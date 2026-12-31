@@ -1,6 +1,7 @@
 import Foundation
 
 extension WUSTLoginClient {
+    /// 读取唯一的培养方案。如有多份，请调用 fetchTrainingPlans() 选择。
     public func fetchTrainingPlan() async throws -> TrainingPlan {
         do { return try await fetchTrainingPlanCore() }
         catch { throw WUSTOperation.trainingPlan.outward(error) }

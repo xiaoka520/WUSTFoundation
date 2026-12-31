@@ -1,18 +1,31 @@
 import Foundation
 
+/// 学籍卡上的个人资料，展示和缓存时应限定到当前账号。
 public struct StudentInfo: Sendable {
-    public let name: String //姓名
-    public let studentID: String //学号
-    public let college: String //院系
-    public let major: String //专业
-    public let className: String //班级
-    public let birthday: String //出生日期
-    public let sex: String //性别
-    public let nationality: String //民族
-    public let hometown: String //籍贯
-    public let idNumber: String //身份证号
+    /// 学籍登记的姓名。
+    public let name: String
+    /// 校园账号对应的学号，禁止写入日志。
+    public let studentID: String
+    /// 学生所在院系。
+    public let college: String
+    /// 学籍登记的专业。
+    public let major: String
+    /// 学籍登记的班级。
+    public let className: String
+    /// 学籍中的出生日期原文。
+    public let birthday: String
+    /// 学籍登记的性别。
+    public let sex: String
+    /// 学籍登记的民族。
+    public let nationality: String
+    /// 学籍登记的籍贯。
+    public let hometown: String
+    /// 学籍登记的证件号码，禁止写入日志。
+    public let idNumber: String
+    /// 用户头像的原始图像字节。
     public internal(set) var avatarData: Data?
     
+    /// 保存同一学籍卡中的身份、院系、专业和班级等资料。
     public init(
         name: String,
         studentID: String,

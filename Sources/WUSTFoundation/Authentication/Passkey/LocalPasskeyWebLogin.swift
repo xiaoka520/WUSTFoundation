@@ -9,8 +9,11 @@ import WebKit
 /// Never reuse this configuration for arbitrary web content or inject it into Safari.
 @MainActor
 public final class LocalPasskeyWebLogin: NSObject, WKNavigationDelegate {
+    /// 进入注册流程的地址。
     public static let registrationURL = URL(string: "https://auth.wust.edu.cn/personalInfo/personCenter/index.html#/accountsecurity")!
+    /// 承载当前网页登录流程的视图。
     public let webView: WKWebView
+    /// 接收当前流程诊断信息的可选回调。
     public var onDiagnostic: ((String) -> Void)?
     private let authenticator: LocalPasskeyAuthenticator
     private let handler: ReplyHandler
@@ -18,8 +21,10 @@ public final class LocalPasskeyWebLogin: NSObject, WKNavigationDelegate {
     private var operation: Task<Void, Never>?
     private var operationID: UUID?
 
+    /// 使用系统默认的用户验证方式创建网页登录组件。
     public override convenience init() { self.init(verificationMode: .system) }
 
+    /// 通过指定的本地用户验证方式完成网页通行密钥请求。
     public init(verificationMode: LocalPasskeyAuthenticator.VerificationMode) {
         self.authenticator = LocalPasskeyAuthenticator(verificationMode: verificationMode)
         let configuration = WKWebViewConfiguration()
@@ -43,6 +48,7 @@ public final class LocalPasskeyWebLogin: NSObject, WKNavigationDelegate {
         webView.load(URLRequest(url: Self.registrationURL))
     }
 
+    /// 终止当前网页登录流程，释放待处理的登录状态。
     public func cancel() {
         operation?.cancel()
         operation = nil
@@ -59,11 +65,13 @@ public final class LocalPasskeyWebLogin: NSObject, WKNavigationDelegate {
         openLogin()
     }
 
+    /// 打开通行密钥登录页面。完成或取消之前应保留登录对象。
     public func openLogin() {
         registering = false
         webView.load(URLRequest(url: UndergraduateWebLogin.url))
     }
 
+    /// 检查登录过程中的页面导航，仅放行当前流程允许的目标。
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url, url.scheme == "https", url.port == nil || url.port == 443,
               ["auth.wust.edu.cn", "bkjx.wust.edu.cn"].contains(url.host ?? "") else { return .cancel }

@@ -1,5 +1,7 @@
 import Foundation
+/// 包含学生标识的会话快照，恢复前需核对账号。
 public struct ZhihuishuSessionSnapshot: Codable, Sendable {
+    /// 校园账号对应的学号，禁止写入日志。
     public let studentID: String
     let cookies: [Cookie]
     struct Cookie: Codable, Sendable {

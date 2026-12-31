@@ -2,8 +2,17 @@ import Foundation
 import CoreML
 import CoreGraphics
 import ImageIO
+/// 希冀登录验证码的图片或识别结果异常。
 public enum EducgCaptchaRecognitionError: LocalizedError, Sendable, Equatable {
-    case invalidImage, modelUnavailable, invalidModel, invalidOutput
+    /// 验证码图片无法读取。
+    case invalidImage
+    /// 验证码识别模型不可用。
+    case modelUnavailable
+    /// 验证码识别模型格式不兼容。
+    case invalidModel
+    /// 未能识别有效的验证码。
+    case invalidOutput
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidImage: "验证码图片无法读取。"
@@ -13,12 +22,17 @@ public enum EducgCaptchaRecognitionError: LocalizedError, Sendable, Equatable {
         }
     }
 }
+/// 希冀验证码识别结果，仍需服务端核验。
 public struct EducgCaptchaRecognition: Sendable {
+    /// 识别出的验证码，仅供当前登录尝试使用。
     public let code: String
 }
+/// 在本机读取希冀验证码图片。
 public struct EducgCaptchaRecognizer: Sendable {
     private static let store = EducgCaptchaModelStore()
+    /// 创建面向希冀登录页面的本机图像识别器。
     public init() {}
+    /// 从当前登录步骤取得的图片中识别验证码，结果仍需服务端确认。
     public func recognize(imageData: Data) throws -> EducgCaptchaRecognition {
         do { return try recognizeCore(imageData: imageData) }
         catch { throw WUSTOperation.educgLogin.outward(error) }

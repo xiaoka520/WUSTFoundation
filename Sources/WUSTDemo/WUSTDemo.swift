@@ -238,6 +238,17 @@ struct WUSTDemo {
                 }
             }
             guard describe(result) else { return }
+            if CommandLine.arguments.contains("--yuketang") {
+                do {
+                    let platform = try await client.prepareYuketangSession()
+                    guard try await platform.isLoggedIn() else { throw YuketangError.platformLoginRequired }
+                    log("雨课堂登录成功，学号匹配，会话复查通过。")
+                } catch let error as YuketangError {
+                    log("雨课堂登录失败：\(error)")
+                    throw error
+                }
+                return
+            }
             if case .authenticated = result {
                 _ = try await client.fetchStudentInfo()
                 log("新版登录与学生信息读取成功。")

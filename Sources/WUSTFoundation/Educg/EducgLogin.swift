@@ -1,8 +1,17 @@
 import CommonCrypto
 import Foundation
 import SwiftSoup
+/// 希冀请求未能完成登录的原因。
 public enum EducgLoginError: Error, LocalizedError, Sendable {
-    case incomplete, expired, rejected, encryptionFailed
+    /// 请填写希冀账号、密码和验证码。
+    case incomplete
+    /// 请刷新验证码后再试。
+    case expired
+    /// 希冀登录未通过，请检查独立账号、密码和验证码。
+    case rejected
+    /// 未能加密希冀密码。
+    case encryptionFailed
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .incomplete: "请填写希冀账号、密码和验证码。"
@@ -12,8 +21,11 @@ public enum EducgLoginError: Error, LocalizedError, Sendable {
         }
     }
 }
+/// 先准备账号的验证码，再在同一会话内提交登录。
 public actor EducgLogin {
+    /// 当前待识别的验证码图像。
     public nonisolated let captchaImage: Data
+    /// 当前步骤是否需要验证码。
     public nonisolated var requiresCaptcha: Bool { !captchaImage.isEmpty }
     private let client: EducgClient
     private var form: EducgLoginForm?
@@ -22,6 +34,7 @@ public actor EducgLogin {
         self.form = form
         captchaImage = image
     }
+    /// 为指定账号准备登录页面和验证码，提交时应沿用本实例。
     public static func prepare(account: String) async throws -> EducgLogin {
         do { return try await prepareCore(account: account) }
         catch { throw WUSTOperation.educgLogin.outward(error) }
@@ -46,6 +59,7 @@ public actor EducgLogin {
         else { throw EducgError.requestFailed }
         return EducgLogin(client: client, form: form, image: image)
     }
+    /// 提交本次登录的密码和验证码，成功后返回已登录客户端。
     public func login(password: String, captchaCode: String) async throws -> EducgClient {
         do { return try await loginCore(password: password, captchaCode: captchaCode) }
         catch { throw WUSTOperation.educgLogin.outward(error) }

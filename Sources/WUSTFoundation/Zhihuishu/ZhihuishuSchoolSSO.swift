@@ -1,5 +1,6 @@
 import Foundation
 extension WUSTLoginClient {
+    /// 使用已保存的会话和当前学号恢复智慧树登录。
     public static func restoreZhihuishuSession(_ snapshot: ZhihuishuSessionSnapshot,
                                                studentID: String) async throws -> ZhihuishuSchoolSession? {
         do { return try await restoreZhihuishuSessionCore(snapshot, studentID: studentID) }
@@ -11,6 +12,7 @@ extension WUSTLoginClient {
         let candidate = try ZhihuishuSchoolSession(studentID: studentID)
         return try await candidate.restoreSession(snapshot) ? candidate : nil
     }
+    /// 使用校园身份建立智慧树会话，后续查询应复用该会话。
     public func prepareZhihuishuSession(binding: AuthServerPasskeyBinding, applicationName: String,
         authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
     ) async throws -> ZhihuishuSchoolSession {
@@ -26,6 +28,7 @@ extension WUSTLoginClient {
         }
         return try await prepareZhihuishuSession()
     }
+    /// 使用校园身份建立智慧树会话，后续查询应复用该会话。
     public func prepareZhihuishuSession() async throws -> ZhihuishuSchoolSession {
         do { return try await prepareZhihuishuSessionCore() }
         catch { throw WUSTOperation.zhihuishuLogin.outward(error) }

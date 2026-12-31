@@ -328,3 +328,39 @@ private final class ShuttleProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 }
+
+extension CampusShuttleTests {
+    @Test func portalMetadataPreservesRequiredFieldFailures() throws {
+        func parse(_ fields: String) throws -> String? {
+            let json = #"{"meta":{\#(fields),"statusCode":"200","extra":{}},"data":"ok","future":[1]}"#
+            return try JSONDecoder().decode(PortalResponse<String>.self, from: Data(json.utf8)).data
+        }
+        #expect(try parse(#""success":"true""#) == "ok")
+        #expect(try parse(#""success":1"#) == "ok")
+        #expect(try parse(#""success":"0""#) == nil)
+        do { _ = try parse(#""other":0"#); Issue.record("Missing success accepted") }
+        catch DecodingError.keyNotFound(let key, _) { #expect(key.stringValue == "success") }
+        do { _ = try parse(#""success":null"#); Issue.record("Null success accepted") }
+        catch DecodingError.valueNotFound(_, let context) { #expect(context.codingPath.map(\.stringValue) == ["meta", "success"]) }
+        for field in [#""success":2"#, #""success":"""#, #""success":[]"#] {
+            #expect(throws: DecodingError.self) { try parse(field) }
+        }
+    }
+}
+
+extension CampusShuttleTests {
+    @Test func mapsShuttleHeadersAndRejectsAmbiguity() throws {
+        let html = """
+        <table><tr><td>无关</td></tr></table>
+        <table><tr><th>始发站</th><th>行车路线</th><th>日期</th><th>终点站</th><th>备注</th><th>发车&nbsp;时间</th></tr>
+        <tr><td rowspan=2>A</td><td>R</td><td>周一</td><td>B</td><td></td><td>07：00</td></tr>
+        <tr><td>S</td><td>周二</td><td>C</td><td></td><td>08:00</td></tr></table>
+        """
+        let service = CampusShuttleParser()
+        #expect(try service.parse(html).departures.map(\.origin) == ["A","A"])
+        for bad in [html + html, html.replacingOccurrences(of: "备注", with: "起点"),
+                    html.replacingOccurrences(of: "08:00", with: "")] {
+            #expect(throws: CampusShuttleError.self) { try service.parse(bad) }
+        }
+    }
+}

@@ -1,10 +1,14 @@
 import Foundation
 import Network
 
+/// IPv4 通道或代理配置导致的网络初始化失败。
 public enum WUSTNetworkError: Error, Equatable, Sendable, LocalizedError {
+    /// 无法启动包内 IPv4 连接，请检查网络权限。
     case ipv4TransportUnavailable
+    /// IPv4 模式不能同时使用自定义代理，请移除代理配置或允许 IPv6。
     case conflictingProxyConfiguration
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .ipv4TransportUnavailable: "无法启动包内 IPv4 连接，请检查网络权限。"
@@ -33,9 +37,37 @@ struct IPv4NetworkPolicy: Sendable {
     }
 }
 
+struct IPv4Route: Equatable {
+    let usable: Bool
+    let gateways: Set<NWEndpoint>
+    let interfaces: Set<Int>
+
+    init(usable: Bool, gateways: Set<NWEndpoint>, interfaces: Set<Int>) {
+        self.usable = usable
+        self.gateways = gateways
+        self.interfaces = interfaces
+    }
+
+    init(_ path: NWPath) {
+        self.init(usable: path.status == .satisfied && path.supportsIPv4,
+                  gateways: Set(path.gateways),
+                  interfaces: Set(path.availableInterfaces.filter { path.usesInterfaceType($0.type) }.map(\.index)))
+    }
+
+    func invalidated(by next: Self) -> Bool {
+        guard usable else { return false }
+        if !next.usable || interfaces.isDisjoint(with: next.interfaces) && !interfaces.isEmpty { return true }
+        return !gateways.isEmpty && !next.gateways.isEmpty && gateways.isDisjoint(with: next.gateways)
+    }
+}
+
 // CONNECT only carries encrypted bytes. URLSession owns TLS, HTTP, redirects and cookies.
 final class IPv4Tunnel: @unchecked Sendable {
     private let listener: NWListener
+    private let monitor = NWPathMonitor()
+    // Loopback stays reachable when Wi-Fi changes. Only established outbound
+    // sockets belong to the old route. Keep the listener and cookie jar alive.
+    private var route: IPv4Route?
     private let policy: IPv4NetworkPolicy
     private let queue = DispatchQueue(label: "WUSTFoundation.IPv4")
     private var connections: [UUID: IPv4TunnelConnection] = [:]
@@ -73,6 +105,14 @@ final class IPv4Tunnel: @unchecked Sendable {
             throw WUSTNetworkError.ipv4TransportUnavailable
         }
         self.port = port.rawValue
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let next = IPv4Route(path)
+            defer { self.route = next }
+            guard let old = self.route, old.invalidated(by: next) else { return }
+            for tunnel in Array(self.connections.values) { tunnel.retireEstablishedConnection() }
+        }
+        monitor.start(queue: queue)
     }
 
     func apply(to configuration: URLSessionConfiguration) throws {
@@ -93,6 +133,7 @@ final class IPv4Tunnel: @unchecked Sendable {
     }
 
     func stop() {
+        monitor.cancel()
         listener.cancel()
         queue.async { [self] in
             let active = Array(connections.values)
@@ -101,7 +142,10 @@ final class IPv4Tunnel: @unchecked Sendable {
         }
     }
 
-    deinit { listener.cancel() }
+    deinit {
+        monitor.cancel()
+        listener.cancel()
+    }
 }
 
 // All mutable state and callbacks are confined to the listener queue.
@@ -176,11 +220,17 @@ final class IPv4TunnelConnection: @unchecked Sendable {
         ip.version = .v4
         let remote = NWConnection(host: NWEndpoint.Host(host), port: 443, using: parameters)
         outgoing = remote
-        remote.stateUpdateHandler = { [weak self] state in
+        // URLSession can still see a healthy loopback socket after the remote
+        // route has disappeared. Retire that socket, never replay its bytes.
+        remote.viabilityUpdateHandler = { [weak self] viable in
+            guard let self, self.connected, !viable else { return }
+            self.close()
+        }
+        remote.stateUpdateHandler = { [weak self, weak remote] state in
             guard let self, !self.closed else { return }
             switch state {
             case .ready:
-                guard !self.connected else { return }
+                guard !self.connected, let remote else { return }
                 self.connected = true
                 self.timeout?.schedule(deadline: .now() + 120)
                 self.incoming.send(content: Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8), completion: .contentProcessed { [weak self] error in
@@ -196,6 +246,7 @@ final class IPv4TunnelConnection: @unchecked Sendable {
                     self.pump(from: remote, to: self.incoming)
                 })
             case .failed, .cancelled: self.close()
+            case .waiting where self.connected: self.close()
             default: break
             }
         }
@@ -217,6 +268,10 @@ final class IPv4TunnelConnection: @unchecked Sendable {
                 } else { self.pump(from: source, to: destination) }
             })
         }
+    }
+
+    func retireEstablishedConnection() {
+        if connected { close() }
     }
 
     func close() {

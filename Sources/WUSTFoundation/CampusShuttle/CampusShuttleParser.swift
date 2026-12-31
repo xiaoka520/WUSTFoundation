@@ -4,42 +4,31 @@ import SwiftSoup
 struct CampusShuttleParser {
     func parse(_ html: String) throws -> CampusShuttleSchedule {
         let document = try SwiftSoup.parseBodyFragment(html)
-        guard let body = document.body(),
-              let table = try body.select("table").first() else {
-            throw CampusShuttleError.invalidSchedule
-        }
-        let grid: TrainingPlanTable
-        do {
-            grid = try TrainingPlanTableParser().parse(table, depth: 0)
-        } catch is TrainingPlanError {
-            throw CampusShuttleError.invalidSchedule
-        }
-
+        guard let body = document.body() else { throw CampusShuttleError.invalidSchedule }
         let headers = ["日期", "起点", "终点", "发车时间", "行车线路"]
-        guard grid.columnCount == headers.count,
-              let headerRow = (0..<grid.rowCount).first(where: { row in
-                  headers.enumerated().allSatisfy { column, label in
-                      guard let cell = grid.cell(atRow: row, column: column),
-                            cell.row == row, cell.columnSpan == 1 else { return false }
-                      return cell.text.filter { !$0.isWhitespace } == label
-                  }
-              }) else {
-            throw CampusShuttleError.invalidSchedule
+        let aliases = ["始发站": "起点", "终点站": "终点", "行车路线": "行车线路"]
+        var selected: (Element, HTMLTableGrid, Int, [Int])?
+        for candidate in try body.select("table") {
+            guard try candidate.select("tr").size() > 0 else { continue }
+            do {
+                let grid = try HTMLTableGrid(candidate)
+                guard let header = try grid.header(headers, aliases: aliases) else { continue }
+                guard selected == nil else { throw CampusShuttleError.invalidSchedule }
+                selected = (candidate, grid, header.row, header.columns)
+            } catch is HTMLTableGrid.Failure { throw CampusShuttleError.invalidSchedule }
         }
-
-        let title = grid.cells.first {
-            $0.row < headerRow && $0.columnSpan == headers.count && !$0.text.isEmpty
-        }?.text ?? grid.caption ?? "校车时刻表"
+        guard let (table, grid, headerRow, columns) = selected else { throw CampusShuttleError.invalidSchedule }
+        let caption = try table.children().array().first { $0.tagName() == "caption" }?.text()
+        let fullWidth = grid.cells.filter { $0.columnSpan == grid.columnCount }
+        let title = try fullWidth.first { $0.row < headerRow }?.element.text() ?? caption ?? "校车时刻表"
         var departures: [CampusShuttleDeparture] = []
-        var notes: [String] = []
-        for row in (headerRow + 1)..<grid.rowCount {
-            if let cell = grid.cell(atRow: row, column: 0), cell.columnSpan == headers.count {
-                if cell.row == row, !cell.text.isEmpty { notes.append(cell.text) }
-                continue
-            }
-
-            let values = headers.indices.map { grid.cell(atRow: row, column: $0)?.text ?? "" }
-            if values[3].isEmpty && values[4].isEmpty { continue }
+        var notes = try fullWidth.filter { $0.row > headerRow }.map { try $0.element.text() }.filter { !$0.isEmpty }
+        let records: [[HTMLTableGrid.Cell]]
+        do { records = try grid.records(after: headerRow, columns: columns, ignoringFullWidthNotes: true) }
+        catch { throw CampusShuttleError.invalidSchedule }
+        for record in records {
+            let values = try record.map { try $0.element.text().trimmingCharacters(in: .whitespacesAndNewlines) }
+            if values.allSatisfy({ $0.isEmpty }) { continue }
             guard values.allSatisfy({ !$0.isEmpty }),
                   values[3].range(
                       of: #"\A(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9]\z"#,
@@ -54,7 +43,7 @@ struct CampusShuttleParser {
         }
 
         guard !departures.isEmpty else { throw CampusShuttleError.invalidSchedule }
-        try table.remove()
+        for candidate in try body.select("table").array().reversed() { try candidate.remove() }
         notes += try NoticeTextExtractor.paragraphs(from: body)
         return CampusShuttleSchedule(title: title, departures: departures, notes: notes)
     }

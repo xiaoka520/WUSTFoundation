@@ -1,7 +1,9 @@
 import Foundation
 import SwiftSoup
 
+/// 从教务 HTML 提取学分进度和各分类明细。
 public struct CreditProgressParser: Sendable {
+    /// 创建可离线解析学分页面的解析器。
     public init() {}
 
     /// 按表头读取学分进度。默认隐藏要求和已获学分同时为零的分类。
@@ -92,7 +94,7 @@ public struct CreditProgressParser: Sendable {
         guard let table = tables.first else { throw CreditProgressError.tableNotFound(tableID) }
         guard tables.count == 1 else { throw CreditProgressError.invalidTableStructure(tableID) }
         let invalid = CreditProgressError.invalidTableStructure(tableID)
-        let result = try TeachingResultTable(table, aliases: [:], invalid: invalid, allowHeaderOnly: true)
+        let result = try TeachingResultTable(table, aliases: tableID == "pyfakcxdmx" ? ["课程编号": "课程编码"] : [:], invalid: invalid, allowHeaderOnly: true)
         guard requiredColumns.allSatisfy(result.columns.contains) else { throw invalid }
         return result.rows.map { Dictionary(uniqueKeysWithValues: zip(result.columns, $0)) }
     }

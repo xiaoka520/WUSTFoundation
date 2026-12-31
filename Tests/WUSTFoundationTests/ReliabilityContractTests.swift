@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import Synchronization
 @testable import WUSTFoundation
 
 struct ReliabilityContractTests {
@@ -67,7 +66,7 @@ struct ReliabilityContractTests {
     }
 
     @Test func P0ReliabilityRedaction() async throws {
-        let events = Mutex<[WUSTDiagnosticEvent]>([])
+        let events = TestLocked<[WUSTDiagnosticEvent]>([])
         let trace = ParsingDiagnostics.Trace(operation: .balance, id: UUID(), retry: 0) { event in
             events.withLock { $0.append(event) }
         }
@@ -172,4 +171,24 @@ extension ReliabilityContractTests {
             return failure.code == .type && failure.operation == .submitCode && failure.fieldPath == ["code"]
         }
     }
+}
+
+@Test func schemaDiagnosticsDistinguishBooleanNullAndMissing() {
+    let events = TestLocked<[WUSTDiagnosticEvent]>([])
+    let trace = ParsingDiagnostics.Trace(operation: .balance, id: UUID(), retry: 0) { event in
+        events.withLock { $0.append(event) }
+    }
+    ParsingDiagnostics.$trace.withValue(trace) {
+        for object: [String: Any] in [[:], ["data": NSNull()], ["data": true], ["data": ["amount": true]]] {
+            #expect(throws: WUSTFailure.self) {
+                try WUSTOperation.balance.required(object, "data.amount", as: Int.self)
+            }
+        }
+        _ = WUSTOperation.balance.badField("private-test-value", "data.amount", expected: Int.self)
+    }
+    let results = events.withLock { $0 }
+    #expect(results.map(\.actualField) == [.missing, .null, .boolean, .boolean, .string])
+    #expect(results.map(\.expectedField) == [.object, .object, .object, .number, .number])
+    #expect(results.first?.failure?.fieldPath == ["data"])
+    #expect(!String(reflecting: results).contains("private-test-value"))
 }

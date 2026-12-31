@@ -22,10 +22,26 @@ enum AuthServerNavigation {
 
     enum LoginPage { case form, unregistered, unknown }
 
+    // A failed navigation probe is inconclusive. Never infer an expired session from it.
+    private static func document(_ data: Data) -> Document? {
+        guard data.count <= 12_000_000 else {
+            ParsingDiagnostics.recordFallback(WUSTFailureReason.tooLarge)
+            return nil
+        }
+        guard let html = String(data: ParsingDiagnostics.withoutByteOrderMarks(data), encoding: .utf8) else {
+            ParsingDiagnostics.recordFallback(WUSTFailureReason.format)
+            return nil
+        }
+        do { return try SwiftSoup.parse(html) }
+        catch {
+            ParsingDiagnostics.recordFallback(WUSTFailureReason.format)
+            return nil
+        }
+    }
+
     /// Only call for an HTTP 200 response on the official authentication origin.
     static func loginPage(in data: Data) throws -> LoginPage {
-        guard data.count <= 12_000_000, let html = String(data: data, encoding: .utf8),
-              let page = try? SwiftSoup.parse(html) else { return .unknown }
+        guard let page = document(data) else { return .unknown }
         if try AuthServerPasswordResponse.credentialError(in: page) == .accountFrozen {
             throw AuthServerCredentialError.accountFrozen
         }
@@ -47,11 +63,19 @@ enum AuthServerNavigation {
         var requiresGatewayVerification: Bool {
             host == "atrust.wust.edu.cn" && path == "/controller/v1/public/verify"
         }
+        var requiresUserVerification: Bool {
+            requiresGatewayVerification || (host == AuthServerReAuthService.host && path == AuthServerReAuthService.viewPath)
+        }
     }
 
     static func targets(in data: Data, relativeTo base: URL?) -> [Target] {
-        guard data.count <= 12_000_000, let html = String(data: data, encoding: .utf8),
-              let document = try? SwiftSoup.parse(html), let scripts = try? document.select("script") else { return [] }
+        guard let page = document(data) else { return [] }
+        let scripts: Elements
+        do { scripts = try page.select("script") }
+        catch {
+            ParsingDiagnostics.recordFallback(WUSTFailureReason.format)
+            return []
+        }
         var result: [Target] = []
         for element in scripts {
             let source = element.data()
@@ -115,26 +139,31 @@ enum AuthServerNavigation {
     }
 
     static func checkGateway(data: Data, url: URL?) throws {
-        if (url?.scheme == "https" && url?.host == "atrust.wust.edu.cn" && url?.path == "/controller/v1/public/verify" &&
-            url?.user == nil && url?.password == nil && (url?.port == nil || url?.port == 443)) ||
-            targets(in: data, relativeTo: url).contains(where: \.requiresGatewayVerification) {
+        _ = try checkedTargets(data: data, url: url)
+    }
+
+    private static func checkedTargets(data: Data, url: URL?) throws -> [Target] {
+        if let url, target(for: url)?.requiresGatewayVerification == true {
             throw AuthServerLoginError.gatewayVerificationRequired
         }
+        let destinations = targets(in: data, relativeTo: url)
+        guard !destinations.contains(where: \.requiresGatewayVerification) else {
+            throw AuthServerLoginError.gatewayVerificationRequired
+        }
+        return destinations
     }
 
     static func checkServiceLanding(data: Data, url: URL) throws {
-        try checkGateway(data: data, url: url)
-        if targets(in: data, relativeTo: url).contains(where: { $0.host == "auth.wust.edu.cn" }) {
+        if try checkedTargets(data: data, url: url).contains(where: { $0.host == "auth.wust.edu.cn" }) {
             throw AuthServerLoginError.teachingSessionNotEstablished
         }
     }
 
-    /// An expired teaching session is often answered with HTTP 200 and a page whose script navigates
-    /// back to the auth server or gateway, instead of an HTTP redirect. Callers that serve
-    /// `bkjx.wust.edu.cn` pages should treat such a body as an authentication failure, not as
-    /// unparseable content.
-    static func redirectsToAuthentication(data: Data, url: URL?) -> Bool {
-        guard let url, url.host == "bkjx.wust.edu.cn" else { return false }
-        return targets(in: data, relativeTo: url).contains { $0.host != "bkjx.wust.edu.cn" }
+    /// Only confirmed navigation to the CAS login can trigger teaching session renewal.
+    /// A separate verification page wins if the response contains both kinds of scripts.
+    static func teachingAuthenticationTarget(data: Data, url: URL?) -> Target? {
+        guard let url, url.host == "bkjx.wust.edu.cn" else { return nil }
+        let destinations = targets(in: data, relativeTo: url)
+        return destinations.first(where: \.requiresUserVerification) ?? destinations.first(where: \.requiresLogin)
     }
 }

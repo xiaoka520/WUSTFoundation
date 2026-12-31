@@ -7,15 +7,18 @@
 
 import Foundation
 
+/// 使用本科教务会话读取学期选项与课表。
 public struct TimetableService: Sendable {
     private let maxWeek: Int
     private let maxSection: Int
 
+    /// 为课表解析设置可接受的最大周次和节次数。
     public init(maxWeek: Int = 30, maxSection: Int = 12) {
         self.maxWeek = maxWeek
         self.maxSection = maxSection
     }
 
+    /// 读取当前教务会话可用的学期和页面选中项。
     public func fetchAcademicTerms(
         cookie: String,
         studentID: String? = nil,
@@ -43,6 +46,7 @@ public struct TimetableService: Sendable {
         return AcademicTermList(terms: terms, selectedTermID: selectedTermID)
     }
 
+    /// 读取指定学期的课表。无课程与无法识别课表结构分别处理。
     public func fetchTimetable(
         term: AcademicTerm,
         cookie: String,

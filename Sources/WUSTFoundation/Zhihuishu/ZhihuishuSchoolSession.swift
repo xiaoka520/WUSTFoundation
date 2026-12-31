@@ -1,9 +1,20 @@
 import Foundation
 import CommonCrypto
+/// 智慧树登录、会话恢复与学生身份校验失败。
 public enum ZhihuishuLoginError: Error, Sendable, Equatable, LocalizedError {
-    case invalidInput, operationInProgress
-    case schoolUnavailable, encryptionFailed, additionalVerificationRequired
+    /// 智慧树会话与当前学号不匹配。
+    case invalidInput
+    /// 登录正在进行，请稍候。
+    case operationInProgress
+    /// 未能确认武汉科技大学的智慧树登录入口。
+    case schoolUnavailable
+    /// 智慧树登录响应异常，请重试或使用官方网页登录。
+    case encryptionFailed
+    /// 智慧树要求补充验证或账号信息，请在官方网页登录中继续。
+    case additionalVerificationRequired
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidInput: "智慧树会话与当前学号不匹配。"
@@ -15,7 +26,9 @@ public enum ZhihuishuLoginError: Error, Sendable, Equatable, LocalizedError {
         }
     }
 }
+/// 通过校园身份建立的智慧树站点会话。
 public actor ZhihuishuSchoolSession {
+    /// 校园账号对应的学号，禁止写入日志。
     public nonisolated let studentID: String
     private let configuration: URLSessionConfiguration
     private var session: URLSession
@@ -53,6 +66,7 @@ public actor ZhihuishuSchoolSession {
         guard try await isLoggedIn() else { throw ZhihuishuLoginError.additionalVerificationRequired }
         try check(generation)
     }
+    /// 导出当前账号的会话快照，应隔离保存并避免将内容写入日志。
     public func sessionSnapshot() async throws -> ZhihuishuSessionSnapshot {
         do { return try await sessionSnapshotCore() }
         catch { throw WUSTOperation.zhihuishuLogin.outward(error) }
@@ -130,6 +144,7 @@ public actor ZhihuishuSchoolSession {
         try check(generation)
         return value
     }
+    /// 清除当前智慧树站点会话。
     public func logout() {
         courseVerification = nil
         version += 1

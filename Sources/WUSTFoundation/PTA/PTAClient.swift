@@ -1,6 +1,19 @@
 import Foundation
+/// PTA 登录、绑定账号或题集读取失败。
 public enum PTAError: LocalizedError, Sendable {
-    case invalidAccount, loginRequired, loginRejected, captchaRequired, mfaRequired, requestFailed
+    /// 请输入 PTA 邮箱或手机号和密码。
+    case invalidAccount
+    /// 请重新登录 PTA。
+    case loginRequired
+    /// PTA 未接受登录，请检查账号或使用官方登录。
+    case loginRejected
+    /// PTA 要求人机验证。
+    case captchaRequired
+    /// PTA 要求多因素身份验证。
+    case mfaRequired
+    /// PTA 请求失败。
+    case requestFailed
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidAccount: "请输入 PTA 邮箱或手机号和密码。"
@@ -12,7 +25,9 @@ public enum PTAError: LocalizedError, Sendable {
         }
     }
 }
+/// 用于恢复指定账号 PTA 会话的敏感数据。
 public struct PTASessionSnapshot: Codable, Sendable {
+    /// 当前流程使用的账号，禁止写入日志。
     public let account: String?
     fileprivate let cookies: [Cookie]
     fileprivate struct Cookie: Codable, Sendable {
@@ -44,9 +59,11 @@ private final class PTARedirects: NSObject, URLSessionTaskDelegate {
         completionHandler(nil)
     }
 }
+/// 管理 PTA 会话，查询绑定学生和课程任务。
 public final class PTAClient: Sendable {
     static let school = "武汉科技大学"
     private let session: URLSession
+    /// 当前流程使用的账号，禁止写入日志。
     public let account: String?
     init(account: String?, cookies: [HTTPCookie] = []) {
         self.account = account
@@ -61,10 +78,12 @@ public final class PTAClient: Sendable {
         session = URLSession(configuration: config, delegate: PTARedirects(), delegateQueue: nil)
     }
     deinit { session.invalidateAndCancel() }
+    /// 导出当前账号的会话快照，应隔离保存并避免将内容写入日志。
     public func sessionSnapshot() -> PTASessionSnapshot {
         let cookies = session.configuration.httpCookieStorage?.cookies ?? []
         return PTASessionSnapshot(account: account, cookies: cookies.compactMap(PTASessionSnapshot.Cookie.init))
     }
+    /// 验证已有快照并恢复客户端，返回空值时需重新登录。
     public static func restoreSession(_ snapshot: PTASessionSnapshot) async throws -> PTAClient? {
         do { return try await restoreSessionCore(snapshot) }
         catch { throw WUSTOperation.ptaLogin.outward(error) }
@@ -101,6 +120,7 @@ public final class PTAClient: Sendable {
             }
         }
     }
+    /// 使用 PTA 账号和密码登录，按参数选择是否保留登录状态。
     public static func login(account: String, password: String, rememberMe: Bool = true,
                              automaticallyVerifyCaptcha: Bool = false) async throws -> PTAClient {
         do { return try await loginCore(account: account, password: password, rememberMe: rememberMe, automaticallyVerifyCaptcha: automaticallyVerifyCaptcha) }
@@ -138,6 +158,7 @@ public final class PTAClient: Sendable {
         try await client.validateSessionCore()
         return client
     }
+    /// 核验当前 PTA 会话，不能继续使用时抛出错误。
     public func validateSession() async throws {
         do { return try await validateSessionCore() }
         catch { throw WUSTOperation.ptaLogin.outward(error) }
@@ -154,6 +175,7 @@ public final class PTAClient: Sendable {
         guard current.phoneLogin == false, current.emailLogin == false else { throw WUSTOperation.ptaLogin.issue(.inconsistent, "binding") }
         throw PTAError.loginRequired
     }
+    /// 列出该 PTA 账号已绑定的学生身份。
     public func fetchBoundStudents() async throws -> [PTAStudent] {
         do { return try await fetchBoundStudentsCore() }
         catch { throw WUSTOperation.ptaTasks.outward(error) }
@@ -175,6 +197,7 @@ public final class PTAClient: Sendable {
             return PTAStudent(studentNumber: number, name: name)
         }
     }
+    /// 查询学校题集任务，默认不包含已关闭的题集。
     public func fetchCourseTasks(includeClosed: Bool = false) async throws -> [PTATask] {
         do { return try await fetchCourseTasksCore(includeClosed: includeClosed) }
         catch { throw WUSTOperation.ptaTasks.outward(error) }
@@ -225,8 +248,8 @@ public final class PTAClient: Sendable {
         }
         let (data, response) = try await HTTPTransport().bounded(req, limit: HTTPTransport.pageLimit, using: session)
         guard let http = response as? HTTPURLResponse else { throw PTAError.requestFailed }
-        let decoder = JSONDecoder()
-        let code = (try? decoder.decode(Failure.self, from: data))?.error.code
+        let operation: WUSTOperation = login == nil ? .ptaTasks : .ptaLogin
+        let code = try Self.responseErrorCode(data, status: http.statusCode, operation: operation)
         if code == "GATEWAY_WRONG_CAPTCHA" { throw PTAError.captchaRequired }
         if http.statusCode == 401 || code == "USER_NOT_LOGGED_IN" || code == "USER_NOT_FOUND" {
             throw login == nil ? PTAError.loginRequired : PTAError.loginRejected
@@ -235,10 +258,25 @@ public final class PTAClient: Sendable {
             if login != nil, code != nil, (400..<500).contains(http.statusCode) { throw PTAError.loginRejected }
             throw PTAError.requestFailed
         }
-        return try (login == nil ? WUSTOperation.ptaTasks : .ptaLogin).decode(T.self, from: data)
+        return try operation.decode(T.self, from: data)
     }
+    // A malformed error envelope must not decode as a successful reply with optional fields.
+    static func responseErrorCode(_ data: Data, status: Int, operation: WUSTOperation) throws -> String? {
+        guard status != 401 else { return nil }
+        do {
+            let envelope = try operation.decode(Failure.self, from: data)
+            guard let detail = envelope.error else { return nil }
+            guard !detail.code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw operation.issue(.format, "error.code")
+            }
+            return detail.code
+        } catch where !(200..<300).contains(status) {
+            throw operation.issue(.http(status), "response")
+        }
+    }
+
     private struct Failure: Decodable {
         struct Detail: Decodable { let code: String }
-        let error: Detail
+        let error: Detail?
     }
 }

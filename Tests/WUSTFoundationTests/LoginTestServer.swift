@@ -74,6 +74,7 @@ final class LoginTestServer: @unchecked Sendable {
             status = scenario.studentInfoStatus
             var rows = Array(repeating: Array(repeating: "synthetic", count: 5), count: 50)
             rows[2] = ["院系：示例院系", "专业：示例专业", "", "班级：示例班级", "学号：" + scenario.studentID]
+            CompatibilitySamples.labelStudentCard(&rows)
             text = "<table id='xjkpTable'><tbody>" + rows.map { "<tr>" + $0.map { "<td>" + $0 + "</td>" }.joined() + "</tr>" }.joined() + "</tbody></table>"
         case ("auth.wust.edu.cn", "/personalInfo/personalMobile/index.html"):
             if scenario.avatarLoginRequired { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }

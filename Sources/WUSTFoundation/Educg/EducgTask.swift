@@ -1,12 +1,29 @@
 import Foundation
 import SwiftSoup
+/// 希冀课程首页中的任务及其开放时间和截止时间。
 public struct EducgTask: Identifiable, Codable, Hashable, Sendable {
-    public enum Kind: String, Codable, Sendable { case assignment, exam, experiment, other }
+    /// 用于区分作业、考试等任务的类别。
+    public enum Kind: String, Codable, Sendable {
+        /// 课程作业。
+        case assignment
+        /// 考试。
+        case exam
+        /// 实验任务。
+        case experiment
+        /// 其他未归入已知类别的内容。
+        case other
+    }
+    /// 当前资源在所属业务范围内的标识。
     public let id: String
+    /// 当前记录所属的业务类型。
     public let kind: Kind
+    /// 服务端类别。
     public let category: String
+    /// 条目的展示标题。
     public let title: String
+    /// 服务返回的开始时间。
     public let startTime: Date
+    /// 服务给出的截止时间。
     public let deadline: Date
 }
 enum EducgHome {

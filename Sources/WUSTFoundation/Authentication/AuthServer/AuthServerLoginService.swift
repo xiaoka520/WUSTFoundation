@@ -1,14 +1,32 @@
 import Foundation
 import SwiftSoup
 
+/// 统一登录时的输入、校验、响应和会话错误。
 public enum AuthServerLoginError: Error, Sendable, Equatable, LocalizedError {
+    /// 登录参数无效。
     case invalidInput
+    /// 学校登录表单不符合预期，请使用官方网页登录。
     case invalidForm
+    /// 登录响应中未通过校验的地址、字段或页面结构。
     public enum ResponseFailure: Sendable, Equatable {
-        case unexpectedHost, responseTooLarge, invalidEncoding, nonHTTPResponse, missingURL
-        case invalidServerTime, invalidMethodResponse
+        /// 学校认证请求返回了非预期的站点。
+        case unexpectedHost
+        /// 学校认证响应超过大小限制。
+        case responseTooLarge
+        /// 学校认证页面无法按 UTF-8 解码。
+        case invalidEncoding
+        /// 学校认证服务未返回 HTTP 响应。
+        case nonHTTPResponse
+        /// 学校认证响应缺少页面地址。
+        case missingURL
+        /// 无法读取学校认证服务器的时间。
+        case invalidServerTime
+        /// 无法确认二次验证方式是否切换成功。
+        case invalidMethodResponse
     }
+    /// 服务响应无法用于当前操作，关联值说明原因。
     case responseFailure(ResponseFailure)
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
     /// The server returned to its authentication UI (rejected credentials or another verification step).
     case loginNotCompleted
@@ -16,12 +34,14 @@ public enum AuthServerLoginError: Error, Sendable, Equatable, LocalizedError {
     case teachingSessionNotEstablished
     /// The response requests the official aTrust verification step. Offer visible official web login.
     case gatewayVerificationRequired
+    /// 学校未确认短信发送，请稍后重试或使用官方网页登录。
     case smsCodeRejected(String)
     /// The server demands secondary verification (e.g. off-campus MFA) after a correct
     /// password. The challenge is only usable inside the session that produced it; use the
     /// client's `sendReAuthSMSCode` / `submitReAuthCode` to finish it.
     case reAuthRequired(AuthServerReAuthChallenge)
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidInput: "登录参数无效。"
@@ -65,8 +85,10 @@ struct AuthServerLoginPreparation: Sendable {
 /// Password login for the new CAS form, including native slider verification.
 /// Successful submission is still followed by business-session and account validation in WUSTLoginClient.
 public struct AuthServerLoginService: Sendable {
+    /// 创建统一认证服务。后续请求需使用同一账号的会话。
     public init() {}
 
+    /// 在指定的认证会话中提交一次登录流程。业务页面应优先复用已有的 WUSTLoginClient。
     public func login(username: String, password: String,
                       service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
                       using session: URLSession, maxSliderAttempts: Int = 3,
@@ -207,11 +229,12 @@ public struct AuthServerLoginService: Sendable {
         do {
             let start = DispatchTime.now().uptimeNanoseconds
             let result = try await HTTPTransport().bounded(request, limit: limit, using: session, delegate: delegate)
-            if let trace = ParsingDiagnostics.trace, let http = result.1 as? HTTPURLResponse {
+            if let http = result.1 as? HTTPURLResponse {
                 let expectsJSON = request.url?.path == AuthServerReAuthService.submitPath || request.url?.path == AuthServerReAuthService.sendPath
-                trace.report(start: start, status: http.statusCode, expected: expectsJSON ? .json : nil,
-                             actual: ParsingDiagnostics.shape(result.0), mime: http.mimeType)
-                if http.statusCode == 200, ParsingDiagnostics.shape(result.0) == .html {
+                let actual = ParsingDiagnostics.shape(result.0)
+                ParsingDiagnostics.trace?.report(start: start, status: http.statusCode, expected: expectsJSON ? .json : nil,
+                                                 actual: actual, mime: http.mimeType)
+                if http.statusCode == 200, actual == .html {
                     try ParsingDiagnostics.validate(result.0, expecting: expectsJSON ? .json : .html)
                 }
             }
@@ -269,7 +292,7 @@ public struct AuthServerLoginService: Sendable {
 
     static func decodePage(_ data: Data) throws -> String {
         guard data.count < 12_000_000 else { throw AuthServerLoginError.responseFailure(.responseTooLarge) }
-        guard let html = String(data: data, encoding: .utf8) else { throw AuthServerLoginError.responseFailure(.invalidEncoding) }
+        guard let html = String(data: ParsingDiagnostics.withoutByteOrderMarks(data), encoding: .utf8) else { throw AuthServerLoginError.responseFailure(.invalidEncoding) }
         return html
     }
 

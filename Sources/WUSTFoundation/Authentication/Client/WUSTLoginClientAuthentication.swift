@@ -66,13 +66,31 @@ struct AuthenticationCoordinator {
 /// Safe metadata describing why automatic secondary verification stopped.
 /// Contains no account identifiers, secrets, verification codes or response bodies.
 public struct AutomaticReAuthFailure: Sendable, Equatable, LocalizedError {
+    /// 登录流程中产生本条诊断的步骤。
     public enum Stage: String, Sendable {
-        case otpNotOffered, secretMissing, secretRead, selectMethod, submitOTP, completeLogin, rejected
+        /// 当前挑战未提供动态口令验证。
+        case otpNotOffered
+        /// 本机尚未保存动态口令密钥。
+        case secretMissing
+        /// 读取本机动态口令密钥。
+        case secretRead
+        /// 选择额外验证方式。
+        case selectMethod
+        /// 提交动态口令。
+        case submitOTP
+        /// 完成认证后的登录流程。
+        case completeLogin
+        /// 自动生成的动态码未通过校验。
+        case rejected
     }
 
+    /// 当前操作所处的阶段。
     public let stage: Stage
+    /// 失败类型，不包含原始响应。
     public let errorType: String?
+    /// 失败时返回的业务错误码。
     public let errorCode: Int?
+    /// 本次失败的具体原因。
     public let cause: String?
 
     init(stage: Stage, error: (any Error)? = nil) {
@@ -92,6 +110,7 @@ public struct AutomaticReAuthFailure: Sendable, Equatable, LocalizedError {
         }
     }
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         let detail: String
         switch stage {
@@ -109,13 +128,21 @@ public struct AutomaticReAuthFailure: Sendable, Equatable, LocalizedError {
     }
 }
 
+/// 本次校园登录完成后需要访问的目标服务。
 public enum SchoolLoginDestination: Sendable {
+    /// 教务服务。
     case teaching
+    /// 校园班车。
     case campusShuttle
+    /// 校园通知。
     case campusNotices
+    /// 图书馆服务。
     case library
+    /// 超星学习平台。
     case chaoxing
+    /// 第二课堂。
     case secondClass
+    /// 校园个人中心。
     case personalCenter
 
     var serviceURL: URL {
@@ -195,6 +222,7 @@ extension WUSTLoginClient {
         return value
     }
 
+    /// 丢弃当前手动滑块登录的待验证状态。
     public func cancelManualAuthServerLogin() { authentication.clearPendingManualLogin() }
 
     /// Continues the same session after ManualSliderCaptchaView reports server-confirmed success.
@@ -409,8 +437,10 @@ extension WUSTLoginClient {
     private static let automaticOTPStepOffsets = [0, 1, -1]
     private static let automaticOTPRetryDelay: TimeInterval = 1
 
+    /// 自动验证未能完成的原因，供选择后续验证方式。
     public var automaticReAuthFailure: AutomaticReAuthFailure? { authentication.automaticReAuthFailure }
 
+    /// 当前登录流程待完成的额外验证。
     public var pendingReAuthChallenge: AuthServerReAuthChallenge? { authentication.pendingReAuth?.challenge }
 
     /// Requests one SMS for the pending challenge. Switches the server-side method to SMS first
@@ -521,6 +551,7 @@ extension WUSTLoginClient {
         if let task { _ = await task.result }
     }
 
+    /// 发起短信登录。保留此客户端供后续 loginWithSMSCode 使用。
     public func sendLoginSMSCode(
         to account: String, maxSliderAttempts: Int = 3,
         diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
@@ -539,6 +570,7 @@ extension WUSTLoginClient {
         return authentication.pendingSMSLogin?.context.resendAfterSeconds
     }
 
+    /// 在申请验证码的同一客户端提交本次短信登录验证码。
     public func loginWithSMSCode(_ code: String) async throws -> WUSTLoginResult {
         do { return try await loginWithSMSCodeCore(code) }
         catch { throw WUSTOperation.login.outward(error) }

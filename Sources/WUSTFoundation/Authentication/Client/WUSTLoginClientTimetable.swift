@@ -1,6 +1,7 @@
 import Foundation
 
 extension WUSTLoginClient {
+    /// 读取教务系统允许查询的学期，保留服务端学期标识。
     public func fetchAcademicTerms() async throws -> AcademicTermList {
         do { return try await fetchAcademicTermsCore() }
         catch { throw WUSTOperation.timetable.outward(error) }
@@ -22,6 +23,7 @@ extension WUSTLoginClient {
         return options
     }
 
+    /// 查询课表。使用学期选项中的标识，解析失败时保留上次成功的结果。
     public func fetchTimetable(
         term: AcademicTerm,
         maxWeek: Int = 30,
@@ -50,6 +52,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 按校历日期查询教学周。省略日期时使用当前日期。
     public func fetchTeachingCalendar(on date: AcademicDate? = nil) async throws -> TeachingCalendar {
         do { return try await fetchTeachingCalendarCore(on: date) }
         catch { throw WUSTOperation.timetable.outward(error) }

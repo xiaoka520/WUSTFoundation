@@ -39,7 +39,7 @@ extension TeachingCompatibilityTests {
         let query = ExamQuery(termID: "T")
         let result = try ExamParser().parse(from: page + "<button disabled>下一页</button>", query: query)
         #expect(result.lists.count == 2 && result.arrangements.isEmpty)
-        for marker in ["第１／２页", "<a rel='next'>›</a>", "<button>下 一 页</button>"] {
+        for marker in ["第１／２页", "<a rel='next'>›</a>", "<button>下 一 页</button>", "<nav class=pagination><a href=next>２</a></nav>"] {
             #expect(throws: ExamError.unsupportedPagination) {
                 try ExamParser().parseCore(from: page + marker, query: query)
             }
@@ -62,5 +62,33 @@ extension TeachingCompatibilityTests {
         #expect(plans.map(\.title) == ["原专业", "新专业"])
         #expect(plans.allSatisfy { $0.text.contains("毕业设计") && $0.text.contains("实习") })
         #expect(throws: TrainingPlanError.invalidTableStructure) { try TrainingPlanParser().parseCore(from: page) }
+    }
+}
+
+extension TeachingCompatibilityTests {
+    @Test func studentCardReadsLabelsInsteadOfPhysicalPositions() throws {
+        let html = """
+        <table id=xjkpTable><tr><td>学　号:001</td><td>班级：A</td><td>专业：B</td><td>院系：C</td></tr>
+        <tr><td>性别</td><td>示例</td><td>姓&nbsp;名</td><td>样例</td></tr>
+        <tr><td>姓名</td><td>家庭成员</td></tr>
+        <tr><td>身份证号码</td><td>sample</td><td>籍贯</td><td>示例</td></tr>
+        <tr><td>民族</td><td>示例</td><td>出生日期</td><td>2000-01-01</td></tr></table>
+        """
+        let card = try StudentInfoParser().parse(from: html)
+        #expect(card.studentID == "001" && card.name == "样例" && card.idNumber == "sample")
+        #expect(throws: StudentInfoParserError.self) {
+            try StudentInfoParser().parseCore(from: html.replacingOccurrences(of: "家庭成员", with: "性别"))
+        }
+    }
+
+    @Test func emptyGradesStillValidateEchoedFilters() throws {
+        let page = CompatibilitySamples.grades("<tr><td colspan='5'>未查询到数据</td></tr>")
+        let parser = GradeParser()
+        #expect(throws: GradeError.selectionNotReflected) {
+            try parser.parseCore(from: page + "<select name=kcxz><option selected value=bad>其他</option></select>", query: GradeQuery(courseNatureID: "ok"))
+        }
+        #expect(throws: GradeError.unsupportedPagination) {
+            try parser.parseCore(from: page + "<input type=button value='下 一 页'>")
+        }
     }
 }

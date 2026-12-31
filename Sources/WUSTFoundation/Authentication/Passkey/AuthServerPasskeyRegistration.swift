@@ -41,6 +41,7 @@ public actor AuthServerPasskeyRegistration {
 
     deinit { session.invalidateAndCancel() }
 
+    /// 仍等待用户完成的验证挑战。
     public var pendingChallenge: PasskeyRegistrationChallenge? { challenge }
     /// The label this flow will register under, e.g. "FiveEggs K7M2QX".
     public var label: String { deviceName }
@@ -82,6 +83,7 @@ public actor AuthServerPasskeyRegistration {
     }
     #endif
 
+    /// 在注册会话中申请验证代码。仅选择本次注册返回的可用渠道。
     public func sendVerificationCode(
         method: PasskeyRegistrationVerificationMethod, challengeID: UUID
     ) async throws -> PasskeyRegistrationCodeReceipt {
@@ -127,6 +129,7 @@ public actor AuthServerPasskeyRegistration {
         }
     }
 
+    /// 取消当前注册流程。重新注册时请先取得新的验证状态。
     public func cancel() {
         cancelled = true
         cancelOperation?()
@@ -175,7 +178,7 @@ public actor AuthServerPasskeyRegistration {
         guard let requestID = Self.identifier(request["requestId"]) else {
             throw WUSTOperation.registerPasskey.badField(request["requestId"], "datas.request.requestId", expected: String.self)
         }
-        let options = try WUSTOperation.registerPasskey.required(request, "publicKeyCredentialCreationOptions", as: [String: Any].self)
+        let options = try WUSTOperation.registerPasskey.required(start, "datas.request.publicKeyCredentialCreationOptions", as: [String: Any].self)
         let optionsJSON = try JSONSerialization.data(withJSONObject: options)
         // Reject foreign origins/RPs before asking the host to create a hardware key.
         try Self.validateCreationOptions(options)
@@ -200,9 +203,15 @@ public actor AuthServerPasskeyRegistration {
                 mayHaveReachedSchool = false
                 try Self.requireSuccess(finish)
             }
-            guard let data = finish["datas"] as? [String: Any],
-                  let userID = Self.identifier(data["result"]), let deviceID = Self.identifier(data["anonbiometricsd"]) else {
-                throw WUSTOperation.registerPasskey.issue(.missing, "datas.anonbiometricsd")
+            let op = WUSTOperation.registerPasskey
+            guard let data = finish["datas"] as? [String: Any] else {
+                throw op.badField(finish["datas"], "datas", expected: [String: Any].self)
+            }
+            guard let userID = Self.identifier(data["result"]) else {
+                throw op.badField(data["result"], "datas.result", expected: String.self)
+            }
+            guard let deviceID = Self.identifier(data["anonbiometricsd"]) else {
+                throw op.badField(data["anonbiometricsd"], "datas.anonbiometricsd", expected: String.self)
             }
             let result = PasskeyRegistrationResult(binding: AuthServerPasskeyBinding(userID: userID, deviceID: deviceID),
                 credentialID: credentialID, label: deviceName)
@@ -214,6 +223,11 @@ public actor AuthServerPasskeyRegistration {
             }
             if mayHaveReachedSchool {
                 uncertain = true
+                if let failure = error as? WUSTFailure {
+                    // The parser already reported the precise cause. Keep its location without suggesting a replay.
+                    throw WUSTFailure(operation: .registerPasskey, reason: .business(.unconfirmed),
+                                      diagnosticID: failure.diagnosticID, fieldPath: failure.fieldPath)
+                }
                 throw PasskeyRegistrationError.completionUncertain
             }
             await discardCredential(credentialID)
@@ -293,7 +307,13 @@ public actor AuthServerPasskeyRegistration {
             guard let rows = result["datas"] as? [[String: Any]] else {
                 throw WUSTOperation.registerPasskey.badField(result["datas"], "datas", expected: [[String: Any]].self)
             }
-            let matches = rows.filter { Self.identifier($0["id"]) == deviceID }
+            // An unreadable row cannot prove that the local credential was revoked remotely.
+            let matches = try rows.filter { row in
+                guard let id = Self.identifier(row["id"]) else {
+                    throw WUSTOperation.registerPasskey.badField(row["id"], "datas.id", expected: String.self)
+                }
+                return id == deviceID
+            }
             guard matches.count <= 1 else { throw WUSTOperation.registerPasskey.issue(.inconsistent, "devices") }
             if let row = matches.first {
                 guard let owner = Self.identifier(row["userId"]) else { throw WUSTOperation.registerPasskey.badField(row["userId"], "datas.userId", expected: String.self) }
@@ -404,10 +424,10 @@ public actor AuthServerPasskeyRegistration {
     private func makeChallenge() async throws -> PasskeyRegistrationChallenge {
         let response = try await json(path: "/common/recheckApproach")
         try Self.requireSuccess(response)
-        guard let data = response["datas"] as? [String: Any], let raw = data["approachName"] as? String,
-              raw.utf8.count <= 512 else { throw WUSTOperation.registerPasskey.issue(.format, "methods") }
-        let names = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard !names.isEmpty else { throw WUSTOperation.registerPasskey.issue(.missing, "methods") }
+        let raw = try WUSTOperation.registerPasskey.required(response, "datas.approachName", as: String.self)
+        guard raw.utf8.count <= 512 else { throw WUSTOperation.registerPasskey.issue(.format, "datas.approachName") }
+        let names = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !names.isEmpty else { throw WUSTOperation.registerPasskey.issue(.format, "datas.approachName") }
         var methods: [PasskeyRegistrationVerificationMethod] = []
         for name in names {
             if let method = PasskeyRegistrationVerificationMethod(rawValue: name), !methods.contains(method) { methods.append(method) }
@@ -438,7 +458,9 @@ public actor AuthServerPasskeyRegistration {
         guard method == .phone || method == .email else { throw PasskeyRegistrationError.unsupportedMethod }
         let signResponse = try await json(path: "/common/getSign", fields: ["type": method == .phone ? "1" : "2"])
         try Self.requireSuccess(signResponse)
-        guard let sign = Self.identifier(signResponse["datas"]) else { throw WUSTOperation.registerPasskey.issue(.format, "datas") }
+        guard let sign = Self.identifier(signResponse["datas"]) else {
+            throw WUSTOperation.registerPasskey.badField(signResponse["datas"], "datas", expected: String.self)
+        }
         let response = try await json(path: method == .phone ? "/common/sendReAuthPhoneDynamicCode" : "/common/sendReauthEmailCode", fields: ["sign": sign])
         try Self.requireSuccess(response)
         let raw = Self.scalarString(response["datas"])
@@ -466,7 +488,7 @@ public actor AuthServerPasskeyRegistration {
         let response = try await json(path: "/systemTime", method: "GET")
         try Self.requireSuccess(response)
         guard let date = AuthServerReAuthService.parseServerTime(response["systemTime"] as? String, now: started) else {
-            throw WUSTOperation.registerPasskey.issue(.format, "systemTime")
+            throw WUSTOperation.registerPasskey.badField(response["systemTime"], "systemTime", expected: String.self)
         }
         return date
     }
@@ -558,11 +580,17 @@ public actor AuthServerPasskeyRegistration {
     }
 
     private static func validateCreationOptions(_ options: [String: Any]) throws {
-        guard let challenge = options["challenge"] as? String, let bytes = AuthServerPasskeyService.decode(challenge),
-              (16...1024).contains(bytes.count) else { throw PasskeyRegistrationError.invalidChallenge }
-        guard let rp = options["rp"] as? [String: Any],
-              ["auth.wust.edu.cn", "wust.edu.cn"].contains(rp["id"] as? String ?? "auth.wust.edu.cn") else {
-            throw PasskeyRegistrationError.invalidRelyingParty
+        let op = WUSTOperation.registerPasskey
+        _ = try AuthServerPasskeyService.challenge(options["challenge"], operation: op,
+                                                   path: "datas.request.publicKeyCredentialCreationOptions.challenge")
+        guard let rp = options["rp"] as? [String: Any] else {
+            throw op.badField(options["rp"], "datas.request.publicKeyCredentialCreationOptions.rp", expected: [String: Any].self)
+        }
+        // Only an omitted ID inherits the origin. A malformed value must never select the default.
+        if let value = rp["id"] {
+            guard let id = value as? String, ["auth.wust.edu.cn", "wust.edu.cn"].contains(id) else {
+                throw op.badField(value, "datas.request.publicKeyCredentialCreationOptions.rp.id", expected: String.self)
+            }
         }
     }
 
@@ -600,7 +628,9 @@ public actor AuthServerPasskeyRegistration {
 
     private static func optionalIdentifier(_ value: Any?) throws -> String? {
         if value == nil || value is NSNull { return nil }
-        guard let text = identifier(value) else { throw WUSTOperation.registerPasskey.issue(.format, "identifier") }
+        guard let text = identifier(value) else {
+            throw WUSTOperation.registerPasskey.badField(value, "datas.request.sessionToken", expected: String.self)
+        }
         return text
     }
 

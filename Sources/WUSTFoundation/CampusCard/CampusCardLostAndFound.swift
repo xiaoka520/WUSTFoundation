@@ -2,9 +2,13 @@ import Foundation
 
 /// A notice left by someone who found the signed-in user's card.
 public struct CampusCardRecoveryNotice: Decodable, Sendable, Equatable {
+    /// 服务记录的发布时间。
     public let publishTime: String
+    /// 服务返回的位置地址。
     public let address: String
+    /// 本条记录中的联系人姓名。
     public let contactName: String
+    /// 当前流程使用的联系电话。
     public let phone: String
 
     private enum CodingKeys: String, CodingKey {
@@ -16,8 +20,11 @@ public struct CampusCardRecoveryNotice: Decodable, Sendable, Equatable {
 
 /// A registration submitted by the signed-in user for someone else's card.
 public struct CampusCardPickupRecord: Decodable, Sendable, Equatable {
+    /// 服务记录的发布时间。
     public let publishTime: String
+    /// 记录所属用户姓名。
     public let ownerName: String
+    /// 记录所属用户的标识。
     public let ownerID: String
 
     private enum CodingKeys: String, CodingKey {
@@ -26,6 +33,7 @@ public struct CampusCardPickupRecord: Decodable, Sendable, Equatable {
         case ownerID = "idSerial"
     }
 
+    /// 解码一卡通失物招领记录，保留原始业务字段。
     public init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         publishTime = try fields.decode(String.self, forKey: .publishTime)

@@ -3,6 +3,7 @@ import ImageIO
 
 /// Fetch a new challenge after any failed attempt. No automatic retries or token renewal.
 public struct CampusCardLogin: Sendable {
+    /// 原始图像字节。
     public let imageData: Data
     private let id: String
     private let http: CampusCardHTTP
@@ -12,10 +13,12 @@ public struct CampusCardLogin: Sendable {
         String(text.lazy.filter { "0123456789".contains($0) }.prefix(6))
     }
 
+    /// 仅检查密码的本地格式，不能判断服务端是否接受。
     public static func isValidPassword(_ password: String) -> Bool {
         password.utf8.count == 6 && password.utf8.allSatisfy { (48...57).contains($0) }
     }
 
+    /// 获取本次登录的验证码挑战，后续校验应使用同一次挑战。
     public static func challenge() async throws -> Self {
         do { return try await challengeCore() }
         catch { throw WUSTOperation.cardLogin.outward(error) }

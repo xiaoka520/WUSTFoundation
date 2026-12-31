@@ -49,7 +49,36 @@ struct AuthServerPasskeyTests {
                 try AuthServerPasskeyService.validate(invalid, for: request)
             }
         }
-        #expect(throws: AuthServerPasskeyError.invalidRelyingParty) { try context(rp: "example.com") }
+        #expect { try context(rp: "example.com") } throws: {
+            ($0 as? WUSTFailure)?.reason == .format && ($0 as? WUSTFailure)?.fieldPath.last == "rpId"
+        }
+    }
+
+    @Test func passkeyRequestReportsExactFieldFailures() throws {
+        let optionsKey = "publicKeyCredentialRequestOptions"
+        let prefix = ["result", "request"]
+        let valid = AuthServerPasskeyService.encode(Data(repeating: 7, count: 32))
+        let cases: [([String: Any], [String], WUSTFailureReason)] = [
+            ([:], ["requestId"], .missing),
+            (["requestId": NSNull()], ["requestId"], .null),
+            (["requestId": 3], ["requestId"], .type),
+            (["requestId": ""], ["requestId"], .format),
+            (["requestId": "fake"], [optionsKey], .missing),
+            (["requestId": "fake", optionsKey: 1], [optionsKey], .type),
+            (["requestId": "fake", optionsKey: [:]], [optionsKey, "challenge"], .missing),
+            (["requestId": "fake", optionsKey: ["challenge": NSNull()]], [optionsKey, "challenge"], .null),
+            (["requestId": "fake", optionsKey: ["challenge": false]], [optionsKey, "challenge"], .type),
+            (["requestId": "fake", optionsKey: ["challenge": "AQID"]], [optionsKey, "challenge"], .format),
+            (["requestId": "fake", optionsKey: ["challenge": valid, "timeout": true]], [optionsKey, "timeout"], .type),
+            (["requestId": "fake", optionsKey: ["challenge": valid], "sessionToken": 5], ["sessionToken"], .type)
+        ]
+        for (request, suffix, reason) in cases {
+            let bytes = try JSONSerialization.data(withJSONObject: ["result": ["request": request]])
+            #expect { try AuthServerPasskeyService.parseRequest(bytes) } throws: {
+                guard let failure = $0 as? WUSTFailure else { return false }
+                return failure.operation == .login && failure.reason == reason && failure.fieldPath == prefix + suffix
+            }
+        }
     }
 
     @Test func buildsOfficialFidoFormWithoutPassword() throws {

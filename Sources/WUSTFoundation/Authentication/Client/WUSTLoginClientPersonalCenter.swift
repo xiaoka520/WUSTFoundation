@@ -65,6 +65,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 读取当前用户的昵称。不要将昵称用作缓存的账号标识。
     public func fetchStudentNickname() async throws -> String? {
         do { return try await fetchStudentNicknameCore() }
         catch { throw WUSTOperation.personalProfile.outward(error) }
@@ -76,6 +77,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 获取当前用户的身份码。请勿记录、导出或共享原始响应。
     public func fetchIdentityQRCode(sceneID: String? = nil) async throws -> IdentityQRCode {
         do { return try await fetchIdentityQRCodeCore(sceneID: sceneID) }
         catch { throw WUSTOperation.identityCode.outward(error) }
@@ -88,8 +90,10 @@ extension WUSTLoginClient {
 }
 
 extension WUSTLoginClient {
+    /// 个人中心会话需要更新时调用的恢复操作。
     public typealias PersonalCenterRenewal = SiteRenewal
 
+    /// 读取当前用户的昵称。不要将昵称用作缓存的账号标识。
     public func fetchStudentNickname(renewSession: PersonalCenterRenewal) async throws -> String? {
         do { return try await fetchStudentNicknameCore(renewSession: renewSession) }
         catch { throw WUSTOperation.personalProfile.outward(error) }
@@ -99,6 +103,7 @@ extension WUSTLoginClient {
         try await siteRead(.personalCenter, renew: renewSession) { try await $0.fetchStudentNicknameCore() }
     }
 
+    /// 获取头像数据。不要将图片或带凭证的地址写入日志。
     public func fetchStudentAvatar(renewSession: PersonalCenterRenewal) async throws -> Data? {
         do { return try await fetchStudentAvatarCore(renewSession: renewSession) }
         catch { throw WUSTOperation.personalProfile.outward(error) }
@@ -108,6 +113,7 @@ extension WUSTLoginClient {
         try await siteRead(.personalCenter, renew: renewSession) { try await $0.fetchStudentAvatarCore() }
     }
 
+    /// 获取当前用户的身份码。请勿记录、导出或共享原始响应。
     public func fetchIdentityQRCode(sceneID: String? = nil, renewSession: PersonalCenterRenewal) async throws -> IdentityQRCode {
         do { return try await fetchIdentityQRCodeCore(sceneID: sceneID, renewSession: renewSession) }
         catch { throw WUSTOperation.identityCode.outward(error) }

@@ -1,9 +1,12 @@
 #if canImport(WebKit)
 import Foundation
 import WebKit
+/// 通过网页会话提取并核验洗衣服务凭证。
 @MainActor
 public enum LaundryWebLogin {
+    /// 当前记录对应的访问地址。
     public static let url = URL(string: "https://\(DeviceHosts.laundryWeb)/login")!
+    /// 从登录网页提取凭证并通过指定服务校验账号。
     public static func credential(from webView: WKWebView, using service: LaundryAuthService = .init()) async throws -> LaundryCredential {
         do { return try await credentialCore(from: webView, using: service) }
         catch { throw WUSTOperation.deviceLogin.outward(error) }

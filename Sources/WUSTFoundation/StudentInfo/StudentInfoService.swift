@@ -1,12 +1,17 @@
 import Foundation
 
+/// 学籍信息请求或响应解码失败。
 public enum StudentInfoServiceError: Error, LocalizedError {
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
+    /// 无法解码学籍信息页面。
     case invalidEncoding
+    /// 学籍信息查询地址无效。
     case invalidURL
     /// The teaching system answered with its sign-in page: the session is no longer valid.
     case authenticationRequired
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .unexpectedStatusCode(let status): "学籍信息查询失败（HTTP \(status)）。"
@@ -17,8 +22,10 @@ public enum StudentInfoServiceError: Error, LocalizedError {
     }
 }
 
+/// 通过本科教务会话读取学籍资料。
 public struct StudentInfoService: Sendable {
     
+    /// 创建使用已有本科教务会话的学籍查询服务。
     public init() {}
     
     func makeRequest(url: URL, cookie: String) -> URLRequest {
@@ -50,6 +57,7 @@ public struct StudentInfoService: Sendable {
         return page.html
     }
     
+    /// 使用同一账号的 Cookie 与教务会话读取学籍数据。
     public func fetchStudentInfo(cookie: String, using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> StudentInfo {
         do { return try await fetchStudentInfoCore(cookie: cookie, using: session, diagnostics: diagnostics) }
         catch { throw WUSTOperation.teaching.outward(error) }

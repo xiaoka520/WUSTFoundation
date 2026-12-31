@@ -1,10 +1,17 @@
 import Foundation
+/// 消息列表认证、分页或通知解析失败的原因。
 public enum ChaoxingInboxError: Error, Equatable, LocalizedError {
+    /// 超星返回了登录页面，请重新登录。
     case loginForm
+    /// 超星登录会话未建立或已失效。
     case authenticationRequired
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
+    /// 消息列表响应异常，关联值指定失败的结构。
     case response(ChaoxingInboxResponseIssue)
+    /// 超星拒绝了通知查询。
     case rejected
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .loginForm: return "超星返回了登录页面，请重新登录。"
@@ -29,11 +36,15 @@ public enum ChaoxingInboxError: Error, Equatable, LocalizedError {
         }
     }
 }
+/// 已读取的作业通知以及可能导致结果不完整的原因。
 public struct ChaoxingAssignmentResult: Sendable, Equatable {
+    /// 本次查询返回的通知。
     public let notices: [ChaoxingAssignmentNotice]
+    /// 结果无法确认完整时的原因。
     public let incompleteReason: ChaoxingInboxResponseIssue?
 }
 extension WUSTLoginClient {
+    /// 使用已有校园会话为超星准备站点登录。
     public func prepareChaoxingSession() async throws {
         do { return try await prepareChaoxingSessionCore() }
         catch { throw WUSTOperation.inbox.outward(error) }
@@ -44,6 +55,7 @@ extension WUSTLoginClient {
             _ = try await ChaoxingInbox().send(URLRequest(url: ChaoxingInbox.entry), using: session)
         }
     }
+    /// 查询作业消息通知，课程待办请使用课程任务查询。
     public func fetchChaoxingAssignmentNotices(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> [ChaoxingAssignmentNotice] {
@@ -56,6 +68,7 @@ extension WUSTLoginClient {
     ) async throws -> [ChaoxingAssignmentNotice] {
         try await siteRead(.chaoxing, renew: renewSession) { try await $0.fetchChaoxingAssignmentNotices() }
     }
+    /// 查询作业消息通知，课程待办请使用课程任务查询。
     public func fetchChaoxingAssignmentNotices() async throws -> [ChaoxingAssignmentNotice] {
         do { return try await fetchChaoxingAssignmentNoticesCore() }
         catch { throw WUSTOperation.inbox.outward(error) }
@@ -66,6 +79,7 @@ extension WUSTLoginClient {
         if let issue = result.incompleteReason { throw ChaoxingInboxError.response(issue) }
         return result.notices
     }
+    /// 查询作业通知并保留列表不完整的原因。
     public func fetchChaoxingAssignmentResult() async throws -> ChaoxingAssignmentResult {
         do { return try await fetchChaoxingAssignmentResultCore() }
         catch { throw WUSTOperation.inbox.outward(error) }

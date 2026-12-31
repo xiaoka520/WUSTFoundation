@@ -1,7 +1,10 @@
 import Foundation
 
+/// 通过校园单点登录为图书馆建立会话。
 public enum LibraryAuthentication {
+    /// 认证票据对应的目标服务地址。
     public static let serviceURL = URL(string: "https://libsys.wust.edu.cn:443/meta-local/opac/cas/rosetta")!
+    /// 当前服务的登录入口。
     public static var loginURL: URL {
         var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
         components.queryItems = [URLQueryItem(name: "service", value: serviceURL.absoluteString)]

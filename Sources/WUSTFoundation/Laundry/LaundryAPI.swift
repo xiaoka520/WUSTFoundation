@@ -27,6 +27,15 @@ struct LaundryAPI: Sendable {
         let data: Payload?
         let observedAt: Date
         let serverDate: Date
+        let containsData: Bool
+
+        func requiredData(for operation: WUSTOperation) throws -> Payload {
+            guard let data else {
+                throw operation.issue(containsData ? .null : .missing, "data",
+                                      actualField: containsData ? .null : .missing)
+            }
+            return data
+        }
     }
     func request<Payload: Decodable>(
         _ path: String, method: String, fields: [String: String]
@@ -78,6 +87,7 @@ struct LaundryAPI: Sendable {
         guard http.url == url else { throw LaundryQueryError.responseFailure(.unexpectedRedirect) }
         guard http.statusCode == 200 else { throw LaundryQueryError.unexpectedStatusCode(http.statusCode) }
         // Preserve the decoding category and coding path until the public operation boundary.
+        try ParsingDiagnostics.validate(data, expecting: .json)
         let envelope = try JSONDecoder().decode(Envelope<Payload>.self, from: data)
         guard envelope.code == 0 else { throw LaundryQueryError.rejected(envelope.code) }
         let formatter = DateFormatter()
@@ -85,14 +95,16 @@ struct LaundryAPI: Sendable {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
         let serverDate = http.value(forHTTPHeaderField: "Date").flatMap(formatter.date(from:)) ?? observedAt
-        return Response(data: envelope.data, observedAt: observedAt, serverDate: serverDate)
+        return Response(data: envelope.data, observedAt: observedAt, serverDate: serverDate, containsData: envelope.containsData)
     }
     private struct Envelope<Payload: Decodable>: Decodable {
         let code: Int
+        let containsData: Bool
         let data: Payload?
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             code = try container.laundryInteger(forKey: .code)
+            containsData = container.contains(.data)
             data = code == 0 ? try container.decodeIfPresent(Payload.self, forKey: .data) : nil
         }
         private enum CodingKeys: String, CodingKey { case code, data }

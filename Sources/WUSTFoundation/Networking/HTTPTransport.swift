@@ -6,6 +6,18 @@ struct HTTPTransport: Sendable {
     /// Shared ceiling for ordinary HTML and JSON pages. Downloads use their own limits.
     static let pageLimit = 8 * 1024 * 1024
 
+    // An explicit short timeout from either the service or the session must win.
+    // Avoid assigning an unchanged interval as that overrides Foundation session defaults.
+    static func timedRequest(_ request: URLRequest, configuration: URLSessionConfiguration) -> URLRequest {
+        let limits = [configuration.timeoutIntervalForRequest, configuration.timeoutIntervalForResource,
+                      request.timeoutInterval].filter { $0.isFinite && $0 > 0 }
+        let timeout = min(60, limits.min() ?? 60)
+        guard timeout != request.timeoutInterval else { return request }
+        var copy = request
+        copy.timeoutInterval = timeout
+        return copy
+    }
+
     func send(_ request: URLRequest, using session: URLSession,
               replay: RequestReplayPolicy = .never,
               redirect: HTTPRedirectPolicy = .follow,
@@ -52,7 +64,10 @@ struct HTTPTransport: Sendable {
     func bounded(_ request: URLRequest, limit: Int, using session: URLSession, delegate: URLSessionTaskDelegate? = nil,
                  retries: Int = 0, validateResponse: (URLResponse) throws -> Void = { _ in }) async throws -> (Data, URLResponse) {
         let start = DispatchTime.now().uptimeNanoseconds
-        let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
+        try Task.checkCancellation()
+        guard limit > 0 else { throw HTTPError.responseTooLarge }
+        let timed = Self.timedRequest(request, configuration: session.configuration)
+        let (bytes, response) = try await session.bytes(for: timed, delegate: delegate)
         // Cancel the live task on every early exit, including a rejected redirect.
         defer { bytes.task.cancel() }
         try Task.checkCancellation()

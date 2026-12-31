@@ -1,27 +1,49 @@
 import Foundation
 
+/// 学期选择、课表结构或上课时间不符合预期。
 public enum TimetableError: Error, Equatable, LocalizedError {
+    /// 数字列表格式无效。
     case invalidNumberList
+    /// 时间表达式无法识别。
     case invalidTimeFormat
+    /// 缺少课程名称。
     case missingCourseName
+    /// 缺少课程时间。
     case missingCourseTime
+    /// 未找到约定的表格。
     case tableNotFound
+    /// 无法可靠确定表格结构。
     case invalidTableStructure
+    /// 地址不符合服务约定。
     case invalidURL
+    /// 无法按表单要求编码。
     case invalidFormEncoding
+    /// 未找到约定的表单。
     case formNotFound
+    /// 无法识别当前表单结构。
     case unsupportedForm
+    /// 课表页面超过大小限制。
     case responseTooLarge
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
+    /// 无法按约定的字符集解码。
     case invalidEncoding
+    /// 收到不符合当前流程的跳转。
     case unexpectedRedirect
+    /// 需要恢复该服务的登录状态。
     case authenticationRequired
+    /// 学期标识无效。
     case invalidTerm
+    /// 服务返回的筛选条件与请求不一致。
     case selectionNotReflected
+    /// 日期不存在或格式无效。
     case invalidDate
+    /// 未找到当前教学周。
     case teachingWeekNotFound
+    /// 教学周次无效。
     case invalidTeachingWeek
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidNumberList:

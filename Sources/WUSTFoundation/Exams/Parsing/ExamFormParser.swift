@@ -9,7 +9,8 @@ struct ExamForm: Sendable {
 struct ExamFormParser {
     func parse(from html: String) throws -> ExamForm {
         let document = try SwiftSoup.parse(html)
-        guard let form = try document.getElementById("ksapQueryForm") else { throw ParsingDiagnostics.failure(ExamError.formNotFound, "missing ksapQueryForm") }
+        let forms = try document.select("[id=ksapQueryForm]").array()
+        guard forms.count == 1, let form = forms.first else { throw ParsingDiagnostics.failure(ExamError.formNotFound, "missing ksapQueryForm") }
         guard form.tagName() == "form", try form.attr("method").lowercased() == "post" else {
             throw ParsingDiagnostics.failure(ExamError.unsupportedForm, "expected POST form")
         }

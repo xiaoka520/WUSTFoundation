@@ -3,11 +3,13 @@ import SwiftSoup
 
 /// Explicit rejections shown by the school's login form.
 public enum AuthServerCredentialError: Error, Sendable, Equatable, LocalizedError {
+    /// 账号或密码错误，请检查后重试。
     case invalidCredentials
 
     /// The school explicitly reports a frozen or locked account. Stop automatic sign-in.
     case accountFrozen
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidCredentials: "账号或密码错误，请检查后重试。"

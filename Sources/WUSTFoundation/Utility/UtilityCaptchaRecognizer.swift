@@ -3,8 +3,13 @@ import CoreGraphics
 import CoreImage
 import ImageIO
 import Vision
+/// 生活设备登录验证码图片或识别结果无效。
 public enum UtilityCaptchaRecognitionError: LocalizedError, Sendable {
-    case invalidImage, unreadable
+    /// 无法读取图形验证码，请刷新重试。
+    case invalidImage
+    /// 未能自动识别图形验证码，请刷新或手动输入。
+    case unreadable
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidImage: "无法读取图形验证码，请刷新重试。"
@@ -12,8 +17,11 @@ public enum UtilityCaptchaRecognitionError: LocalizedError, Sendable {
         }
     }
 }
+/// 读取生活设备登录页中的图片验证码。
 public struct UtilityCaptchaRecognizer: Sendable {
+    /// 创建用于识别生活设备登录图片验证码的本机组件。
     public init() {}
+    /// 从当前登录步骤取得的图片中识别验证码，结果仍需服务端确认。
     public func recognize(imageData: Data) async throws -> String {
         do { return try await recognizeCore(imageData: imageData) }
         catch { throw WUSTOperation.utilityRead.outward(error) }

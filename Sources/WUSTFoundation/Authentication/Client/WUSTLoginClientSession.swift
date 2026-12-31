@@ -73,6 +73,7 @@ struct SessionManager {
 }
 
 extension WUSTLoginClient {
+    /// 检查现有会话并返回当前可用的认证状态。校园登录有效时教务会话仍可能不可用。
     public func ensureSession() async throws -> WUSTLoginResult {
         do { return try await ensureSessionCore() }
         catch { throw WUSTOperation.login.outward(error) }
@@ -133,6 +134,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 目标站点已校验的学号，禁止写入日志。
     public var verifiedSiteStudentID: String? { sessions.verifiedSiteStudentID }
 
     /// Try a verified account's CAS ticket in a separate, initially empty client.
@@ -422,12 +424,18 @@ extension WUSTLoginClient {
     var verifiedReads: SessionManager.VerifiedReads? {
         guard let reads = sessions.reads else { return nil }
         guard !loggingOut, sessions.signInState == .teachingReady, !sessions.teachingInvalidated,
-              reads.isFresh(at: .now),
-              (try? UndergraduateAuthService().readCookie(using: sessions.session)) == reads.cookie else {
+              reads.isFresh(at: .now) else {
             sessions.reads = nil
             return nil
         }
-        return reads
+        do {
+            if try UndergraduateAuthService().readCookie(using: sessions.session) == reads.cookie { return reads }
+        } catch {
+            ParsingDiagnostics.recordFallback(error)
+        }
+        // Discard only the cached read, never the account's CAS credential.
+        sessions.reads = nil
+        return nil
     }
 
     private static func hasSchoolCookies(in session: URLSession) -> Bool {
@@ -477,6 +485,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 查询当前账号的学籍信息。仅在同一账号范围内缓存结果。
     public func fetchStudentInfo() async throws -> StudentInfo {
         do { return try await fetchStudentInfoCore() }
         catch { throw WUSTOperation.teaching.outward(error) }
@@ -493,6 +502,7 @@ extension WUSTLoginClient {
         return info
     }
 
+    /// 查询当前账号的学籍信息。仅在同一账号范围内缓存结果。
     public func fetchStudentInfo(includeAvatar: Bool) async throws -> StudentInfo {
         do { return try await fetchStudentInfoCore(includeAvatar: includeAvatar) }
         catch { throw WUSTOperation.teaching.outward(error) }
@@ -510,6 +520,7 @@ extension WUSTLoginClient {
         if sessions.loginAvatar?.date == stamp { sessions.loginAvatar = nil }
     }
 
+    /// 获取头像数据。不要将图片或带凭证的地址写入日志。
     public func fetchStudentAvatar() async throws -> Data? {
         do { return try await fetchStudentAvatarCore() }
         catch { throw WUSTOperation.personalProfile.outward(error) }
@@ -528,6 +539,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 在当前账号的教务会话中执行请求。不要保存闭包接收的 Cookie 供其他账号复用。
     public func withUndergraduateSession<Value: Sendable>(
         authenticationFailure: @Sendable (any Error) -> Bool = { _ in false },
         perform request: @Sendable (String, URLSession) async throws -> Value

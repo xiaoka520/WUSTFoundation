@@ -2,15 +2,24 @@ import Foundation
 import ImageIO
 import SwiftSoup
 
+/// 个人中心会话、身份码场景或图像校验失败。
 public enum PersonalCenterError: Error, Equatable, Sendable, LocalizedError {
+    /// 请先登录学校个人中心。
     case authenticationRequired
+    /// 个人中心没有可用的身份码场景或入口。
     case unavailable
+    /// 身份码使用场景无效。
     case invalidScene
+    /// 个人中心响应超过大小限制。
     case responseTooLarge
+    /// 身份码图片无效。
     case invalidImage
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
+    /// 服务拒绝请求，关联值保留返回的拒绝信息，禁止直接记录。
     case rejected(String)
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .authenticationRequired: "请先登录学校个人中心。"
@@ -24,23 +33,34 @@ public enum PersonalCenterError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
+/// 指定场景下的临时身份码图片和有效期。
 public struct IdentityQRCode: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    /// 原始图像字节。
     public let imageData: Data
+    /// 当前业务场景标识。
     public let sceneID: String
+    /// 当前业务场景名称。
     public let sceneName: String
+    /// 本次数据取得的时刻。
     public let fetchedAt: Date
+    /// 服务给出的失效时刻。
     public let expiresAt: Date
+    /// 仅展示类型或脱敏摘要，不输出凭证内容。
     public var description: String { "IdentityQRCode" }
+    /// 供调试器展示的文本表示。
     public var debugDescription: String { description }
 }
 
+/// 获取个人中心身份码及其可用场景。
 public struct PersonalCenterService: Sendable {
     static let page = URL(string: "https://auth.wust.edu.cn/personalInfo/personalMobile/index.html")!
     private static let profile = URL(string: "https://auth.wust.edu.cn/personalInfo/personalInfo/mobile/queryPersonalInfo")!
     private static let photo = URL(string: "https://auth.wust.edu.cn/authserver/identityQrCode/getExIdentityQrCodePhoto.htl")!
     private static let maximumResponseBytes = 12 * 1024 * 1024
+    /// 创建通过个人中心会话获取身份码的服务。
     public init() {}
 
+    /// 通过个人中心会话读取昵称。昵称仅供展示，不能用作账号标识。
     public func fetchNickname(using session: URLSession) async throws -> String? {
         do { return try await fetchNicknameCore(using: session) }
         catch { throw WUSTOperation.personalProfile.outward(error) }
@@ -50,6 +70,7 @@ public struct PersonalCenterService: Sendable {
         try await profile(using: session).nickname
     }
 
+    /// 获取当前用户的身份码。请勿记录、导出或共享原始响应。
     public func fetchIdentityQRCode(sceneID: String? = nil, using session: URLSession) async throws -> IdentityQRCode {
         do { return try await fetchIdentityQRCodeCore(sceneID: sceneID, using: session) }
         catch { throw WUSTOperation.identityCode.outward(error) }
@@ -92,17 +113,28 @@ public struct PersonalCenterService: Sendable {
         return try Self.qrCode(from: data, scene: preparation.scene, started: started, received: Date())
     }
 
-    private struct EntryResponse: Decodable { let code: String }
+    private struct Status: Decodable {
+        let value: String
+        init(from decoder: Decoder) throws {
+            let field = try decoder.singleValueContainer()
+            do { value = try field.decode(String.self) }
+            catch DecodingError.typeMismatch { value = String(try field.decode(Int.self)) }
+            guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw DecodingError.dataCorruptedError(in: field, debugDescription: "Empty status")
+            }
+        }
+    }
+    private struct EntryResponse: Decodable { let code: Status }
 
     func profile(using session: URLSession, includeAvatar: Bool = false) async throws -> Profile {
         let landing = try await load(Self.page, referer: Self.page, using: session)
         if ParsingDiagnostics.shape(landing) == .json {
             let result = try WUSTOperation.personalProfile.decode(EntryResponse.self, from: landing)
-            try Self.check(result.code)
+            try Self.check(result.code.value)
         }
         let data = try await load(Self.profile, referer: Self.page, using: session)
         let result = try WUSTOperation.personalProfile.decode(ProfileResponse.self, from: data)
-        try Self.check(result.code)
+        try Self.check(result.code.value)
         guard var fields = result.data else { throw WUSTOperation.personalProfile.issue(.missing, "data") }
         if !includeAvatar { fields.headImageIcon = nil }
         return fields
@@ -123,7 +155,8 @@ public struct PersonalCenterService: Sendable {
             request.setValue("application/x-www-form-urlencoded;charset=UTF-8", forHTTPHeaderField: "Content-Type")
             var form = URLComponents()
             form.queryItems = [URLQueryItem(name: "sceneWid", value: sceneID)]
-            request.httpBody = Data((form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B").utf8)
+            guard let query = form.percentEncodedQuery else { throw PersonalCenterError.invalidScene }
+            request.httpBody = Data(query.replacingOccurrences(of: "+", with: "%2B").utf8)
         }
         do {
             let (data, response) = try await HTTPTransport().bounded(
@@ -169,15 +202,20 @@ public struct PersonalCenterService: Sendable {
             let group = match.range(at: 1).location == NSNotFound ? 2 : 1
             guard let range = Range(match.range(at: group), in: source) else { continue }
             let text = String(source[range]).replacingOccurrences(of: "&quot;", with: "\"")
-            let scenes = try WUSTOperation.personalProfile.decode([Scene].self, from: Data(text.utf8))
-            guard scenes.allSatisfy({ !$0.wid.isEmpty }) else { throw WUSTOperation.identityCode.issue(.format, "tabList.wid") }
+            let scenes = try WUSTOperation.identityCode.decode([Scene].self, from: Data(text.utf8))
+            guard scenes.allSatisfy({ !$0.wid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                throw WUSTOperation.identityCode.issue(.format, "tabList.wid")
+            }
+            guard Set(scenes.map(\.wid)).count == scenes.count else {
+                throw WUSTOperation.identityCode.issue(.inconsistent, "tabList.wid")
+            }
             return scenes
         }
         throw WUSTOperation.identityCode.issue(.missing, "tabList")
     }
 
     static func qrCode(from data: Data, scene: Scene, started: Date, received: Date) throws -> IdentityQRCode {
-        let response = try WUSTOperation.personalProfile.decode(QRResponse.self, from: data)
+        let response = try WUSTOperation.identityCode.decode(QRResponse.self, from: data)
         try check(response.errcode)
         guard let lifetime = response.validTime, lifetime.isFinite, lifetime > 0 else { throw WUSTOperation.identityCode.issue(.inconsistent, "validTime") }
         guard let encoded = response.qrCodeImageBase64, encoded.utf8.count <= 12 * 1024 * 1024,
@@ -190,7 +228,17 @@ public struct PersonalCenterService: Sendable {
         return IdentityQRCode(imageData: image, sceneID: scene.wid, sceneName: scene.sceneName, fetchedAt: received, expiresAt: expires)
     }
 
-    private struct ProfileResponse: Decodable { let code: String; let data: Profile? }
+    private struct ProfileResponse: Decodable {
+        let code: Status
+        let data: Profile?
+        private enum CodingKeys: String, CodingKey { case code, data }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            code = try fields.decode(Status.self, forKey: .code)
+            // A rejection may carry an unrelated payload. Decode profile fields only on success.
+            data = code.value == "0" ? try fields.decode(Profile.self, forKey: .data) : nil
+        }
+    }
     struct Profile: Decodable, Sendable {
         struct AccountSetting: Decodable, Sendable {
             let userid: String?
@@ -227,7 +275,7 @@ public struct PersonalCenterService: Sendable {
         private enum CodingKeys: String, CodingKey { case errcode, validTime, qrCodeImageBase64 }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            errcode = try c.decode(String.self, forKey: .errcode)
+            errcode = try c.decode(Status.self, forKey: .errcode).value
             if errcode != "0" { validTime = nil; qrCodeImageBase64 = nil; return }
             do { validTime = try c.decode(Double.self, forKey: .validTime) }
             catch DecodingError.typeMismatch {
@@ -237,7 +285,10 @@ public struct PersonalCenterService: Sendable {
                 }
                 validTime = number
             }
-            qrCodeImageBase64 = try c.decodeIfPresent(String.self, forKey: .qrCodeImageBase64)
+            do { qrCodeImageBase64 = try c.decode(String.self, forKey: .qrCodeImageBase64) }
+            catch DecodingError.keyNotFound { throw WUSTOperation.identityCode.issue(.missing, "qrCodeImageBase64") }
+            catch DecodingError.valueNotFound { throw WUSTOperation.identityCode.issue(.null, "qrCodeImageBase64") }
+            catch DecodingError.typeMismatch { throw WUSTOperation.identityCode.issue(.type, "qrCodeImageBase64") }
         }
     }
 }

@@ -1,8 +1,11 @@
 import Foundation
 
+/// 通过本科教务会话读取成绩选项并查询成绩。
 public struct GradeService: Sendable {
+    /// 创建使用已有教务会话读取成绩的服务。
     public init() {}
 
+    /// 读取当前教务会话的成绩筛选条件。后续查询应使用页面返回的选项。
     public func fetchQueryOptions(cookie: String, studentID: String? = nil, using session: URLSession) async throws -> GradeQueryOptions {
         do { return try await fetchQueryOptionsCore(cookie: cookie, studentID: studentID, using: session) }
         catch { throw WUSTOperation.grade.outward(error) }
@@ -15,6 +18,7 @@ public struct GradeService: Sendable {
         return GradeQueryOptions(terms: terms, courseNatures: options.courseNatures, displayModes: options.displayModes)
     }
 
+    /// 查询符合筛选条件的成绩。解析失败时抛出错误，调用方可继续展示上次成功结果。
     public func fetchGrades(
         query: GradeQuery = GradeQuery(),
         cookie: String,

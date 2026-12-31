@@ -47,3 +47,14 @@ struct PTATests {
         }
     }
 }
+
+@Test func malformedPTAErrorCannotBecomeSuccessfulLogin() throws {
+    for (body, code) in CompatibilitySamples.malformedErrorEnvelopes {
+        #expect {
+            try PTAClient.responseErrorCode(Data(body.utf8), status: 200, operation: .ptaLogin)
+        } throws: { ($0 as? WUSTFailure)?.code == code }
+    }
+    #expect(try PTAClient.responseErrorCode(Data("{}".utf8), status: 200, operation: .ptaTasks) == nil)
+    let captcha = Data(#"{"error":{"code":"GATEWAY_WRONG_CAPTCHA"}}"#.utf8)
+    #expect(try PTAClient.responseErrorCode(captcha, status: 400, operation: .ptaLogin) == "GATEWAY_WRONG_CAPTCHA")
+}

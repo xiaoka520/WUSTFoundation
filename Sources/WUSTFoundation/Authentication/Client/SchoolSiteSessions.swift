@@ -44,6 +44,7 @@ extension SchoolLoginDestination {
         return false
     }
 
+    /// 是否需要用户完成登录。
     public var signInRequired: any Error {
         switch self {
         case .teaching: WUSTLoginClientError.notAuthenticated
@@ -78,6 +79,7 @@ extension WUSTLoginClient {
         return !serviceCookies(for: site).isEmpty
     }
 
+    /// 只导出目标站点对应的会话 Cookie。保存时按账号和站点隔离。
     public func serviceCookies(for site: SchoolLoginDestination) -> [HTTPCookie] {
         guard !loggingOut else { return [] }
         return (sessions.session.configuration.httpCookieStorage?.cookies ?? []).filter {
@@ -86,6 +88,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 为目标站点恢复已有账号会话时使用的回调。
     public typealias SiteRenewal = @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
 
     /// The caller supplies only an idempotent read, never the final action of a write.
@@ -122,13 +125,16 @@ public final class SchoolSiteSessions {
     private var pending: (site: SchoolLoginDestination, task: Task<WUSTLoginClient, Error>)?
     private var closed = false
 
+    /// 为指定用户名建立独立的站点会话管理实例。
     public init(username: String) { self.username = username }
 
     /// Hosts can defer background school sign-in while a site owns the credential prompt.
     public var isRenewing: Bool { pending != nil }
 
+    /// 取得已安装的站点客户端。返回 nil 时尚无可复用的客户端。
     public func client(for site: SchoolLoginDestination) -> WUSTLoginClient? { clients[site]?.client }
 
+    /// 为当前账号登记指定子系统客户端。不会在此步骤提交登录凭证。
     public func install(_ client: WUSTLoginClient, for site: SchoolLoginDestination) throws {
         do { return try installCore(client, for: site) }
         catch { throw WUSTOperation.login.outward(error) }
@@ -147,8 +153,10 @@ public final class SchoolSiteSessions {
         attempted.remove(site)
     }
 
+    /// 移除指定站点的客户端，其他站点可继续使用各自的会话。
     public func invalidate(_ site: SchoolLoginDestination) { clients[site] = nil }
 
+    /// 结束当前账号的站点会话管理。切换账号时应创建新的管理实例。
     public func close() {
         closed = true
         pending?.task.cancel()
@@ -184,6 +192,7 @@ public final class SchoolSiteSessions {
         return result
     }
 
+    /// 为指定站点续期。同账号并发请求共享正在进行的认证流程。
     public func renew(
         _ site: SchoolLoginDestination, replacing rejected: WUSTLoginClient,
         authenticate: @escaping @MainActor @Sendable () async throws -> WUSTLoginClient

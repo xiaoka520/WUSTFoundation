@@ -1,7 +1,9 @@
 import Foundation
 import SwiftSoup
 
+/// 基于星期表头、周次和节次解析课表。
 public struct TimetableParser: Sendable {
+    /// 创建可离线读取学期选项和课程安排的解析器。
     public init() {}
 
     private func readOptionalField(
@@ -65,6 +67,7 @@ public struct TimetableParser: Sendable {
         )
     }
 
+    /// 按学期和允许的最大周次、节次解析上课安排。
     public func parse(
         from html: String,
         term: AcademicTerm,
@@ -86,39 +89,51 @@ public struct TimetableParser: Sendable {
         }
 
         let document = try SwiftSoup.parse(html)
-        guard let table = try document.getElementById("kbtable") else {
-            throw TimetableError.tableNotFound
+        let tables = try document.select("table[id=kbtable]").array()
+        guard let table = tables.first else { throw TimetableError.tableNotFound }
+        guard tables.count == 1 else { throw TimetableError.invalidTableStructure }
+        try TeachingResultTable.checkPagination(document, unsupported: TimetableError.invalidTableStructure)
+        if try document.select("select[id=xnxq01id]").size() > 0 {
+            let terms = try parseAcademicTermsCore(from: html)
+            guard terms.terms.contains(where: { $0.id == term.id }),
+                  terms.selectedTermID == nil || terms.selectedTermID == term.id else { throw TimetableError.invalidTableStructure }
         }
-        let rows = try table.select("tr").array()
-        guard let headerRow = rows.first else {
-            throw TimetableError.invalidTableStructure
-        }
-        let headerCells = try headerRow.select("th").array()
-        let weekdays = try headerCells.dropFirst().map { cell in
-            try cell.text()
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard weekdays == [
-            "星期一", "星期二", "星期三", "星期四",
-            "星期五", "星期六", "星期日"
-        ] else {
-            throw TimetableError.invalidTableStructure
-        }
+        let days = ["一", "二", "三", "四", "五", "六", "日"]
+        let names = days.map { "星期" + $0 }
+        var aliases = Dictionary(uniqueKeysWithValues: days.map { ("周" + $0, "星期" + $0) })
+        aliases["星期天"] = "星期日"
+        aliases["周天"] = "星期日"
+        let grid: HTMLTableGrid
+        let columns: [Int]
+        do {
+            grid = try HTMLTableGrid(table)
+            guard let header = try grid.header(names, aliases: aliases), header.row == 0 else {
+                throw TimetableError.invalidTableStructure
+            }
+            columns = header.columns
+        } catch { throw TimetableError.invalidTableStructure }
         var meetings: [CourseMeeting] = []
         var seen = Set<CourseMeeting>()
         var courseRowCount = 0
 
-        for row in rows.dropFirst() {
-            let cells = try row.select(".kbcontent:not(.sykb2)").array()
-            if cells.isEmpty {
-                continue
+        let grouped = Dictionary(grouping: grid.cells, by: \.row)
+        var active = [Int: (end: Int, element: Element)]()
+        for index in 1..<grid.rowCount {
+            active = active.filter { $0.value.end > index }
+            for cell in grouped[index] ?? [] {
+                let entries = try cell.element.select(".kbcontent:not(.sykb2)").array()
+                guard !entries.isEmpty else { continue }
+                guard entries.count == 1, cell.columnSpan == 1, columns.contains(cell.column),
+                      try cell.element.select("table").isEmpty(), let entry = entries.first else {
+                    throw TimetableError.invalidTableStructure
+                }
+                active[cell.column] = (index + cell.rowSpan, entry)
             }
-            if cells.count != 7 {
-                throw TimetableError.invalidTableStructure
-            }
+            if active.isEmpty { continue }
+            guard active.count == 7 else { throw TimetableError.invalidTableStructure }
             courseRowCount += 1
-            for (index, cell) in cells.enumerated() {
-                guard let weekday = Weekday(rawValue: index + 1) else {
+            for (day, column) in columns.enumerated() {
+                guard let cell = active[column]?.element, let weekday = Weekday(rawValue: day + 1) else {
                     throw TimetableError.invalidTableStructure
                 }
                 let fragments = try cell.html()
@@ -187,6 +202,7 @@ public struct TimetableParser: Sendable {
         return Timetable(term: term, meetings: sortedMeetings)
     }
 
+    /// 读取学期选项和页面选中的学期，保留原始学期标识。
     public func parseAcademicTerms(
         from html: String
     ) throws -> AcademicTermList {
@@ -199,7 +215,8 @@ public struct TimetableParser: Sendable {
     ) throws -> AcademicTermList {
         let document = try SwiftSoup.parse(html)
 
-        guard let select = try document.getElementById("xnxq01id") else {
+        let selects = try document.select("select[id=xnxq01id]").array()
+        guard selects.count == 1, let select = selects.first else {
             throw TimetableError.invalidTableStructure
         }
 
@@ -212,7 +229,7 @@ public struct TimetableParser: Sendable {
             let name = try option.text()
                 .trimmingCharacters(in: .whitespacesAndNewlines)
 
-            guard !id.isEmpty && !name.isEmpty else {
+            guard !id.isEmpty && !name.isEmpty, !terms.contains(where: { $0.id == id }) else {
                 throw TimetableError.invalidTableStructure
             }
 

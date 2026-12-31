@@ -67,7 +67,7 @@ struct WeLearnClientTests {
     }
     @Test func onlyUnfinishedTasks() async throws {
         let client = WeLearnClient(appleProtocols: [WeLearnFixture.self])
-        let tasks = try await client.pendingTasks()
+        let tasks = try await client.fetchCourseTasks()
         #expect(tasks.map(\.id) == ["11:123", "13:123"])
         #expect(tasks.first?.deadline == ISO8601DateFormatter().date(from: "2026-12-24T02:56:00Z"))
     }
@@ -226,4 +226,18 @@ private final class RenewalFixture: URLProtocol {
         #expect(throws: WUSTFailure.self) { try parse(id, "") }
     }
     #expect(throws: WUSTFailure.self) { try parse(12, "invalid") }
+}
+
+@Test func weLearnRequiredTaskFieldsPreserveTheirCause() throws {
+    let cases: [(String, Any?, WUSTFailureReason)] = [
+        ("TaskName", nil, .missing), ("TaskName", NSNull(), .null),
+        ("TaskName", "  ", .format), ("TaskTypeName", 123, .type)
+    ]
+    for (field, value, reason) in cases {
+        var row = CompatibilitySamples.pendingTask(id: 12, deadline: NSNull())
+        row[field] = value
+        #expect { try WeLearnPendingTask.parse(row, cid: 1, name: "sample") } throws: {
+            ($0 as? WUSTFailure)?.fieldPath == ["list", field] && ($0 as? WUSTFailure)?.reason == reason
+        }
+    }
 }

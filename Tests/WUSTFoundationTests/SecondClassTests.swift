@@ -172,6 +172,7 @@ private final class SecondClassProtocol: URLProtocol, @unchecked Sendable {
                 if url.path == "/jsxsd/grxx/xsxx" {
                     var rows = Array(repeating: Array(repeating: "synthetic", count: 5), count: 50)
                     rows[2] = ["院系：示例", "专业：示例", "", "班级：示例", "学号：202600000001"]
+                    CompatibilitySamples.labelStudentCard(&rows)
                     return (200, "<table id='xjkpTable'><tbody>" + rows.map { "<tr>" + $0.map { "<td>" + $0 + "</td>" }.joined() + "</tr>" }.joined() + "</tbody></table>")
                 }
                 return (404, "")

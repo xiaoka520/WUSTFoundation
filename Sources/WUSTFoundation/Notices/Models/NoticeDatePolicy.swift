@@ -1,10 +1,15 @@
 import Foundation
 
+/// 按发布日期范围和排除日期过滤通知。
 public struct NoticeDatePolicy: Sendable {
+    /// 不参与筛选的日期。
     public let excludedDates: Set<String>
+    /// 筛选允许的最早发布日期。
     public let earliestDate: String?
+    /// 筛选允许的最晚发布日期。
     public let latestDate: String?
 
+    /// 设置需排除的发布日期以及可选的起止日期。
     public init(
         excludedDates: Set<String> = ["1980-01-01"],
         earliestDate: String? = nil,

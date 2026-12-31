@@ -1,9 +1,20 @@
 import Foundation
 import OSLog
+/// 门店发现、登录和订单读取错误。
 public enum SmartLaundryError: Error, LocalizedError, Equatable {
-    case invalidInput, loginRequired, verificationRequired
-    case http(Int), rejected(Int)
+    /// 自助洗衣查询或登录参数无效。
+    case invalidInput
+    /// 请重新登录自助洗衣。
+    case loginRequired
+    /// 请先在自助洗衣 App 中完成验证。
+    case verificationRequired
+    /// 服务返回非预期响应，关联值为 HTTP 状态码。
+    case http(Int)
+    /// 请求未被接受，关联值为服务返回的业务状态码。
+    case rejected(Int)
+    /// 洗衣服务返回异常，关联值保留结构化失败。
     case response(WUSTFailure)
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidInput: "自助洗衣查询或登录参数无效。"
@@ -15,54 +26,90 @@ public enum SmartLaundryError: Error, LocalizedError, Equatable {
         }
     }
 }
+/// 附近门店的位置距离与设备总数、空闲数。
 public struct SmartLaundryStore: Identifiable, Sendable, Equatable {
+    /// 当前资源在所属业务范围内的标识。
     public let id: String
+    /// 供界面展示的名称。
     public let name: String
+    /// 距查询位置的距离，单位为米。
     public let distanceMeters: Double?
+    /// 当前空闲的洗衣机数量。
     public let idleWashers: Int
+    /// 门店洗衣机总数。
     public let totalWashers: Int
+    /// 门店各类设备的状态汇总。
     public let storeInfo: [SmartLaundryStoreInfo]
 }
+/// 按设备类别统计的门店数量和等待信息。
 public struct SmartLaundryStoreInfo: Sendable, Equatable {
+    /// 服务端类别。
     public let category: Int
+    /// 供界面展示的名称。
     public let name: String?
+    /// 当前空闲的设备数。
     public let idle: Int
+    /// 当前查询范围内的总数。
     public let total: Int
+    /// 服务返回的等待时间原值。
     public let waitTime: Int?
+    /// 该设备分类是否为洗衣机。
     public var isWasher: Bool { category == 1 }
 }
+/// 门店发现结果与下一页是否可读取的状态。
 public struct SmartLaundryStorePage: Sendable, Equatable {
+    /// 分页的后续状态，无法确认时保留未知或失败。
     public enum Continuation: Sendable, Equatable {
+        /// 服务已确认下一页页码。
         case available(page: Int)
+        /// 已确认没有下一页。
         case end
+        /// 尚不能确认是否存在下一页。
         case unknown
+        /// 探测下一页失败，关联值保留服务错误。
         case failed(SmartLaundryError)
+        /// 请求失败，关联值保留底层网络错误码。
         case networkFailure(URLError.Code)
     }
+    /// 当前查询的页码，首页为 1。
     public let page: Int
+    /// 筛选或合并前的原始条数。
     public let rawCount: Int
+    /// 当前页的门店列表。
     public let stores: [SmartLaundryStore]
+    /// 读取下一页的依据，包含无法确认或请求失败的情况。
     public let continuation: Continuation
+    /// 后续页码，判断是否完整应检查分页状态。
     public var nextPage: Int? {
         if case .available(let page) = continuation { return page }
         return nil
     }
 }
+/// 同一设备组的空闲数、总数和预计等待分钟数。
 public struct SmartLaundryMachineGroup: Sendable, Equatable {
+    /// 供界面展示的名称。
     public let name: String
+    /// 当前空闲的设备数。
     public let idle: Int
+    /// 当前查询范围内的总数。
     public let total: Int
+    /// 预计等待时间，单位为分钟。
     public let waitMinutes: Int?
 }
+/// 当前账号的服务凭证，保存时应避免与其他账号混用。
 public struct SmartLaundryCredential: Codable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     fileprivate let token: String
     fileprivate let mobileID: UUID?
     private enum CodingKeys: String, CodingKey { case token, mobileID }
+    /// 供调试器展示的文本表示。
     public var debugDescription: String { description }
+    /// 仅展示类型或脱敏摘要，不输出凭证内容。
     public var description: String { "SmartLaundryCredential(<redacted>)" }
+    /// 从当前账号的令牌构造凭证，拒绝无效内容。
     public init(token: String) throws {
         try self.init(token: token, mobileID: nil)
     }
+    /// 从已保存的令牌记录解码凭证，仍需校验服务端会话。
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(token: values.decode(String.self, forKey: .token),
@@ -76,19 +123,22 @@ public struct SmartLaundryCredential: Codable, Sendable, CustomStringConvertible
         self.mobileID = mobileID
     }
 }
-extension LaundryMutations {
+extension DeviceMutations {
     func perform<T: Sendable>(_ resource: Resource, for credential: SmartLaundryCredential,
                               _ operation: @Sendable () async throws -> T) async throws -> T {
         try await performSmart(resource, token: credential.token, operation)
     }
 }
 
+/// 使用独立凭证查询附近门店、设备组及订单。
 public struct SmartLaundryDiscovery: Sendable {
     private let session: URLSession
     private let mobileID = UUID()
+    /// 指定门店和订单查询共用的网络会话。
     public init(session: URLSession = URLSession(configuration: .ephemeral)) {
         self.session = session
     }
+    /// 向指定手机号申请本次登录的短信验证码，避免重复调用。
     public func sendSMSCode(to mobile: String) async throws {
         do { return try await sendSMSCodeCore(to: mobile) }
         catch { throw WUSTOperation.laundryLogin.outward(error) }
@@ -98,6 +148,7 @@ public struct SmartLaundryDiscovery: Sendable {
         guard Self.validPhone(mobile) else { throw SmartLaundryError.invalidInput }
         _ = try await request("captcha", query: ["mobile": mobile, "type": "1"])
     }
+    /// 提交手机号和验证码以取得独立服务凭证。
     public func login(mobile: String, code: String) async throws -> SmartLaundryCredential {
         do { return try await loginCore(mobile: mobile, code: code) }
         catch { throw WUSTOperation.laundryLogin.outward(error) }
@@ -108,7 +159,7 @@ public struct SmartLaundryDiscovery: Sendable {
               code.utf8.allSatisfy({ (48...57).contains($0) }) else { throw SmartLaundryError.invalidInput }
         let data = try await request("login", body: ["mobile": mobile, "captcha": code])
         guard let result = data["data"] as? Object else { throw WUSTOperation.laundryLogin.badField(data["data"], "data", expected: Object.self) }
-        if let flag = result["isTempToken"], (flag as? Bool) != false && integer(flag) != 0 {
+        if let flag = result["isTempToken"], boolean(flag) != false {
             throw SmartLaundryError.verificationRequired
         }
         guard let token = result["token"] as? String else { throw WUSTOperation.laundryLogin.badField(result["token"], "token", expected: String.self) }
@@ -117,6 +168,7 @@ public struct SmartLaundryDiscovery: Sendable {
     private static func validPhone(_ value: String) -> Bool {
         value.count == 11 && value.first == "1" && value.utf8.allSatisfy { (48...57).contains($0) }
     }
+    /// 根据经纬度、范围和关键词查询指定页的附近门店。
     public func fetchNearbyStores(
         credential: SmartLaundryCredential, latitude: Double = 30.439405, longitude: Double = 114.268024,
         radiusMeters: Int = 2000, page: Int = 1, keyword: String = ""
@@ -132,6 +184,7 @@ public struct SmartLaundryDiscovery: Sendable {
         try await nearbyPage(credential: credential, latitude: latitude, longitude: longitude,
                              radiusMeters: radiusMeters, page: page, keyword: keyword).stores
     }
+    /// 分页读取门店并排除已有标识，保留后续页是否可用的状态。
     public func fetchNearbyStorePage(
         credential: SmartLaundryCredential, latitude: Double = 30.439405, longitude: Double = 114.268024,
         radiusMeters: Int = 2000, page: Int = 1, keyword: String = "", excludingStoreIDs: Set<String> = []
@@ -244,6 +297,7 @@ public struct SmartLaundryDiscovery: Sendable {
         }
         return RawPage(count: stores.count, ids: Set(stores.compactMap(storeID)), stores: visible)
     }
+    /// 读取门店预约列表中的设备分组和等待情况。
     public func fetchMachineGroups(storeID: String, credential: SmartLaundryCredential) async throws -> [SmartLaundryMachineGroup] {
         do { return try await fetchMachineGroupsCore(storeID: storeID, credential: credential) }
         catch { throw WUSTOperation.laundryDiscovery.outward(error) }
@@ -261,6 +315,7 @@ public struct SmartLaundryDiscovery: Sendable {
             return try await fetchStoreMachineGroups(storeID: storeID, credential: credential)
         }
     }
+    /// 从门店详情读取设备分类及空闲数量。
     public func fetchStoreMachineGroups(storeID: String, credential: SmartLaundryCredential) async throws -> [SmartLaundryMachineGroup] {
         do { return try await fetchStoreMachineGroupsCore(storeID: storeID, credential: credential) }
         catch { throw WUSTOperation.laundryDiscovery.outward(error) }
@@ -375,27 +430,43 @@ public struct SmartLaundryDiscovery: Sendable {
         }
     }
 }
+/// 门店设备订单及服务端状态说明。
 public struct SmartLaundryOrder: Identifiable, Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    /// 当前资源在所属业务范围内的标识。
     public let id: String
+    /// 门店展示名称。
     public let storeName: String?
+    /// 平台中的设备标识。
     public let deviceID: String?
+    /// 供用户辨认设备的编号。
     public let deviceNo: String?
+    /// 设备类型展示名称。
     public let deviceTypeName: String?
+    /// 服务返回的状态原值。
     public let status: Int?
+    /// 服务提供的状态说明。
     public let statusRemark: String?
+    /// 服务记录的创建时间。
     public let createdAt: Date?
+    /// 设备是否处于暂停状态。
     public let isPaused: Bool?
+    /// 观测时剩余的秒数，缺失时不能推断任务结束。
     public let remainingSeconds: Int?
+    /// 获取本次状态快照的时刻。
     public let observedAt: Date
+    /// 根据最近一次观测推算的结束时刻。
     public var estimatedEndTime: Date? {
         guard status == 30 || status == 40, isPaused != true,
               let remainingSeconds, remainingSeconds > 0 else { return nil }
         return observedAt.addingTimeInterval(TimeInterval(remainingSeconds))
     }
+    /// 仅展示类型或脱敏摘要，不输出凭证内容。
     public var description: String { "SmartLaundryOrder(<redacted>)" }
+    /// 供调试器展示的文本表示。
     public var debugDescription: String { description }
 }
 extension SmartLaundryDiscovery {
+    /// 获取当前账号正在执行的订单，按订单标识区分记录。
     public func fetchRunningOrders(credential: SmartLaundryCredential) async throws -> [SmartLaundryOrder] {
         do { return try await fetchRunningOrdersCore(credential: credential) }
         catch { throw WUSTOperation.laundryOrder.outward(error) }
@@ -408,13 +479,14 @@ extension SmartLaundryDiscovery {
         var seen = Set<String>()
         for row in rows {
             try Task.checkCancellation()
-            guard let id = orderField(row["orderId"]) else { throw WUSTOperation.laundryOrder.issue(.missing, "orderId") }
+            let id = try requiredOrderID(row)
             guard seen.insert(id).inserted else { continue }
             let detail = try await orderDetail(id: id, credential: credential)
             orders.append(try orderSnapshot(detail, summary: row))
         }
         return orders
     }
+    /// 使用页码和每页条数查询当前账号的历史订单。
     public func fetchHistoryOrders(credential: SmartLaundryCredential, page: Int = 1, size: Int = 10) async throws -> [SmartLaundryOrder] {
         do { return try await fetchHistoryOrdersCore(credential: credential, page: page, size: size) }
         catch { throw WUSTOperation.laundryOrder.outward(error) }
@@ -427,6 +499,7 @@ extension SmartLaundryDiscovery {
         guard let rows = response["data"] as? [Object] else { throw WUSTOperation.laundryOrder.badField(response["data"], "data", expected: [Object].self) }
         return try rows.map { try orderSnapshot($0) }
     }
+    /// 按原订单号查询当前状态，适用于写入结果未知时核对。
     public func fetchOrderDetail(orderID: String, credential: SmartLaundryCredential) async throws -> SmartLaundryOrder {
         do { return try await fetchOrderDetailCore(orderID: orderID, credential: credential) }
         catch { throw WUSTOperation.laundryOrder.outward(error) }
@@ -441,11 +514,23 @@ extension SmartLaundryDiscovery {
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
         }) else { throw SmartLaundryError.invalidInput }
         let response = try await request("orders/\(id)/detail", query: includePrice ? ["additional": "price"] : [:], credential: credential)
-        guard let detail = response["data"] as? Object, orderField(detail["orderId"]) == id else {
+        let detail = try WUSTOperation.laundryOrder.required(response, "data", as: Object.self)
+        guard try requiredOrderID(detail) == id else {
             throw WUSTOperation.laundryOrder.issue(.inconsistent, "data.orderId")
         }
         return detail
     }
+    private func requiredOrderID(_ row: Object) throws -> String {
+        let raw = row["orderId"]
+        guard let id = orderField(raw) else {
+            if WUSTDiagnosticEvent.FieldKind.observed(raw) == .number {
+                throw WUSTOperation.laundryOrder.badField(raw, "data.orderId", expected: Decimal.self)
+            }
+            throw WUSTOperation.laundryOrder.badField(raw, "data.orderId", expected: String.self)
+        }
+        return id
+    }
+
     func orderField(_ value: Any?) -> String? {
         if let text = value as? String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -456,7 +541,7 @@ extension SmartLaundryDiscovery {
         return String(id)
     }
     private func orderSnapshot(_ row: Object, summary: Object = [:]) throws -> SmartLaundryOrder {
-        guard let id = orderField(row["orderId"]) else { throw WUSTOperation.laundryOrder.issue(.missing, "orderId") }
+        let id = try requiredOrderID(row)
         func field(_ key: String) -> String? { orderField(row[key]) ?? orderField(summary[key]) }
         var created: Date?
         if let raw = row["createAt"] ?? summary["createAt"], !(raw is NSNull) {
@@ -475,11 +560,16 @@ extension SmartLaundryDiscovery {
             guard let value = integer(raw) else { throw WUSTOperation.laundryOrder.badField(raw, key, expected: String.self) }
             return value
         }
+        let remaining = try optionalInteger(row["remainTime"], "data.remainTime")
+        if let remaining, remaining < 0 {
+            throw WUSTOperation.laundryOrder.issue(.inconsistent, "data.remainTime",
+                                                   expectedField: .number, actualField: .observed(row["remainTime"]))
+        }
         return SmartLaundryOrder(id: id, storeName: field("storeName"), deviceID: field("deviceId"),
                           deviceNo: field("deviceNo"), deviceTypeName: field("deviceTypeName"),
                           status: try optionalInteger(row["status"], "status"), statusRemark: orderField(row["statusRemark"]),
                           createdAt: created, isPaused: paused,
-                          remainingSeconds: try optionalInteger(row["remainTime"], "remainTime").flatMap { $0 >= 0 ? $0 : nil },
+                          remainingSeconds: remaining,
                           observedAt: Date())
     }
 }

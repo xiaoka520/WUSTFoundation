@@ -58,3 +58,48 @@ extension CompatibilitySamples {
         """
     }
 }
+
+extension CompatibilitySamples {
+    static func labelStudentCard(_ rows: inout [[String]]) {
+        rows[3][0] = "姓名"
+        rows[3][2] = "性别"
+        rows[4][0] = "出生日期"
+        rows[6][0] = "籍贯"
+        rows[7][2] = "民族"
+        rows[49][2] = "身份证编号"
+    }
+}
+
+extension CompatibilitySamples {
+    static let ordinaryBusinessPages = [
+        "<form action='/account/security'><input type='password'></form>",
+        "<title>系统维护公告</title><article>系统维护中，请勿登录</article>",
+        "<script>const message = '系统维护中'; let form = '<form id=loginForm>';</script><table><tr><td>维护中</td></tr></table>",
+        "<!-- <form id='pwdFromId'></form> --><p>网关验证使用说明</p>"
+    ]
+    static let delayedMaintenance = "<html><head><style>" + String(repeating: " ", count: 10_000)
+        + "</style></head><body><h1>系统维护中，请稍后重试</h1><form id='pwdFromId'></form></body></html>"
+}
+
+extension CompatibilitySamples {
+    // Only the outer response is successful. The caller still has to check its fields.
+    static let absentCardList = #"{"success":true}"#
+    static let wrongCardList = #"{"success":true,"resultData":{}}"#
+    static let noPickupHistory = #"{"success":false,"message":"没有查询到历史记录"}"#
+    static let malformedRejection = #"{"code":-1,"msg":{"detail":"private-fixture"}}"#
+    static let malformedErrorEnvelopes: [(String, WUSTErrorCode)] = [
+        (#"{"error":{}}"#, .missing),
+        (#"{"error":{"code":null}}"#, .null),
+        (#"{"error":{"code":false}}"#, .type),
+        (#"{"error":{"code":" "}}"#, .format)
+    ]
+    static let smsCooldowns: [(String, Int?, WUSTErrorCode?)] = [
+        (#"{"code":"success"}"#, nil, nil),
+        (#"{"code":"success","intervalTime":null}"#, nil, nil),
+        (#"{"code":"success","intervalTime":"0"}"#, 0, nil),
+        (#"{"code":"success","intervalTime":120}"#, 120, nil),
+        (#"{"code":"success","intervalTime":-1}"#, nil, .format),
+        (#"{"code":"success","intervalTime":"private-fixture"}"#, nil, .format),
+        (#"{"code":"success","intervalTime":true}"#, nil, .type)
+    ]
+}

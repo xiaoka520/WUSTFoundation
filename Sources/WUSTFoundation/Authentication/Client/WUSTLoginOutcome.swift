@@ -2,12 +2,15 @@ import Foundation
 
 /// Only a user-supplied code interrupts a successful sign-in.
 public enum WUSTLoginOutcome: Sendable {
+    /// 认证完成，仍需检查登录结果中的教务会话状态。
     case authenticated(WUSTLoginResult)
+    /// 登录等待用户输入验证码，继续操作时需传回关联的挑战。
     case codeRequired(WUSTCodeChallenge)
 }
 
 /// Bound to a pending login. Does not expose the server's user ID or service URL.
 public struct WUSTCodeChallenge: Sendable {
+    /// 当前流程可供选择的验证方式。
     public let methods: [AuthServerReAuthMethod]
     fileprivate let id: UUID
     fileprivate let diagnosticID: UUID

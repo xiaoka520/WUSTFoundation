@@ -6,6 +6,7 @@ public struct AuthServerCaptchaService: Sendable {
     private let baseURL: URL
     private let referer: URL
 
+    /// 指定认证服务根地址和验证请求的来源页。
     public init(baseURL: URL = URL(string: "https://auth.wust.edu.cn/authserver/")!, referer: URL? = nil) {
         self.baseURL = baseURL
         self.referer = referer ?? baseURL.appendingPathComponent("login")
@@ -24,6 +25,7 @@ public struct AuthServerCaptchaService: Sendable {
         _ = try await request(path: "login", using: session, diagnostics: diagnostics)
     }
 
+    /// 获取与当前会话绑定的滑块挑战。刷新后应丢弃旧挑战。
     public func fetchChallenge(using session: URLSession,
                                diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> SliderCaptcha {
         do { return try await fetchChallengeCore(using: session, diagnostics: diagnostics) }

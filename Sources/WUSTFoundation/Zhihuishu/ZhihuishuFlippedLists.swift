@@ -53,11 +53,10 @@ struct ZHSFlippedLists {
             expected = total
             let previous = seen.count
             for item in rows {
-                func number(_ key: String) -> Int? { ZHSListPage.string(item[key]).flatMap(Int.init) }
                 let row = ZHSListPage.Row(id: ZHSListPage.string(item["homeworkId"]), name: item["title"] as? String,
-                    course: ZHSListPage.string(item["courseId"]), recruit: nil, start: ZHSListPage.string(item["startTime"]),
-                    end: ZHSListPage.string(item["endTime"]), status: number("status"), duration: number("examDuration"),
-                    closed: number("isEndSubmit"), ended: number("examDateStatus"), late: number("isHomeworkDelay"))
+                    course: try ZHSListPage.optionalText(item["courseId"], failure: .courseMismatch), recruit: nil, start: try ZHSListPage.optionalText(item["startTime"], failure: .invalidDate),
+                    end: try ZHSListPage.optionalText(item["endTime"], failure: .invalidDate), status: try ZHSListPage.optionalInteger(item["status"]), duration: try ZHSListPage.optionalInteger(item["examDuration"]),
+                    closed: try ZHSListPage.optionalInteger(item["isEndSubmit"], flag: true), ended: try ZHSListPage.optionalInteger(item["examDateStatus"]), late: try ZHSListPage.optionalInteger(item["isHomeworkDelay"], flag: true))
                 guard let id = row.id, !id.isEmpty else { throw ZhihuishuListFailure.missingID }
                 if seen.insert(id).inserted, let task = try row.task(in: course, kind: kind) { tasks.append(task) }
             }

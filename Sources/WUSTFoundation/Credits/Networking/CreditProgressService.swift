@@ -1,8 +1,11 @@
 import Foundation
 
+/// 使用教务会话读取学分进度并按选项过滤分类。
 public struct CreditProgressService: Sendable {
+    /// 创建使用调用方教务会话的学分查询服务。
     public init() {}
 
+    /// 读取学分分类和课程明细。默认隐藏要求和已获学分均为零的分类。
     public func fetchCreditProgress(cookie: String, using session: URLSession,
                                     includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) async throws -> CreditProgress {
         do { return try await fetchCreditProgressCore(cookie: cookie, using: session, includeAllGeneralElectives: includeAllGeneralElectives, includeAllCourseCategories: includeAllCourseCategories) }

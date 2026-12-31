@@ -1,6 +1,7 @@
 #if canImport(SwiftUI) && canImport(WebKit)
 import SwiftUI
 import WebKit
+/// 处理 Apple 授权回调并返回学习平台会话的登录视图。
 @MainActor
 public struct WeLearnAppleLoginView {
     static let passkeyPresentation = #"""
@@ -31,10 +32,13 @@ public struct WeLearnAppleLoginView {
     })();
     """#
     private let completion: @MainActor (Result<WeLearnClient, Error>) -> Void
+    /// 通过完成回调接收 Apple 授权后的平台客户端或错误。
     public init(completion: @escaping @MainActor (Result<WeLearnClient, Error>) -> Void) {
         self.completion = completion
     }
+    /// 创建负责处理网页导航和完成回调的协调器。
     public func makeCoordinator() -> Coordinator { Coordinator(completion) }
+    /// 协调登录网页导航和回调生命周期。
     @MainActor
     public final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         private weak var popup: WKWebView?
@@ -93,6 +97,7 @@ public struct WeLearnAppleLoginView {
             return url.absoluteString == "about:blank" ||
                 (Self.isHTTPS(url) && Self.authorizationHosts.contains(url.host ?? ""))
         }
+        /// 为授权请求创建所需的网页弹窗。
         public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                             for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             guard completion != nil, !finishing, allowsPopup(from: webView, action: action) else { return nil }
@@ -108,6 +113,7 @@ public struct WeLearnAppleLoginView {
             webView.addSubview(child)
             return child
         }
+        /// 处理授权弹窗关闭事件，释放关联的网页视图。
         public func webViewDidClose(_ webView: WKWebView) {
             if webView === popup { closePopup() }
         }
@@ -119,6 +125,7 @@ public struct WeLearnAppleLoginView {
             child.stopLoading()
             child.removeFromSuperview()
         }
+        /// 判断本次登录页面的导航是否可以继续。
         public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             guard completion != nil, !finishing,
@@ -153,10 +160,12 @@ public struct WeLearnAppleLoginView {
                 finish(.failure(WUSTOperation.weLearnLogin.issue(.redirect, "navigation")))
             }
         }
+        /// 处理尚未完成页面加载时发生的导航错误。
         public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                             withError error: Error) {
             if !finishing && (error as? URLError)?.code != .cancelled { finish(.failure(error)) }
         }
+        /// 处理网页加载过程中发生的错误。
         public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             if !finishing && (error as? URLError)?.code != .cancelled { finish(.failure(error)) }
         }
@@ -164,14 +173,20 @@ public struct WeLearnAppleLoginView {
 }
 #if os(macOS)
 extension WeLearnAppleLoginView: NSViewRepresentable {
+    /// 为当前登录流程建立网页视图并连接导航代理。
     public func makeNSView(context: Context) -> WKWebView { context.coordinator.makeView() }
+    /// 在界面更新时保留已有网页及其登录进度。
     public func updateNSView(_ view: WKWebView, context: Context) {}
+    /// 在视图移除时清理网页登录流程。
     public static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) { coordinator.cancel(view) }
 }
 #else
 extension WeLearnAppleLoginView: UIViewRepresentable {
+    /// 为当前登录流程建立网页视图并连接导航代理。
     public func makeUIView(context: Context) -> WKWebView { context.coordinator.makeView() }
+    /// 在界面更新时保留已有网页及其登录进度。
     public func updateUIView(_ view: WKWebView, context: Context) {}
+    /// 在视图移除时清理网页登录流程。
     public static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { coordinator.cancel(view) }
 }
 #endif

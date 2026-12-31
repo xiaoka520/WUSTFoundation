@@ -1,24 +1,25 @@
 import Foundation
+/// 设备解锁请求返回的消息标识。
 public struct ShowerUnlockReceipt: Decodable, Sendable {
     let messageID: String
     private enum CodingKeys: String, CodingKey { case messageID = "msgId" }
+    /// 从解锁操作的响应中提取服务端消息编号。
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        if let id = try? container.decode(String.self, forKey: .messageID) {
-            messageID = id
-        } else {
-            messageID = String(try container.decode(Int64.self, forKey: .messageID))
-        }
+        messageID = try container.laundryID(forKey: .messageID)
         guard !messageID.isEmpty else { throw LaundryQueryError.responseFailure(.missingMessageID) }
     }
 }
+/// 控制淋浴和饮水设备并查询使用状态。
 public struct ShowerUnlockService: Sendable {
     private let api: LaundryAPI
+    /// 创建用于操作淋浴和饮水设备的服务。
     public init() { api = LaundryAPI(profile: .showerH5) }
     init(session: URLSession) { api = LaundryAPI(profile: .showerH5, session: session) }
+    /// 按设备规格标识请求淋浴解锁，响应不明确时应先查询状态。
     public func unlock(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
         do {
-            return try await LaundryMutations.shared.perform(.sku(skuID), for: credential) {
+            return try await DeviceMutations.shared.perform(.sku(skuID), for: credential) {
                 try await unlockCore(skuID: skuID, credential: credential)
             }
         }
@@ -28,9 +29,10 @@ public struct ShowerUnlockService: Sendable {
     func unlockCore(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
         try await unlock(skuID: skuID, path: "goods/shower/unlock", credential: credential)
     }
+    /// 按设备规格标识请求饮水设备解锁，避免重复发送指令。
     public func unlockDrinkingWater(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
         do {
-            return try await LaundryMutations.shared.perform(.sku(skuID), for: credential) {
+            return try await DeviceMutations.shared.perform(.sku(skuID), for: credential) {
                 try await unlockDrinkingWaterCore(skuID: skuID, credential: credential)
             }
         }
@@ -40,9 +42,10 @@ public struct ShowerUnlockService: Sendable {
     func unlockDrinkingWaterCore(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
         try await unlock(skuID: skuID, path: "goods/water/unlock", credential: credential)
     }
+    /// 按商品标识结束当前饮水操作，后续通过用量接口核对。
     public func endDrinkingWater(goodsID: String, credential: LaundryCredential) async throws -> Bool {
         do {
-            return try await LaundryMutations.shared.perform(.device(goodsID), for: credential) {
+            return try await DeviceMutations.shared.perform(.device(goodsID), for: credential) {
                 try await endDrinkingWaterCore(goodsID: goodsID, credential: credential)
             }
         }
@@ -52,9 +55,10 @@ public struct ShowerUnlockService: Sendable {
     func endDrinkingWaterCore(goodsID: String, credential: LaundryCredential) async throws -> Bool {
         try await endWater(goodsID: goodsID, path: "goods/endWater", credential: credential)
     }
+    /// 按商品标识结束本次淋浴，结算状态需另行查询。
     public func endShower(goodsID: String, credential: LaundryCredential) async throws -> Bool {
         do {
-            return try await LaundryMutations.shared.perform(.device(goodsID), for: credential) {
+            return try await DeviceMutations.shared.perform(.device(goodsID), for: credential) {
                 try await endShowerCore(goodsID: goodsID, credential: credential)
             }
         }
@@ -70,6 +74,7 @@ public struct ShowerUnlockService: Sendable {
         }
         return try await post(path, fields: ["goodsId": goodsID], credential: credential)
     }
+    /// 使用饮水设备的规格标识查询当前使用情况。
     public func drinkingWaterUsage(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
         do { return try await drinkingWaterUsageCore(skuID: skuID, credential: credential) }
         catch { throw WUSTOperation.deviceRead.outward(error) }
@@ -78,6 +83,7 @@ public struct ShowerUnlockService: Sendable {
     func drinkingWaterUsageCore(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
         try await waterUsage(skuID: skuID, credential: credential)
     }
+    /// 按设备规格标识读取使用状态和结算信息。
     public func waterUsage(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
         do { return try await waterUsageCore(skuID: skuID, credential: credential) }
         catch { throw WUSTOperation.deviceRead.outward(error) }
@@ -92,6 +98,7 @@ public struct ShowerUnlockService: Sendable {
         }
         return try await post(path, fields: ["skuId": skuID, "forbiddenPromotionTypes": ""], credential: credential)
     }
+    /// 使用同一消息回执等待结果，不重新发送解锁命令。
     public func waitForUnlock(_ receipt: ShowerUnlockReceipt, credential: LaundryCredential) async throws -> Bool {
         do { return try await waitForUnlockCore(receipt, credential: credential) }
         catch { throw WUSTOperation.deviceRead.outward(error) }
@@ -127,12 +134,18 @@ public struct ShowerUnlockService: Sendable {
         }
     }
 }
+/// 饮水设备返回的使用状态和结算标识。
 public struct DrinkingWaterUsage: Decodable, Sendable {
+    /// 服务返回的状态码。
     public let statusCode: Int
+    /// 本次操作是否已经结束。
     public let isEnded: Bool
+    /// 该记录当前是否生效。
     public let isActive: Bool
+    /// 服务生成的结算单号。
     public let settlementNumber: String?
     private enum CodingKeys: String, CodingKey { case status, amount, identify }
+    /// 读取使用状态和结算编号，供中断恢复后核对。
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let status = try container.laundryInteger(forKey: .status)

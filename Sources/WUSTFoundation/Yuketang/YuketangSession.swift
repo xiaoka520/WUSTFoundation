@@ -1,5 +1,6 @@
 import Foundation
 extension WUSTLoginClient {
+    /// 通过当前账号准备雨课堂会话，使用返回对象检查登录状态。
     public func prepareYuketangSession() async throws -> YuketangSession {
         do { return try await prepareYuketangSessionCore() }
         catch { throw WUSTOperation.yuketangLogin.outward(error) }
@@ -15,7 +16,9 @@ extension WUSTLoginClient {
         }
     }
 }
+/// 雨课堂登录回调、会话或账号校验失败。
 public enum YuketangError: LocalizedError, Sendable {
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .schoolLoginRequired: "学校统一认证需要登录。"
@@ -24,9 +27,18 @@ public enum YuketangError: LocalizedError, Sendable {
         case .accountMismatch: "雨课堂账号与当前学号不一致。"
         }
     }
-    case schoolLoginRequired, invalidCallback, platformLoginRequired, accountMismatch
+    /// 学校统一认证需要登录。
+    case schoolLoginRequired
+    /// 雨课堂登录跳转地址无效。
+    case invalidCallback
+    /// 雨课堂会话未建立。
+    case platformLoginRequired
+    /// 雨课堂账号与当前学号不一致。
+    case accountMismatch
 }
+/// 当前学生在雨课堂站点上的已建立会话。
 public actor YuketangSession {
+    /// 校园账号对应的学号，禁止写入日志。
     public nonisolated let studentID: String
     private let session = URLSession(configuration: .ephemeral)
     fileprivate init(studentID: String) { self.studentID = studentID }
@@ -71,6 +83,7 @@ public actor YuketangSession {
         try ParsingDiagnostics.inspectPage(landing.data)
         guard try await isLoggedIn() else { throw YuketangError.platformLoginRequired }
     }
+    /// 检查当前站点会话是否仍然可用，网络失败会抛出错误。
     public func isLoggedIn() async throws -> Bool {
         do { return try await isLoggedInCore() }
         catch { throw WUSTOperation.yuketangProfile.outward(error) }
@@ -86,20 +99,26 @@ public actor YuketangSession {
         struct Profile: Decodable {
             let success: Bool
             let login_status: Bool
-            struct User: Decodable { let user_number: String }
+            struct User: Decodable { let user_number: WireText }
             let data: User?
             enum CodingKeys: String, CodingKey { case success, login_status, data }
             init(from decoder: Decoder) throws {
                 let fields = try decoder.container(keyedBy: CodingKeys.self)
-                success = try fields.decode(Bool.self, forKey: .success)
-                login_status = try fields.decode(Bool.self, forKey: .login_status)
+                success = try fields.flag(forKey: .success)
+                login_status = try fields.flag(forKey: .login_status)
                 data = success && login_status ? try fields.decode(User.self, forKey: .data) : nil
             }
         }
-        let profile = try WUSTOperation.yuketangLogin.decode(Profile.self, from: data)
+        let profile = try WUSTOperation.yuketangProfile.decode(Profile.self, from: data)
         guard profile.login_status else { return false }
+        guard profile.success else { throw WUSTOperation.yuketangProfile.issue(.inconsistent, "success") }
         guard let user = profile.data else { throw WUSTOperation.yuketangProfile.issue(.missing, "data") }
-        guard user.user_number == studentID else { throw YuketangError.accountMismatch }
+        let number = user.user_number.value
+        guard !number.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw WUSTOperation.yuketangProfile.issue(.format, "data.user_number")
+        }
+        // Numeric wire IDs may match "123", never "00123".
+        guard number == studentID else { throw YuketangError.accountMismatch }
         return true
     }
 }

@@ -1,6 +1,8 @@
 import Foundation
 
+/// 对课表中教室名称进行转换的工具。
 public enum ClassroomConverter {
+    /// 将支持的教室代码转换为名称。无法识别时返回 nil，展示时可保留原代码。
     public static func name(fromCode code: String) -> String? {
         guard let parts = captures(#"([1-9][0-9]?)([1-9A-Za-z])([0-9]{3})(\([^()\r\n]+\)|（[^（）\r\n]+）)?"#, in: code),
               let building = Int(parts[0]) else { return nil }
@@ -8,6 +10,7 @@ public enum ClassroomConverter {
         return "教\(chineseNumber(building))楼\(zone)区\(parts[2])\(parts[3])"
     }
 
+    /// 从已知格式的教室名称取得代码。无法确认格式时返回 nil。
     public static func code(fromName name: String) -> String? {
         guard let parts = captures(#"教([0-9一二三四五六七八九十]+)楼([1-9一二三四五六七八九A-Za-z])区([0-9]{3})(\([^()\r\n]+\)|（[^（）\r\n]+）)?"#, in: name),
               let building = number(parts[0]), (1...99).contains(building) else { return nil }

@@ -52,21 +52,88 @@ extension KeyedDecodingContainer {
     }
 
     func optionalFlag(forKey key: Key) throws -> Bool? {
-        guard contains(key), try !decodeNil(forKey: key) else { return nil }
-        if let value = try? decode(Bool.self, forKey: key) { return value }
-        if let text = try? decode(String.self, forKey: key) {
-            switch text.lowercased() {
+        try decodeIfPresent(FlexibleFlag.self, forKey: key)?.value
+    }
+
+    func flag(forKey key: Key) throws -> Bool {
+        try decode(FlexibleFlag.self, forKey: key).value
+    }
+}
+
+/// Accept exactly the same boolean wire forms in manually parsed objects and Codable fields.
+struct FlexibleFlag: Decodable {
+    let value: Bool
+
+    init(from decoder: Decoder) throws {
+        let field = try decoder.singleValueContainer()
+        if let boolean = try? field.decode(Bool.self) {
+            value = boolean
+            return
+        }
+        let flag: Bool?
+        if let text = try? field.decode(String.self) {
+            flag = JSONScalar.flag(text)
+        } else {
+            flag = JSONScalar.flag(try field.decode(Int.self))
+        }
+        guard let flag else {
+            throw DecodingError.dataCorruptedError(in: field, debugDescription: "Invalid boolean")
+        }
+        value = flag
+    }
+}
+
+/// An integral wire value or string. Preserve text such as identifiers with leading zeros.
+struct WireText: Decodable {
+    let value: String
+    init(from decoder: Decoder) throws {
+        let field = try decoder.singleValueContainer()
+        if let string = try? field.decode(String.self) { value = string }
+        else { value = try String(field.decode(UInt64.self)) }
+    }
+}
+
+extension KeyedDecodingContainer {
+    func optionalWireText(forKey key: Key) throws -> String? {
+        try decodeIfPresent(WireText.self, forKey: key)?.value
+    }
+}
+
+extension JSONScalar {
+    static func flag(_ value: Any?) -> Bool? {
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
+        if let text = value as? String {
+            switch text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
             case "true", "1": return true
             case "false", "0": return false
-            default: break
-            }
-        } else {
-            switch try decode(Int.self, forKey: key) {
-            case 0: return false
-            case 1: return true
-            default: break
+            default: return nil
             }
         }
-        throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Invalid boolean")
+        switch integer(value) {
+        case 1: return true
+        case 0: return false
+        default: return nil
+        }
+    }
+
+    /// Local times have no zone in the response. Never use the caller's current calendar or time zone.
+    static func campusDate(_ text: String) -> Date? {
+        if let date = timestamp(text) { return date }
+        guard text.utf8.count == 19 else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.isLenient = false
+        guard let date = formatter.date(from: text), formatter.string(from: date) == text else { return nil }
+        return date
+    }
+
+    /// Older task lists can include historical Unix milliseconds with fewer than ten digits.
+    static func taskDate(_ text: String) -> Date? {
+        if let date = campusDate(text) { return date }
+        guard text.utf8.count < 13, text.utf8.allSatisfy({ (48...57).contains($0) }),
+              let milliseconds = Int64(text), milliseconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(milliseconds) / 1000)
     }
 }

@@ -1,34 +1,47 @@
 import Foundation
 
+/// 图书馆借阅、预约和费用统计，保留原始字段。
 public struct LibraryStatistics: Codable, Hashable, Sendable {
+    /// 保留原字段名的业务数据。
     public let fields: [String: LibraryJSONValue]
 
+    /// 按原始字段名读取统计值，字段不存在时返回空值。
     public subscript(_ key: String) -> LibraryJSONValue? { fields[key] }
 
+    /// 读取指定统计字段的整数值。字段缺失或无法精确表示为整数时返回 nil。
     public func integer(for key: String) -> Int? {
         fields[key]?.integerValue
     }
 
+    /// 当前借阅总数。
     public var loanCount: Int? { integer(for: "loanCount") }
+    /// 即将到期的借阅记录数。
     public var expireCount: Int? { integer(for: "expireCount") }
+    /// 读者预约记录数。
     public var requestCount: Int? { integer(for: "requestCount") }
+    /// 读者的书单总数。
     public var booklistCount: Int? { integer(for: "booklistCount") }
 
+    /// 统计接口返回的欠费金额。未提供金额时为 nil，零表示明确无欠费。
     public var fineSum: Decimal? {
         switch fields["fineSum"] {
         case .integer(let value)?: return Decimal(value)
-        case .number(let value)?: return Decimal(string: String(value), locale: Locale(identifier: "en_US_POSIX"))
-        case .string(let value)?: return Decimal(string: value, locale: Locale(identifier: "en_US_POSIX"))
+        case .number(let value)?: return JSONScalar.decimal(String(value))
+        case .string(let value)?: return JSONScalar.decimal(value)
         default: return nil
         }
     }
 }
 
+/// 图书馆记录的字段名与原始 JSON 值。
 public typealias LibraryRecord = [String: LibraryJSONValue]
 
+/// 原始书单记录，带可选的书单标识。
 public struct LibraryBooklist: Codable, Hashable, Sendable {
+    /// 保留原字段名的业务数据。
     public let fields: LibraryRecord
 
+    /// 当前资源在所属业务范围内的标识。
     public var id: String? {
         switch fields["_id"] {
         case .string(let value)?: return value
@@ -37,20 +50,32 @@ public struct LibraryBooklist: Codable, Hashable, Sendable {
         }
     }
 
+    /// 供界面展示的名称。
     public var name: String? { fields["booklistName"]?.stringValue }
+    /// 书单封面链接。
     public var coverURL: String? { fields["coverUrl"]?.stringValue }
+    /// 书单说明原文。
     public var description: String? { fields["description"]?.stringValue }
+    /// 书单被访问的次数。
     public var clickCount: Int? { fields["_clickCount"]?.integerValue }
+    /// 书单中的记录数。
     public var recordCount: Int? { fields["recordCount"]?.integerValue }
 }
 
+/// 图书馆分页结果，页码从一开始。
 public struct LibraryPage<Item: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
+    /// 当前页码，首页为 1。
     public let currentPage: Int
+    /// 单页请求的最大记录数。
     public let pageSize: Int
+    /// 服务返回的总页数。
     public let totalPages: Int
+    /// 所有页面的记录总数。
     public let totalItems: Int
+    /// 当前页按服务顺序返回的记录。
     public let items: [Item]
 
+    /// 使用服务端分页元数据和本页记录构造结果，页码从一开始。
     public init(currentPage: Int, pageSize: Int, totalPages: Int, totalItems: Int, items: [Item]) {
         self.currentPage = currentPage
         self.pageSize = pageSize
@@ -111,11 +136,16 @@ struct LibraryPageParser: Sendable {
     }
 }
 
+/// 图书馆借阅统计及当前借阅、即将到期的首屏数据。
 public struct LibraryDashboard: Sendable {
+    /// 本次查询关联的统计信息。
     public let statistics: LibraryStatistics
+    /// 当前借阅记录页。
     public let currentLoans: LibraryPage<LibraryLoan>
+    /// 即将到期的借阅记录页。
     public let overdueSoon: LibraryPage<LibraryLoan>
 
+    /// 将同一账号的统计数据、当前借阅及即将到期记录组成概览。
     public init(
         statistics: LibraryStatistics,
         currentLoans: LibraryPage<LibraryLoan>,

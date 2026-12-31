@@ -8,12 +8,17 @@ import AppKit
 #else
 import UIKit
 #endif
+/// 本次验证产生的票据和随机串，应仅用于当前登录。
 public struct PTACaptchaResult: Sendable {
+    /// 当前验证流程的票据，禁止写入日志。
     public let ticket: String
+    /// 与验证票据配对的随机字符串。
     public let randStr: String
 }
+/// 为 PTA 登录获取验证结果的组件。
 @MainActor
 public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
+    /// 本次处理产生的诊断信息。
     public private(set) var diagnostic = "idle"
     private var view: WKWebView?
     #if os(macOS)
@@ -25,7 +30,9 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
     private var timeout: Task<Void, Never>?
     private var matching: Task<Void, Never>?
     private var nonce = ""
+    /// 创建本次 PTA 登录使用的验证组件。
     public override init() { super.init() }
+    /// 获取供当前 PTA 登录使用的验证结果。
     public func solve() async throws -> PTACaptchaResult {
         do { return try await solveCore() }
         catch { throw WUSTOperation.ptaLogin.outward(error) }
@@ -75,6 +82,7 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
             }
         } onCancel: { Task { @MainActor [weak self] in self?.finish(.failure(CancellationError())) } }
     }
+    /// 接收验证页面发送的结果，并交给当前验证流程处理。
     public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let browser = view, message.webView === browser,
               let body = message.body as? [String: Any], body["nonce"] as? String == nonce else { return }

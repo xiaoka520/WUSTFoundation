@@ -1,16 +1,28 @@
 import Foundation
+/// 一门课程中的未完成任务及其可选截止时间。
 public struct WeLearnPendingTask: Sendable, Identifiable, Equatable {
+    /// 课程在所属服务内的标识。
     public let courseID: String
+    /// 课程名称。
     public let courseName: String
+    /// 课程中的任务标识。
     public let taskID: String
+    /// 条目的展示标题。
     public let title: String
+    /// 当前记录所属的业务类型。
     public let kind: String
     /// 上海时区的截止时间。仅在接口未提供截止时间时为空。
     public let deadline: Date?
+    /// 当前资源在所属业务范围内的标识。
     public var id: String { "\(courseID):\(taskID)" }
 }
+/// 待办查询被拒、列表不完整或任务字段异常。
 public enum WeLearnTaskError: LocalizedError, Sendable, Equatable {
-    case rejected(Int), incompleteList
+    /// 请求未被接受，关联值为服务返回的业务状态码。
+    case rejected(Int)
+    /// WE Learn 任务列表不完整，请稍后刷新。
+    case incompleteList
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .rejected(let code): "WE Learn 未接受任务查询（\(code)）。"
@@ -72,13 +84,24 @@ extension WeLearnPendingTask {
         let data = try await read(index, from: home, using: session)
         let courses = try WUSTOperation.weLearnTasks.required(json(data), "clist", as: [Row].self)
         var active: [(Int, String)] = []
-        var seen = Set<Int>()
+        var seen: [Int: String] = [:]
+        let op = WUSTOperation.weLearnTasks
         for course in courses {
-            guard let count = int(course["taskcount"]), count >= 0 else { throw WUSTOperation.weLearnTasks.issue(.inconsistent, "taskcount") }
+            guard let count = int(course["taskcount"]) else {
+                throw op.badField(course["taskcount"], "clist.taskcount", expected: String.self)
+            }
+            guard count >= 0 else { throw op.issue(.inconsistent, "clist.taskcount") }
             guard count > 0 else { continue }
-            guard let cid = int(course["cid"]), cid > 0,
-                  let name = course["name"] as? String, !name.isEmpty else { throw WUSTOperation.weLearnTasks.issue(.format, "course") }
-            guard seen.insert(cid).inserted else { continue }
+            guard let cid = int(course["cid"]) else { throw op.badField(course["cid"], "clist.cid", expected: String.self) }
+            guard cid > 0 else { throw op.issue(.inconsistent, "clist.cid") }
+            guard let name = course["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw op.badField(course["name"], "clist.name", expected: String.self)
+            }
+            if let prior = seen[cid] {
+                guard name == prior else { throw op.issue(.inconsistent, "clist.cid") }
+                continue
+            }
+            seen[cid] = name
             active.append((cid, name))
         }
         var pending: [String: Self] = [:]
@@ -128,7 +151,9 @@ extension WeLearnPendingTask {
             guard previous.insert(response).inserted else { throw WeLearnTaskError.incompleteList }
             for row in rows {
                 guard let status = row["Status"] as? String else { throw WUSTOperation.weLearnTasks.badField(row["Status"], "list.Status", expected: String.self) }
-                guard status.trimmingCharacters(in: .whitespacesAndNewlines) == "未完成" else { continue }
+                let trimmedStatus = status.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedStatus.isEmpty else { throw WUSTOperation.weLearnTasks.issue(.format, "list.Status") }
+                guard trimmedStatus == "未完成" else { continue }
                 tasks.append(try parse(row, cid: cid, name: name))
             }
             offset += rows.count
@@ -149,9 +174,15 @@ extension WeLearnPendingTask {
             guard explicitID == nil || explicitID == id else { throw WUSTOperation.weLearnTasks.issue(.inconsistent, "list.TaskID") }
             explicitID = id
         }
-        guard let tid = explicitID ?? actionID, tid > 0,
-              let title = row["TaskName"] as? String, !title.isEmpty,
-              let kind = row["TaskTypeName"] as? String else { throw WUSTOperation.weLearnTasks.issue(.format, "task") }
+        let op = WUSTOperation.weLearnTasks
+        guard let tid = explicitID ?? actionID else { throw op.issue(.missing, "list.TaskID") }
+        guard tid > 0 else { throw op.issue(.inconsistent, "list.TaskID") }
+        guard let title = row["TaskName"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw op.badField(row["TaskName"], "list.TaskName", expected: String.self)
+        }
+        guard let kind = row["TaskTypeName"] as? String else {
+            throw op.badField(row["TaskTypeName"], "list.TaskTypeName", expected: String.self)
+        }
         let deadline = try deadlineDate(row["EndDateStr"])
         return Self(courseID: String(cid), courseName: name, taskID: String(tid),
                     title: title, kind: kind, deadline: deadline)

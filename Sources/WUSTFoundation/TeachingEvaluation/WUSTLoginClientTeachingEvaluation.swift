@@ -1,6 +1,7 @@
 import Foundation
 
 extension WUSTLoginClient {
+    /// 读取评教批次。仅明确的空数据标记表示暂无批次，无法确认完整性时抛出错误。
     public func fetchTeachingEvaluationBatches() async throws -> [TeachingEvaluationBatch] {
         do { return try await fetchTeachingEvaluationBatchesCore() }
         catch { throw WUSTOperation.evaluation.outward(error) }
@@ -12,6 +13,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 列出指定批次的课程。已评分和已提交是两个独立状态。
     public func fetchTeachingEvaluationCourses(in batch: TeachingEvaluationBatch) async throws -> [TeachingEvaluationCourse] {
         do { return try await fetchTeachingEvaluationCoursesCore(in: batch) }
         catch { throw WUSTOperation.evaluation.outward(error) }
@@ -24,6 +26,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 读取当前会话中的评教表。会话更换后需重新读取课程列表。
     public func fetchTeachingEvaluationForm(for course: TeachingEvaluationCourse) async throws -> TeachingEvaluationForm {
         do { return try await fetchTeachingEvaluationFormCore(for: course) }
         catch { throw WUSTOperation.evaluation.outward(error) }
@@ -36,6 +39,7 @@ extension WUSTLoginClient {
         }
     }
 
+    /// 保存草稿。评分以题目标识符为键，最多两位小数。回执不明确时先重新查询。
     public func saveTeachingEvaluationDraft(_ form: TeachingEvaluationForm, scores: [String: Decimal],
                                              comment: String) async throws {
         do { return try await saveTeachingEvaluationDraftCore(form, scores: scores, comment: comment) }
@@ -81,16 +85,21 @@ extension WUSTLoginClient {
                 request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
                 request.setValue("https://bkjx.wust.edu.cn", forHTTPHeaderField: "Origin")
             }
-            let (data, response) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: session)
-            guard let http = response as? HTTPURLResponse, let final = http.url else { throw TeachingEvaluationError.invalidPage }
-            if http.statusCode == 401 || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(final.host ?? "")
-                || AuthServerNavigation.redirectsToAuthentication(data: data, url: final) {
+            let response = try await HTTPTransport().send(request, using: session,
+                replay: body == nil ? .readOnly : .never, redirect: body == nil ? .follow : .reject)
+            let http = response.http, final = response.url, data = response.data
+            if body != nil, (300..<400).contains(http.statusCode) { throw TeachingEvaluationError.writeUnconfirmed }
+            if try response.landedOnSchoolLogin() || http.statusCode == 401 {
                 throw TeachingEvaluationError.authenticationRequired
             }
             guard http.statusCode == 200 else { throw TeachingEvaluationError.httpStatus(http.statusCode) }
-            guard final.scheme == url.scheme, final.host == url.host, final.port == url.port, final.path == url.path,
-                  let html = String(data: data, encoding: .utf8) else { throw TeachingEvaluationError.invalidPage }
-            return try parse(html, session)
+            guard final.scheme == url.scheme, final.host == url.host, final.port == url.port, final.path == url.path else { throw TeachingEvaluationError.invalidPage }
+            let text = try body == nil ? response.businessHTMLText() : response.htmlText()
+            if let target = AuthServerNavigation.teachingAuthenticationTarget(data: data, url: final) {
+                if target.requiresUserVerification { throw WUSTFailureReason.gateway }
+                throw TeachingEvaluationError.authenticationRequired
+            }
+            return try parse(text, session)
         }
     }
 }

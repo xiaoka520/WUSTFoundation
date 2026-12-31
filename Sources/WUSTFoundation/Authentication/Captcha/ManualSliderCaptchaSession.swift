@@ -1,13 +1,21 @@
 import Foundation
 
+/// 人工滑块验证的并发、过期和校验错误。
 public enum ManualSliderCaptchaError: Error, Sendable, Equatable, LocalizedError {
+    /// 滑块验证正在进行中。
     case operationInProgress
+    /// 请先完成滑块验证。
     case verificationRequired
+    /// 滑块验证已过期，请刷新后重试。
     case expired
+    /// 滑动操作无效，请重新拖动滑块。
     case invalidGesture
+    /// 滑块验证图片无效。
     case invalidImage
+    /// 无法加载滑块验证组件。
     case webComponentUnavailable
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .operationInProgress: "滑块验证正在进行中。"
@@ -22,6 +30,7 @@ public enum ManualSliderCaptchaError: Error, Sendable, Equatable, LocalizedError
 
 /// Password-login session bound to a user-operated official web CAPTCHA.
 public actor ManualSliderCaptchaSession: Identifiable {
+    /// 当前资源在所属业务范围内的标识。
     public nonisolated let id = UUID()
     private let transport: URLSession
     private nonisolated let lifetime: ManualCaptchaLifetime

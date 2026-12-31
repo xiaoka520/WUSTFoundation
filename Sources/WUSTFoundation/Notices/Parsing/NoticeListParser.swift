@@ -1,9 +1,12 @@
 import Foundation
 import SwiftSoup
 
+/// 从栏目页解析通知摘要和可信分页链接。
 public struct NoticeListParser: Sendable {
+    /// 创建用于识别通知条目和栏目分页链接的解析器。
     public init() {}
 
+    /// 在指定栏目中解析通知列表与翻页链接。无法确认翻页目标时不会猜测地址。
     public func parse(
         from html: String,
         source: NoticeSource,

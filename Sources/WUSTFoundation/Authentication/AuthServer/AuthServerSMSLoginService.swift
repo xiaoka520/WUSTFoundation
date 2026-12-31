@@ -1,23 +1,32 @@
 import Foundation
 import SwiftSoup
 
+/// 短信登录的临时会话，后续提交验证码时应沿用该上下文。
 public struct AuthServerSMSLoginContext: Sendable, CustomStringConvertible {
+    /// 允许重新发送验证码前需等待的秒数。
     public let resendAfterSeconds: Int?
     let loginURL: URL
     let service: URL
     let fields: [String: String]
 
+    /// 仅展示类型或脱敏摘要，不输出凭证内容。
     public var description: String { "AuthServerSMSLoginContext" }
 }
 
+/// 短信验证后的登录状态，需检查是否已建立会话。
 public enum AuthServerSMSLoginResult: Sendable {
+    /// 本次登录已通过。
     case authenticated
+    /// 短信登录尚未完成，关联值提供继续验证所需的上下文。
     case loginNotCompleted(AuthServerSMSLoginContext)
 }
 
+/// 使用学校短信验证码建立登录会话。
 public struct AuthServerSMSLoginService: Sendable {
+    /// 创建用于发码和完成学校短信登录的服务。
     public init() {}
 
+    /// 在同一登录会话中申请短信验证码。保留当前会话供登录时校验。
     public func sendCode(
         account: String,
         service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
@@ -61,13 +70,14 @@ public struct AuthServerSMSLoginService: Sendable {
         )
         let sentHTTP = try AuthServerLoginService.http(sentResponse)
         guard sentHTTP.url == sms.url else { throw WUSTOperation.sendCode.issue(.redirect, "smsURL") }
-        let result = try JSONDecoder().decode(CodeResponse.self, from: sentData)
+        let result = try WUSTOperation.sendCode.decode(CodeResponse.self, from: sentData)
         guard result.code == "success" else { throw AuthServerLoginError.smsCodeRejected(result.code) }
         try Task.checkCancellation()
         return AuthServerSMSLoginContext(resendAfterSeconds: result.intervalTime,
                                          loginURL: loginURL, service: service, fields: fields)
     }
 
+    /// 使用当前短信登录流程收到的验证码完成登录。验证码不能跨会话复用。
     public func login(
         code: String, context: AuthServerSMSLoginContext, using session: URLSession,
         sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil
@@ -156,17 +166,23 @@ public struct AuthServerSMSLoginService: Sendable {
         return request
     }
 
-    private struct CodeResponse: Decodable {
+    struct CodeResponse: Decodable {
         let code: String
         let intervalTime: Int?
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             code = try container.decode(String.self, forKey: .code)
-            if let number = try? container.decode(Int.self, forKey: .intervalTime) {
-                intervalTime = number >= 0 ? number : nil
-            } else {
-                intervalTime = (try? container.decode(String.self, forKey: .intervalTime)).flatMap(Int.init).flatMap { $0 >= 0 ? $0 : nil }
+            // An invalid cooldown must not turn an already sent SMS into a failed send.
+            do {
+                let seconds = try container.optionalInteger(forKey: .intervalTime)
+                if let seconds, seconds < 0 {
+                    throw DecodingError.dataCorruptedError(forKey: .intervalTime, in: container, debugDescription: "Negative cooldown")
+                }
+                intervalTime = seconds
+            } catch {
+                ParsingDiagnostics.recordFallback(error)
+                intervalTime = nil
             }
         }
 

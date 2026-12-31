@@ -8,14 +8,28 @@ struct LibraryPageLoader: Sendable {
         do {
             response = try await HTTPTransport().send(request, using: session, replay: .readOnly,
                                                       redirect: followsRedirects ? .follow : .reject)
-        } catch is HTTPError { throw WUSTOperation.libraryPage.issue(.unexpectedContent, "http") }
+        } catch HTTPError.responseTooLarge {
+            throw WUSTOperation.libraryPage.issue(.tooLarge, "response")
+        } catch HTTPError.unexpectedRedirect {
+            throw LibraryError.unexpectedRedirect
+        }
+        return try validatedData(response, for: request, followsRedirects: followsRedirects)
+    }
+
+    func validatedData(_ response: HTTPResponse, for request: URLRequest, followsRedirects: Bool = false) throws -> Data {
         guard let requestedURL = request.url else { throw WUSTOperation.libraryPage.issue(.missing, "requestURL") }
         let httpResponse = response.http
         let finalURL = response.url
         let data = response.data
-        if httpResponse.statusCode == 401 ||
-            (!followsRedirects && (300..<400).contains(httpResponse.statusCode)) ||
-            finalURL.host == "auth.wust.edu.cn" {
+        if !followsRedirects, (300..<400).contains(httpResponse.statusCode) {
+            guard let location = httpResponse.value(forHTTPHeaderField: "Location"),
+                  let destination = URL(string: location, relativeTo: requestedURL)?.absoluteURL,
+                  let target = AuthServerNavigation.target(for: destination) else { throw LibraryError.unexpectedRedirect }
+            if target.requiresGatewayVerification { throw WUSTOperation.libraryPage.issue(.gateway, "redirect") }
+            guard target.requiresLogin else { throw LibraryError.unexpectedRedirect }
+            throw LibraryError.authenticationRequired
+        }
+        if try response.landedOnSchoolLogin() || httpResponse.statusCode == 401 {
             throw LibraryError.authenticationRequired
         }
         guard httpResponse.statusCode == 200 else {
@@ -26,7 +40,11 @@ struct LibraryPageLoader: Sendable {
               (finalURL.port ?? 443) == (requestedURL.port ?? 443) else {
             throw LibraryError.unexpectedRedirect
         }
-        if httpResponse.mimeType == "text/html" { throw LibraryError.authenticationRequired }
-        return data
+        // Some successful JSON responses are labelled text/html by the portal.
+        let payload = data.starts(with: [0xef, 0xbb, 0xbf]) ? Data(data.dropFirst(3)) : data
+        do { try ParsingDiagnostics.validate(payload, expecting: .json) }
+        catch WUSTFailureReason.loginPage { throw LibraryError.authenticationRequired }
+        catch let reason as WUSTFailureReason { throw WUSTOperation.libraryPage.issue(reason, "response") }
+        return payload
     }
 }

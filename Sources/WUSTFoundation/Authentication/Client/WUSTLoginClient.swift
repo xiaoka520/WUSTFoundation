@@ -1,5 +1,6 @@
 import Foundation
 
+/// 按账号管理学校登录、子系统会话和教务查询。同一账号的调用方应复用一个实例。
 public actor WUSTLoginClient {
     let sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)?
     /// Save per account/device and pass back on the next client to reuse its school fingerprint.
@@ -10,6 +11,7 @@ public actor WUSTLoginClient {
     public nonisolated func belongs(to account: String) -> Bool { username == account }
     let otp: OTPManager
     let automaticOTPSleep: @Sendable (TimeInterval) async throws -> Void
+    /// 动态口令绑定的服务主机。
     public static let otpHost = "auth.wust.edu.cn"
     private(set) var ipv4Tunnel: IPv4Tunnel?
     private let directConfiguration: URLSessionConfiguration
@@ -103,6 +105,7 @@ public actor WUSTLoginClient {
         return true
     }
 
+    /// 退出当前账号并使进行中的旧会话操作失效。切换账号前应等待退出完成。
     public func logout() async throws {
         do { return try await logoutCore() }
         catch { throw WUSTOperation.login.outward(error) }

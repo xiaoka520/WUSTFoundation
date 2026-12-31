@@ -1,9 +1,14 @@
 import Foundation
 
+/// 包含跨行、跨列单元格的培养方案表格。
 public struct TrainingPlanTable: Codable, Hashable, Sendable {
+    /// 内容的说明文字。
     public let caption: String?
+    /// 表格展开后的行数。
     public let rowCount: Int
+    /// 表格展开后的列数。
     public let columnCount: Int
+    /// 当前行中的单元格。
     public let cells: [TrainingPlanCell]
 
     /// Row-major owner grid: `ownerGrid[row * columnCount + column]` is the index in `cells` of the
@@ -19,6 +24,7 @@ public struct TrainingPlanTable: Codable, Hashable, Sendable {
     /// original linear lookup rather than risking an oversized allocation.
     private static let maximumIndexedArea = 1_048_576
 
+    /// 使用表题、表格尺寸和带跨度的单元格还原表格。
     public init(caption: String?, rowCount: Int, columnCount: Int, cells: [TrainingPlanCell]) {
         self.caption = caption
         self.rowCount = rowCount
@@ -49,6 +55,7 @@ public struct TrainingPlanTable: Codable, Hashable, Sendable {
             && lhs.columnCount == rhs.columnCount && lhs.cells == rhs.cells
     }
 
+    /// 按表格的尺寸、内容及其他参与相等性比较的字段计算哈希值。
     public func hash(into hasher: inout Hasher) {
         hasher.combine(caption)
         hasher.combine(rowCount)
@@ -56,6 +63,7 @@ public struct TrainingPlanTable: Codable, Hashable, Sendable {
         hasher.combine(cells)
     }
 
+    /// 按从零开始的行列下标查找单元格。跨行或跨列时返回覆盖该位置的原单元格。
     public func cell(atRow row: Int, column: Int) -> TrainingPlanCell? {
         guard row >= 0, row < rowCount, column >= 0, column < columnCount else { return nil }
         guard let ownerGrid else { return linearCell(atRow: row, column: column) }
@@ -77,6 +85,7 @@ public struct TrainingPlanTable: Codable, Hashable, Sendable {
         }
     }
 
+    /// 提取后的纯文本。
     public var text: String {
         var lines: [String] = []
         if let caption, !caption.isEmpty { lines.append(caption) }
@@ -128,14 +137,22 @@ public struct TrainingPlanTable: Codable, Hashable, Sendable {
     }
 }
 
+/// 培养方案单元格的起始位置、跨度和内容。
 public struct TrainingPlanCell: Codable, Hashable, Sendable {
+    /// 所在行的位置。
     public let row: Int
+    /// 所在列的位置。
     public let column: Int
+    /// 单元格占用的行数。
     public let rowSpan: Int
+    /// 该单元格占用的列数。
     public let columnSpan: Int
+    /// 单元格是否为表头。
     public let isHeader: Bool
+    /// 按原文顺序排列的内容块。
     public let blocks: [TrainingPlanBlock]
 
+    /// 指定单元格起始行列、跨度、表头标记和内部内容。
     public init(
         row: Int,
         column: Int,
@@ -152,6 +169,7 @@ public struct TrainingPlanCell: Codable, Hashable, Sendable {
         self.blocks = blocks
     }
 
+    /// 提取后的纯文本。
     public var text: String {
         blocks.map(\.text).joined(separator: "\n\n")
     }

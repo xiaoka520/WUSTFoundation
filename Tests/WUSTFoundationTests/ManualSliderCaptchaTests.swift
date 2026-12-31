@@ -217,6 +217,7 @@ private final class ManualProtocol: URLProtocol, @unchecked Sendable {
         case "xsxx":
             var rows = Array(repeating: ["", "姓名示例", "", "性别示例"], count: 50)
             rows[2] = ["院系：示例院系", "专业：示例专业", "", "班级：示例班级", "学号：synthetic-account"]
+            CompatibilitySamples.labelStudentCard(&rows)
             let table = "<table id='xjkpTable'><tbody>" + rows.map { "<tr>" + $0.map { "<td>" + $0 + "</td>" }.joined() + "</tr>" }.joined() + "</tbody></table>"
             data = Data(table.utf8)
         default: return nil

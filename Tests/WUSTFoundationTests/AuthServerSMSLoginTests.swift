@@ -179,3 +179,19 @@ private final class SMSProtocol: URLProtocol, @unchecked Sendable {
         return Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
     }
 }
+
+@Test func optionalCooldownReportsMalformedInputWithoutResending() throws {
+    for (json, seconds, code) in CompatibilitySamples.smsCooldowns {
+        let events = TestLocked<[WUSTDiagnosticEvent]>([])
+        let trace = ParsingDiagnostics.Trace(operation: .sendCode, id: UUID(), retry: 0) { event in
+            events.withLock { $0.append(event) }
+        }
+        let result = try ParsingDiagnostics.$trace.withValue(trace) {
+            try WUSTOperation.sendCode.decode(AuthServerSMSLoginService.CodeResponse.self, from: Data(json.utf8))
+        }
+        #expect(result.code == "success" && result.intervalTime == seconds)
+        let recorded = events.withLock { $0 }
+        #expect(recorded.compactMap { $0.failure?.code } == [code].compactMap { $0 })
+        #expect(!String(reflecting: recorded).contains("private-fixture"))
+    }
+}

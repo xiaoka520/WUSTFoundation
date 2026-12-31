@@ -5,6 +5,7 @@ import AppKit
 #else
 import UIKit
 #endif
+/// 支持从已有快照恢复希冀会话的原生登录界面。
 @MainActor
 public struct EducgNativeLoginView: View {
     @State private var account: String
@@ -19,15 +20,18 @@ public struct EducgNativeLoginView: View {
     @State private var message = ""
     @State private var operation: Task<Void, Never>?
     private let onSignedIn: @MainActor (EducgClient) -> Void
+    /// 登录完成后通过回调交付希冀客户端。
     public init(onSignedIn: @escaping @MainActor (EducgClient) -> Void) {
         self.init(snapshot: nil, onSignedIn: onSignedIn)
     }
+    /// 优先恢复给定快照，登录成功后将客户端交给回调。
     public init(snapshot: EducgSessionSnapshot?, onSignedIn: @escaping @MainActor (EducgClient) -> Void) {
         self.snapshot = snapshot
         _account = State(initialValue: snapshot?.account ?? "")
         _restoring = State(initialValue: snapshot != nil)
         self.onSignedIn = onSignedIn
     }
+    /// 当前验证步骤对应的界面。
     public var body: some View {
         if restoring, let snapshot {
             VStack(spacing: 16) {

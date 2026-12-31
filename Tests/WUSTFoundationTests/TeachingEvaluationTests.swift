@@ -54,7 +54,7 @@ struct TeachingEvaluationTests {
         #expect(throws: TeachingEvaluationError.invalidPage) { try course(submitted: "未知") }
     }
 
-    private func questionnaire() throws -> TeachingEvaluationForm {
+    private func questionnaire(maximum: String = "16", value: String = "12") throws -> TeachingEvaluationForm {
         let fields = query.split(separator: "&").map { pair in
             let parts = pair.split(separator: "=")
             return "<input type=hidden name='\(parts[0])' value='\(parts[1])'>"
@@ -63,12 +63,19 @@ struct TeachingEvaluationTests {
         <form id=Form1 action="/jsxsd/xspj/xspj_save.do">
         \(fields)<input type=hidden name=issubmit value=0>
         <table id=table1>
-        <tr><td>内容<input type=hidden name=pj06xh value=A></td><td>16</td><td><input type=text name=sjfz_A value=12></td></tr>
+        <tr><td>内容<input type=hidden name=pj06xh value=A></td><td>\(maximum)</td><td><input type=text name=sjfz_A value='\(value)'></td></tr>
         <tr><td>方法<input type=hidden name=pj06xh value=B></td><td>12</td><td><input type=text name=sjfz_B></td></tr>
         <tr><td><input type=hidden name=pj03id value=C>意见</td><td><textarea name=jynr>原文</textarea></td></tr>
         </table><input id=bc type=button><input id=tj type=button></form>
         """
         return try EvaluationPage.form(html, course: course())
+    }
+
+    @Test func rejectsPartialScoresAndOverLimitDrafts() throws {
+        #expect(throws: TeachingEvaluationError.invalidPage) { try questionnaire(maximum: "16分") }
+        for text in ["12分", "12.345", "-1", "17"] {
+            #expect(throws: TeachingEvaluationError.invalidPage) { try questionnaire(value: text) }
+        }
     }
 
     @Test func encodedAnswers() throws {
@@ -99,6 +106,31 @@ struct TeachingEvaluationTests {
         try EvaluationPage.checkReceipt("<script>alert('保存成功！')</script>", submit: false)
         #expect(throws: TeachingEvaluationError.writeUnconfirmed) {
             try EvaluationPage.checkReceipt("alert('保存成功')", submit: true)
+        }
+    }
+}
+
+extension TeachingEvaluationTests {
+    @Test func mappedBatchesKeepTheirOwnActions() throws {
+        let html = """
+        <table><tr><td>无关</td></tr></table>
+        <table><tr><th rowspan="2">操作</th><th rowspan="2">开课&nbsp;学期</th>
+        <th colspan="2">日期</th><th rowspan="2">评价分类</th><th rowspan="2">评价批次</th>
+        <th rowspan="2">备注</th><th rowspan="2">序号</th></tr>
+        <tr><th>结束时间</th><th>开始时间</th></tr>
+        <tr><td><a href="/jsxsd/xspj/xspj_list.do?id=1">查看</a></td><td rowspan="2">term</td>
+        <td>end</td><td>start</td><td>分类</td><td>A</td><td></td><td>1</td></tr>
+        <tr><td><a href="/jsxsd/xspj/xspj_list.do?id=2">查看</a></td>
+        <td>end</td><td>start</td><td>分类</td><td>B</td><td></td><td>2</td></tr></table>
+        """
+        let batches = try EvaluationPage.batches(html)
+        #expect(batches.map(\.term) == ["term", "term"])
+        #expect(batches.map(\.startDate) == ["start", "start"])
+        #expect(batches.map { $0.listURL?.query } == ["id=1", "id=2"])
+        for invalid in [html + html, html + "<a>下一页</a>",
+                        html.replacingOccurrences(of: "备注", with: "学年学期"),
+                        html.replacingOccurrences(of: "分类</td>", with: "<table><tr><td>误</td></tr></table></td>")] {
+            #expect(throws: TeachingEvaluationError.invalidPage) { try EvaluationPage.batches(invalid) }
         }
     }
 }

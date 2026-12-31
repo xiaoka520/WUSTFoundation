@@ -3,6 +3,7 @@ import Testing
 @testable import WUSTFoundation
 @MainActor private final class FakeWasher: WasherLink {
     var writes = [WasherField]()
+    var loseAcknowledgement = false
     var connected = false
     var closed = false
     func connect(_ target: WasherTarget) async throws {
@@ -17,6 +18,7 @@ import Testing
         if field == .acknowledge { #expect(data == Data([3,1,1,1,0])) }
         if field == .mode { #expect(data == Data([0xAE])) }
         writes.append(field)
+        if loseAcknowledgement && field == .mode { throw URLError(.networkConnectionLost) }
     }
     func subscribe(_ field: WasherField) async throws {}
     func receive() async throws -> Data { Data([3,1,1,1,99]) }
@@ -29,6 +31,22 @@ private func radioService() -> SmartLaundryDiscovery {
 }
 @Suite(.serialized)
 struct SmartLaundryBluetoothTests {
+    @MainActor @Test func lostStartAcknowledgementOnlyQueriesOriginalOrder() async throws {
+        let service = radioService(), link = FakeWasher(), token = try SmartLaundryCredential(token: "mock1")
+        let washer = try await service.scanWasher(qrCode: "https://\(DeviceHosts.washerLink)/u_download.html?type=\(DeviceHosts.washerType)&uuid=mock", credential: token)
+        link.loseAcknowledgement = true
+        do {
+            _ = try await service.startBluetoothWasher(washer, orderID: "7", credential: token, link: link)
+            Issue.record("Missing acknowledgement was accepted")
+        } catch {
+            let failure = WUSTOperation.laundryChange.failure(for: error)
+            #expect(failure.recovery == .checkResult && !failure.isRetryable)
+        }
+        let result = try await service.fetchOrderDetail(orderID: "7", credential: token)
+        #expect(result.status == 40 && result.deviceID == washer.deviceID)
+        #expect(link.closed && link.writes == [.order, .mode])
+    }
+
     @MainActor @Test(arguments: [1,5])
     func smartLaundryBluetoothConfirmedStart(module: Int) async throws {
         let service = radioService(), link = FakeWasher(), token = try SmartLaundryCredential(token: "mock\(module)")
@@ -82,4 +100,15 @@ private final class RadioProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
+}
+
+@Test func inconsistentBluetoothMetadataCannotSelectATarget() throws {
+    let api = radioService()
+    let scan: [String: Any] = ["macAddress": "010203040506", "moduleType": 1]
+    #expect(WasherTarget(scan: scan, program: [:], api: api) != nil)
+    #expect(WasherTarget(scan: scan, program: ["macAddress": false], api: api) == nil)
+    #expect(WasherTarget(scan: scan, program: ["moduleType": "invalid"], api: api) == nil)
+    var frames = WasherFrames()
+    #expect(try frames.add(Data([3, 2, 1, 1, 7])) == nil)
+    #expect(throws: SmartLaundryBluetoothError.connection) { try frames.add(Data([3, 2, 1, 1, 8])) }
 }

@@ -8,18 +8,29 @@ import Security
 /// (structure only): a standard `otpauth://totp/…?secret=…&issuer=…` without explicit
 /// digits/period/algorithm, i.e. the RFC 6238 defaults: 6 digits, 30 s, HMAC-SHA1.
 public struct TOTPParameters: Sendable, Equatable {
+    /// 当前实现支持的动态口令位数。
     public static let supportedDigits: ClosedRange<Int> = 6...8
+    /// 当前实现支持的动态口令周期，单位为秒。
     public static let supportedPeriods: ClosedRange<Int> = 1...300
 
+    /// 每次生成的动态码位数。
     public var digits: Int
     /// Whole seconds per step. Only integer values are accepted so storage is lossless.
     public var period: TimeInterval
+    /// 生成动态口令的摘要算法。
     public var algorithm: Algorithm
 
+    /// 本机动态口令所使用的摘要算法。
     public enum Algorithm: String, Sendable, Equatable {
-        case sha1 = "SHA1", sha256 = "SHA256", sha512 = "SHA512"
+        /// 采用 SHA-1 摘要生成口令。
+        case sha1 = "SHA1"
+        /// 采用 SHA-256 摘要生成口令。
+        case sha256 = "SHA256"
+        /// 采用 SHA-512 摘要生成口令。
+        case sha512 = "SHA512"
     }
 
+    /// 设置动态口令位数、周期秒数和摘要算法，需与绑定端保持一致。
     public init(digits: Int = 6, period: TimeInterval = 30, algorithm: Algorithm = .sha1) {
         self.digits = digits
         self.period = period
@@ -32,15 +43,21 @@ public struct TOTPParameters: Sendable, Equatable {
         return Int(period)
     }
 
+    /// 当前数据是否通过有效性检查。
     public var isValid: Bool { Self.supportedDigits.contains(digits) && Self.periodSeconds(period) != nil }
 
+    /// 学校服务的默认配置。
     public static let schoolDefault = TOTPParameters()
 }
 
+/// 动态口令参数或密钥不符合要求。
 public enum TOTPError: Error, Sendable, Equatable, LocalizedError {
+    /// 动态令牌参数无效。
     case invalidParameters
+    /// 动态令牌密钥无效。
     case invalidSeed
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidParameters: "动态令牌参数无效。"
@@ -52,6 +69,7 @@ public enum TOTPError: Error, Sendable, Equatable, LocalizedError {
 /// RFC 6238 TOTP. Pure function of (seed, parameters, time) so the same code can be
 /// regenerated for any time step, which is needed for clock-skew checks.
 public enum TOTPGenerator {
+    /// 按指定时刻与密钥参数计算动态码。动态码只在对应时间窗口内有效。
     public static func code(seed: Data, parameters: TOTPParameters, at date: Date) throws -> String {
         guard let period = TOTPParameters.periodSeconds(parameters.period) else { throw TOTPError.invalidParameters }
         guard !seed.isEmpty else { throw TOTPError.invalidSeed }
@@ -62,6 +80,7 @@ public enum TOTPGenerator {
         return try hotp(seed: seed, parameters: parameters, counter: counter)
     }
 
+    /// 按给定计数器计算一次性口令。调用方负责管理计数器。
     public static func hotp(seed: Data, parameters: TOTPParameters, counter: UInt64) throws -> String {
         guard parameters.isValid, !seed.isEmpty else { throw TOTPError.invalidParameters }
         let message = withUnsafeBytes(of: counter.bigEndian) { Data($0) }
@@ -87,9 +106,13 @@ public enum TOTPGenerator {
 
 /// A TOTP secret held in memory only. Never printed, logged, or included in descriptions.
 public struct OTPSecret: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    /// 动态口令密钥材料，禁止展示或记录。
     public let seed: Data
+    /// 本次操作使用的参数。
     public let parameters: TOTPParameters
+    /// 令牌的签发方。
     public let issuer: String?
+    /// 令牌中用于辨认账号的标签。
     public let accountLabel: String?
 
     /// Never traps: invalid parameters raise `invalidParameters` instead.
@@ -102,9 +125,12 @@ public struct OTPSecret: Sendable, Equatable, CustomStringConvertible, CustomDeb
         self.accountLabel = accountLabel.map { String($0.prefix(255)) }
     }
 
+    /// 仅展示类型或脱敏摘要，不输出凭证内容。
     public var description: String { "OTPSecret(<redacted>, \(parameters.digits) digits, \(TOTPParameters.periodSeconds(parameters.period) ?? 0) s, \(parameters.algorithm.rawValue))" }
+    /// 供调试器展示的文本表示。
     public var debugDescription: String { description }
 
+    /// 按指定时刻与密钥参数计算动态码。动态码只在对应时间窗口内有效。
     public func code(at date: Date = Date()) throws -> String {
         try TOTPGenerator.code(seed: seed, parameters: parameters, at: date)
     }
@@ -112,15 +138,21 @@ public struct OTPSecret: Sendable, Equatable, CustomStringConvertible, CustomDeb
 
 // MARK: - URI parsing
 
+/// 导入动态口令时配置链接、参数或密钥无效。
 public enum OTPImportError: Error, Sendable, Equatable, LocalizedError {
+    /// 内容为空。
     case empty
+    /// 不是动态令牌链接（otpauth://）。
     case notAnOTPURI
+    /// 动态令牌参数无效。
     case invalidParameters
+    /// 动态令牌密钥无效。
     case invalidSeed
     /// The payload decoded from the QR image is not a standard otpauth URI and its text does
     /// not state TOTP parameters. Nothing is guessed.
     case unsupportedPayload
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .empty: "内容为空。"
@@ -135,10 +167,12 @@ public enum OTPImportError: Error, Sendable, Equatable, LocalizedError {
 /// One entry point for every text form (`otpauth://` URI, URL-encoded wrapper, plain
 /// `secret=…&period=…` query). Duplicated or malformed critical parameters are rejected.
 public enum OTPURIImporter {
+    /// 解析动态口令密钥文本及其参数。输入包含敏感信息，请勿记录日志。
     public static func parse(_ text: String) throws -> OTPSecret {
         try parsePayload(text)
     }
 
+    /// 解析导入内容并检查密钥参数。成功解析不代表已通过学校验证。
     public static func parsePayload(_ text: String) throws -> OTPSecret {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw OTPImportError.empty }
@@ -255,12 +289,18 @@ private extension Data {
 
 // MARK: - QR image
 
+/// 读取动态口令二维码时图片无效、缺码或存在多个候选。
 public enum OTPQRCodeError: Error, Sendable, Equatable, LocalizedError {
+    /// 二维码图像无法读取。
     case invalidImage
+    /// 图像中没有二维码。
     case qrCodeNotFound
+    /// 图像中有多个二维码。
     case ambiguousQRCodes
+    /// 二维码或链接不是标准动态令牌格式，暂不支持自动导入；请用官方小程序扫码。
     case unsupportedPayload
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidImage: "二维码图像无法读取。"
@@ -274,6 +314,7 @@ public enum OTPQRCodeError: Error, Sendable, Equatable, LocalizedError {
 /// Decodes the QR image served by `getOtpToken.do` (base64 JPEG) and imports its payload.
 /// Accepts raw JPEG/PNG bytes or a `data:image/…;base64,…` URL.
 public enum OTPQRCodeImporter {
+    /// 从二维码图像导入动态口令密钥。避免将原图放入共享缓存。
     public static func importSecret(fromImageData data: Data) throws -> OTPSecret {
         let payload = try decodePayload(fromImageData: data)
         do { return try OTPURIImporter.parsePayload(payload) }
@@ -315,15 +356,22 @@ public enum OTPQRCodeImporter {
 /// Where a confirmed OTP secret lives. Isolated per school host and account by the default
 /// Keychain implementation. Secrets never go to source, UserDefaults, JSON files or logs.
 public protocol OTPSecretStore: Sendable {
+    /// 读取指定账号和主机的密钥。尚未绑定时返回 nil，存储不可访问时抛出错误。
     func load(account: String, host: String) throws -> OTPSecret?
+    /// 仅保存已确认的密钥，写入失败时保留原记录。
     func save(_ secret: OTPSecret, account: String, host: String) throws
+    /// 移除指定主机与账号的密钥，不影响其他账号。
     func delete(account: String, host: String) throws
 }
 
+/// 访问钥匙串或解析已保存动态口令记录时的错误。
 public enum OTPSecretStoreError: Error, Sendable, Equatable, LocalizedError {
+    /// 访问钥匙串失败，关联值为系统状态码。
     case keychain(OSStatus)
+    /// 保存的令牌记录损坏。
     case malformedRecord
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .keychain(let status): "钥匙串读写失败（\(status)）。"
@@ -341,12 +389,14 @@ public enum OTPSecretStoreError: Error, Sendable, Equatable, LocalizedError {
 /// (`AfterFirstUnlockThisDeviceOnly`). Switching either way migrates the existing record.
 /// Device-only records written by earlier builds are migrated on first read.
 public struct KeychainOTPSecretStore: OTPSecretStore {
+    /// 选择动态口令记录是否参与钥匙串同步，默认开启。
     public init(synchronised: Bool = true) { self.synchronised = synchronised }
 
     private static let lock = NSLock()
     private let synchronised: Bool
     private var accessible: CFString { synchronised ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
 
+    /// 按账号和主机读取已保存的密钥。没有记录时返回 nil，读取失败会抛出错误。
     public func load(account: String, host: String) throws -> OTPSecret? {
         try Self.lock.withLock {
             if let secret = try loadItem(baseQuery: baseQuery(account: account, host: host, synchronised: synchronised)) { return secret }
@@ -357,6 +407,7 @@ public struct KeychainOTPSecretStore: OTPSecretStore {
         }
     }
 
+    /// 将密钥写入指定账号和主机对应的存储位置。只保存已经校验的密钥。
     public func save(_ secret: OTPSecret, account: String, host: String) throws {
         try Self.lock.withLock { try replace(secret, account: account, host: host) }
     }
@@ -389,6 +440,7 @@ public struct KeychainOTPSecretStore: OTPSecretStore {
         try removePrevious()
     }
 
+    /// 删除指定账号和主机的密钥。若使用同步存储，应在调用前说明删除影响。
     public func delete(account: String, host: String) throws {
         try Self.lock.withLock {
             try deleteItem(account: account, host: host, synchronised: !synchronised)
@@ -494,16 +546,20 @@ public final class InMemoryOTPSecretStore: OTPSecretStore, @unchecked Sendable {
     private struct Key: Hashable { let account: String; let host: String }
     private let lock = NSLock()
     private var items: [Key: OTPSecret] = [:]
+    /// 使用仅在当前实例生命周期内保留密钥的存储。
     public init() {}
     private func key(_ account: String, _ host: String) -> Key { Key(account: account, host: host.lowercased()) }
+    /// 按账号和主机读取已保存的密钥。没有记录时返回 nil，读取失败会抛出错误。
     public func load(account: String, host: String) throws -> OTPSecret? {
         lock.lock(); defer { lock.unlock() }
         return items[key(account, host)]
     }
+    /// 将密钥写入指定账号和主机对应的存储位置。只保存已经校验的密钥。
     public func save(_ secret: OTPSecret, account: String, host: String) throws {
         lock.lock(); defer { lock.unlock() }
         items[key(account, host)] = secret
     }
+    /// 删除指定账号和主机的密钥。若使用同步存储，应在调用前说明删除影响。
     public func delete(account: String, host: String) throws {
         lock.lock(); defer { lock.unlock() }
         items[key(account, host)] = nil

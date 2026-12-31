@@ -4,16 +4,27 @@ import SwiftSoup
 struct TeachingResultTable {
     let columns: [String]
     let rows: [[String]]
+    // The evaluation list also needs the original anchors after column mapping.
+    let elements: [[Element]]
 
     static func checkPagination(_ document: Document, unsupported: any Error) throws {
-        for link in try document.select("a, button") {
-            let label = try link.text().filter { !$0.isWhitespace }
+        for link in try document.select("a, button, input[type=button], input[type=submit], link[rel]") {
+            let label = try (link.tagName() == "input" ? link.attr("value") : link.text()).filter { !$0.isWhitespace }
             let rel = try link.attr("rel").lowercased().split(separator: " ")
-            let aria = try link.attr("aria-label")
+            let aria = try link.attr("aria-label").filter { !$0.isWhitespace }
             let navigation = ["上一页", "下一页", "尾页", "末页"]
             guard navigation.contains(label) || navigation.contains(aria) || rel.contains("next") || rel.contains("prev") else { continue }
-            if !link.hasAttr("disabled"), try link.attr("aria-disabled") != "true" {
+            if !link.hasAttr("disabled"), try link.attr("aria-disabled") != "true", try !link.hasClass("disabled") {
                 throw ParsingDiagnostics.failure(unsupported, "active pagination")
+            }
+        }
+        // Some deployments expose only numbered links or a page selector.
+        for pager in try document.select(".pagination, .pager, [aria-label=分页], [role=navigation][aria-label=翻页]") {
+            for link in try pager.select("a[href], button, option") {
+                let raw = try link.text().filter { !$0.isWhitespace }.folding(options: .widthInsensitive, locale: nil)
+                if !raw.isEmpty, raw.allSatisfy({ $0.isNumber }), raw != "1" {
+                    throw ParsingDiagnostics.failure(unsupported, "numbered pagination")
+                }
             }
         }
         let text = try document.body()?.text().folding(options: .widthInsensitive, locale: nil) ?? ""
@@ -25,7 +36,25 @@ struct TeachingResultTable {
         }
     }
 
-    init(_ table: Element, aliases: [String: String], invalid: any Error, allowHeaderOnly: Bool = false) throws {
+    /// Only compare controls explicitly echoed by the result page, including empty results.
+    static func checkSelection(_ document: Document, expected: [String: String], mismatch: any Error) throws {
+        for (name, value) in expected {
+            let controls = try document.select("input[name=\(name)], select[name=\(name)]")
+            var echoes = [String]()
+            for control in controls {
+                if control.tagName() == "select" {
+                    for option in try control.select("option[selected]") { echoes.append(try option.val()) }
+                } else {
+                    let type = try control.attr("type").lowercased()
+                    if ["checkbox", "radio"].contains(type), !control.hasAttr("checked") { continue }
+                    echoes.append(try control.val())
+                }
+            }
+            guard echoes.allSatisfy({ $0 == value }) else { throw mismatch }
+        }
+    }
+
+    init(_ table: Element, aliases: [String: String], invalid: any Error, allowHeaderOnly: Bool = false, evaluation: Bool = false) throws {
         let grid: HTMLTableGrid
         do { grid = try HTMLTableGrid(table) }
         catch { throw ParsingDiagnostics.failure(invalid, "invalid table spans") }
@@ -49,7 +78,8 @@ struct TeachingResultTable {
         }
         guard headerCount > 0, headerEnds.allSatisfy({ $0 == headerCount }), !headers.contains(""), Set(headers).count == headers.count else { throw invalid }
         columns = headers
-        var active = Array(repeating: (end: 0, value: ""), count: headers.count)
+        var active = Array(repeating: (end: 0, value: "", element: Element?.none), count: headers.count)
+        var mapped = [[Element]]()
         var output = [[String]]()
         var empty = false
         for index in 0..<grid.rowCount {
@@ -60,22 +90,30 @@ struct TeachingResultTable {
             }
             if cells.isEmpty && active.allSatisfy({ $0.end <= index }) { continue }
             guard !empty, !cells.isEmpty else { throw invalid }
-            if cells.count == 1, let cell = cells.first, cell.columnSpan == headers.count,
-               cell.rowSpan == 1, cell.element.tagName() == "td", try cell.element.select("table").isEmpty(), try cell.element.text().filter({ !$0.isWhitespace }) == "未查询到数据" {
-                guard output.isEmpty else { throw invalid }
-                empty = true
-                continue
+            if cells.count == 1, let cell = cells.first,
+               cell.columnSpan == headers.count || (evaluation && cell.columnSpan == 1),
+               cell.rowSpan == 1, cell.element.tagName() == "td", try cell.element.select("table").isEmpty() {
+                let marker = try cell.element.text().filter { !$0.isWhitespace }
+                if ["未查询到数据", "暂无数据", "暂无数据！", "未查询到数据！"].contains(marker) {
+                    guard output.isEmpty else { throw invalid }
+                    empty = true
+                    continue
+                }
             }
             for cell in cells {
                 guard cell.element.tagName() == "td", cell.columnSpan == 1, try cell.element.select("table").isEmpty() else {
                     throw ParsingDiagnostics.failure(invalid, "ambiguous data cell")
                 }
-                active[cell.column] = (index + cell.rowSpan, try cell.element.text().trimmingCharacters(in: .whitespacesAndNewlines))
+                if evaluation && headers[cell.column] == "操作" && cell.rowSpan != 1 { throw invalid }
+                let value = try cell.element.text().trimmingCharacters(in: .whitespacesAndNewlines)
+                active[cell.column] = (index + cell.rowSpan, value, cell.element)
             }
             guard active.allSatisfy({ $0.end > index }) else { throw invalid }
+            if evaluation { mapped.append(active.compactMap(\.element)) }
             output.append(active.map(\.value))
         }
         guard allowHeaderOnly || empty || !output.isEmpty else { throw invalid }
+        elements = mapped
         rows = output
     }
 }

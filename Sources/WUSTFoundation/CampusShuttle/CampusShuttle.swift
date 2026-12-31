@@ -1,7 +1,10 @@
 import Foundation
 
+/// 读取校车时刻表或解析已渲染的校车页面。
 public enum CampusShuttle {
+    /// 服务公布的时刻表地址。
     public static let scheduleURL = CampusShuttlePortal.primary.scheduleURL
+    /// 主时刻表不可用时的备用入口。
     public static let backupScheduleURL = CampusShuttlePortal.backup.scheduleURL
 
     /// Reads the timetable already displayed by the official portal in a browser.
@@ -53,26 +56,42 @@ enum CampusShuttlePortal: String, Sendable {
     }
 }
 
+/// 校车班次、时刻表标题和服务说明。
 public struct CampusShuttleSchedule: Codable, Hashable, Sendable {
+    /// 条目的展示标题。
     public let title: String
+    /// 符合该线路的发车安排。
     public let departures: [CampusShuttleDeparture]
+    /// 源记录附带的备注。
     public let notes: [String]
 }
 
+/// 一个班次的运行日期、起终点、发车时间和线路。
 public struct CampusShuttleDeparture: Codable, Hashable, Sendable {
+    /// 服务公布的运行日期说明。
     public let operatingDays: String
+    /// 班车始发站。
     public let origin: String
+    /// 班车终点站。
     public let destination: String
+    /// 班车发车时间。
     public let departureTime: String
+    /// 班车行驶路线。
     public let route: String
 }
 
+/// 校车门户认证、内容读取或时刻表结构异常。
 public enum CampusShuttleError: Error, Equatable, Sendable, LocalizedError {
+    /// 门户未接受当前登录会话，无法读取校车时刻表。
     case authenticationRequired
+    /// 服务返回未预期的 HTTP 状态码。
     case unexpectedStatusCode(Int)
+    /// 请求未被接受，关联值为服务返回的业务状态码。
     case rejected(Int)
+    /// 门户校车表格格式无法识别。
     case invalidSchedule
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .authenticationRequired: return "门户未接受当前登录会话，无法读取校车时刻表。"

@@ -1,13 +1,39 @@
 import Foundation
 
+/// 一卡通登录、账务查询和业务提交失败的原因。
 public enum CampusCardError: LocalizedError, Equatable {
+    /// 页码应从 1 开始，每页条数必须为正数。
     case invalidTransactionPage
+    /// 请填写失主姓名、学工号、领卡地址和联系电话，并检查各项长度。
     case invalidFoundCardRegistration
-    case invalidPaymentLimits, invalidCardPassword, passwordCheckFailed
-    case invalidSelection, bindingUnconfirmed
-    case loginRequired, serviceDisabled, missingRoom, missingBalance, missingReading
-    case loginFailed, rejected, httpStatus(Int)
+    /// 请输入非负的消费限额，最多保留两位小数且不超过 30 个字符。
+    case invalidPaymentLimits
+    /// 校园卡密码应为 6 位数字（0–9）。
+    case invalidCardPassword
+    /// 校园卡密码验证未通过。
+    case passwordCheckFailed
+    /// 请重新选择电表。
+    case invalidSelection
+    /// 未能确认默认电表，请刷新查看学校当前设置。
+    case bindingUnconfirmed
+    /// 请登录一卡通服务平台。
+    case loginRequired
+    /// 电费查询暂未开放。
+    case serviceDisabled
+    /// 未获取到已绑定的房间。
+    case missingRoom
+    /// 未获取到校园卡余额。
+    case missingBalance
+    /// 未获取到电表读数。
+    case missingReading
+    /// 登录失败，请检查学工号、校园卡密码和验证码。
+    case loginFailed
+    /// 一卡通未能完成请求。
+    case rejected
+    /// 响应状态码不符合接口约定。
+    case httpStatus(Int)
 
+    /// 供调用方展示的本地化错误说明。
     public var errorDescription: String? {
         switch self {
         case .invalidTransactionPage: "页码应从 1 开始，每页条数必须为正数"
@@ -29,15 +55,20 @@ public enum CampusCardError: LocalizedError, Equatable {
     }
 }
 
+/// 指定房间的电量与余额快照，可区分返回余额和推算余额。
 public struct CampusElectricityReading: Sendable, Equatable {
+    /// 服务返回的位置地址。
     public let address: String
+    /// 剩余电量，单位为度。
     public let quantity: Decimal?
+    /// 电费单价，单位为元每度。
     public let price: Decimal?
     /// Actual electricity balance in yuan, if reported.
     public let balance: Decimal?
     /// Campus card balance in yuan, independent of the electricity balance.
     public let cardBalance: Decimal?
 
+    /// 服务未返回电费余额时按余量及单价估算的金额，单位为元。
     public var estimatedBalance: Decimal? {
         guard balance == nil, let quantity, let price, price > 0 else { return nil }
         var value = quantity * price
@@ -49,31 +80,54 @@ public struct CampusElectricityReading: Sendable, Equatable {
 
 /// A server-provided choice. Each choice carries its ancestors and belongs to one login.
 public struct CampusElectricityLocation: Sendable, Hashable, Identifiable {
+    /// 电费查询中当前层级的位置类型。
     public enum Kind: String, Decodable, CaseIterable, Sendable {
-        case bigArea, area, building, unit, level, room, subArea
+        /// 大区。
+        case bigArea
+        /// 区域。
+        case area
+        /// 楼栋。
+        case building
+        /// 单元。
+        case unit
+        /// 楼层。
+        case level
+        /// 房间。
+        case room
+        /// 子区域。
+        case subArea
     }
 
+    /// 当前记录所属的业务类型。
     public let kind: Kind
+    /// 供界面展示的名称。
     public let name: String
+    /// 服务返回的位置地址。
     public let address: String
+    /// 当前位置是否已能直接查询电表。
     public var isMeter: Bool { next == nil }
+    /// 完整位置及其上级信息共同构成该节点的标识。
     public var id: Self { self }
 
     /// A bookmark identifies a meter, not a login. Resolve it with the active client before use.
     public struct Bookmark: Codable, Sendable, Equatable {
+        /// 服务返回的位置地址。
         public let address: String
         fileprivate let fields: [String: String]
     }
 
+    /// 可供之后定位电表的书签，非电表节点无书签。
     public var bookmark: Bookmark? {
         isMeter ? Bookmark(address: address, fields: fields) : nil
     }
 
     // Config and the picker can return different display names or skip different levels.
+    /// 以所属客户端和位置字段比较电表选项，忽略显示名差异。
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.owner == rhs.owner && lhs.fields == rhs.fields
     }
 
+    /// 对位置所属的客户端及位置字段计算哈希值。
     public func hash(into hasher: inout Hasher) {
         hasher.combine(owner)
         hasher.combine(fields)
@@ -100,7 +154,9 @@ private struct LocationPage: Decodable {
 public struct CampusCardSessionSnapshot: Codable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     fileprivate let accessToken: String
     fileprivate let refreshToken: String?
+    /// 仅展示类型或脱敏摘要，不输出凭证内容。
     public var description: String { "CampusCardSessionSnapshot" }
+    /// 供调试器展示的文本表示。
     public var debugDescription: String { description }
 
     init(accessToken: String, refreshToken: String? = nil) {
@@ -108,6 +164,7 @@ public struct CampusCardSessionSnapshot: Codable, Sendable, CustomStringConverti
         self.refreshToken = refreshToken
     }
 
+    /// 从保存的数据还原一卡通会话凭证，仍需服务端核验。
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let access = try values.decode(String.self, forKey: .accessToken)
@@ -125,9 +182,12 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     private let owner: UUID
     let revision = UUID()
     func belongsToSameSession(as other: Self) -> Bool { owner == other.owner }
+    /// 当前会话或业务状态快照。
     public let snapshot: CampusCardSessionSnapshot
     private let session: URLSession
+    /// 仅展示类型或脱敏摘要，不输出凭证内容。
     public var description: String { "CampusCardClient" }
+    /// 供调试器展示的文本表示。
     public var debugDescription: String { description }
 
     init(token: String, session: URLSession = URLSession(configuration: .ephemeral)) {
@@ -390,7 +450,7 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     }
 
     private func meter(_ fields: [String: String], address: String) async throws -> CampusElectricityReading {
-        let account: Account = try await post("utilities/account", Self.locationBody(fields))
+        let account: CampusMeterAccount = try await post("utilities/account", Self.locationBody(fields))
         return try account.reading(address: address)
     }
 
@@ -402,8 +462,15 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
         try await CampusCardHTTP(session: session).post(path, payload, token: snapshot.accessToken)
     }
 
-    public func pickupRecords() async throws -> [CampusCardPickupRecord] {
+    /// 查询领取记录，不执行领取操作。
+    public func fetchPickupRecords() async throws -> [CampusCardPickupRecord] {
         do { return try await pickupRecordsCore() }
+        catch { throw WUSTOperation.pickupRecords.outward(error) }
+    }
+
+    /// 兼容旧调用。新代码请使用 fetchPickupRecords()。
+    public func pickupRecords() async throws -> [CampusCardPickupRecord] {
+        do { return try await fetchPickupRecords() }
         catch { throw WUSTOperation.pickupRecords.outward(error) }
     }
 
@@ -470,15 +537,15 @@ struct CampusCardHTTP: Sendable {
         default: .cardQuery
         }
         let decoder = JSONDecoder()
+        var data = raw
         do {
             try ParsingDiagnostics.validate(raw, expecting: .json)
-            var data = raw
             if let wrapped = try decoder.decode(Wrapper.self, from: raw).data {
                 data = try CampusCardCipher().unwrap(wrapped)
             }
             return try decoder.decode(T.self, from: data)
         } catch let error as DecodingError {
-            throw operation.decodingFailure(error)
+            throw operation.decodingFailure(error, json: data)
         } catch let reason as WUSTFailureReason {
             throw operation.issue(reason, "response")
         }
@@ -551,6 +618,12 @@ private struct UserInfo: Decodable {
 private struct Utility: Decodable {
     let utilityType: String?
     let enable: Bool?
+    private enum CodingKeys: CodingKey { case utilityType, enable }
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        utilityType = try fields.optionalWireText(forKey: .utilityType)
+        enable = try fields.optionalFlag(forKey: .enable)
+    }
 }
 private struct Config: Decodable {
     let location: [String: CampusCardScalar]?
@@ -565,7 +638,7 @@ private struct Config: Decodable {
     }
 }
 
-private struct Account: Decodable {
+struct CampusMeterAccount: Decodable {
     struct Item: Decodable {
         let code: String?
         let unit: String?
@@ -575,38 +648,55 @@ private struct Account: Decodable {
     let templateList: [Item]?
 
     func reading(address: String) throws -> CampusElectricityReading {
-        func value(_ code: String, _ unit: String) -> Decimal? {
-            templateList?.first { $0.code == code && $0.unit == unit }?.value?.number
+        func value(_ code: String, _ unit: String, _ path: StaticString) throws -> Decimal? {
+            let matches = templateList?.filter { $0.code == code && $0.unit == unit } ?? []
+            guard matches.count <= 1 else { throw WUSTOperation.cardQuery.issue(.inconsistent, path) }
+            guard let raw = matches.first?.value else { return nil }
+            guard let parsed = raw.number else { throw WUSTOperation.cardQuery.issue(.format, path) }
+            return parsed
         }
-        let quantity = value("quantity", "度")
-        let amount = value("balance", "元")
+        let quantity = try value("quantity", "度", "templateList.quantity")
+        let amount = try value("balance", "元", "templateList.balance")
         guard quantity != nil || amount != nil else { throw CampusCardError.missingReading }
-        return CampusElectricityReading(address: address, quantity: quantity, price: value("price", "元/度"),
-                                        balance: amount, cardBalance: balance?.number ?? value("ykt_balance", "元"))
+        let price = try value("price", "元/度", "templateList.price")
+        if let price, price < 0 { throw WUSTOperation.cardQuery.issue(.inconsistent, "templateList.price") }
+        if let balance, balance.number == nil { throw WUSTOperation.cardQuery.issue(.format, "balance") }
+        let card = try balance?.number ?? value("ykt_balance", "元", "templateList.ykt_balance")
+        return CampusElectricityReading(address: address, quantity: quantity, price: price,
+                                        balance: amount, cardBalance: card)
     }
 }
 
 // MARK: - Payment settings
 
+/// 支付设置中区分实体卡与虚拟卡的选项。
 public enum CampusCardPaymentCard: String, Sendable {
+    /// 实体卡。
     case physical = "1"
+    /// 虚拟卡。
     case virtual = "2"
 }
 
 /// Both limits are expressed in yuan.
 public struct CampusCardPaymentLimits: Sendable, Equatable {
+    /// 单笔支付限额，单位为元。
     public let perTransaction: Decimal
+    /// 单日累计支付限额，单位为元。
     public let daily: Decimal
 }
 
+/// 人脸支付及实体卡、虚拟卡的设置快照。
 public struct CampusCardPaymentSettings: Sendable, Equatable {
     /// nil when the service hides the setting for this account.
     public let facePayEnabled: Bool?
+    /// 实体卡的支付限额。
     public let physicalCard: CampusCardPaymentLimits?
+    /// 虚拟卡的支付限额。
     public let virtualCard: CampusCardPaymentLimits?
 }
 
 extension CampusCardClient {
+    /// 读取当前支付设置。修改限额或支付方式需另行提交。
     public func paymentSettings() async throws -> CampusCardPaymentSettings {
         do { return try await paymentSettingsCore() }
         catch { throw WUSTOperation.cardQuery.outward(error) }

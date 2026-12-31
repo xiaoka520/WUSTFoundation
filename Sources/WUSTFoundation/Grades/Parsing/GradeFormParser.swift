@@ -9,7 +9,8 @@ struct GradeForm: Sendable {
 struct GradeFormParser {
     func parse(from html: String) throws -> GradeForm {
         let document = try SwiftSoup.parse(html)
-        guard let form = try document.getElementById("kscjQueryForm") else { throw ParsingDiagnostics.failure(GradeError.formNotFound, "missing kscjQueryForm") }
+        let forms = try document.select("[id=kscjQueryForm]").array()
+        guard forms.count == 1, let form = forms.first else { throw ParsingDiagnostics.failure(GradeError.formNotFound, "missing kscjQueryForm") }
         guard form.tagName() == "form", try form.attr("method").lowercased() == "post" else {
             throw ParsingDiagnostics.failure(GradeError.unsupportedForm, "expected POST form")
         }
