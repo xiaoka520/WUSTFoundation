@@ -12,7 +12,7 @@
 | 找回密码 | 手机短信、邮件链接和企业微信验证码 | [找回密码](Documentation/Login.md#找回密码) |
 | 学校通行密钥 | 登记、登录和移除，支持系统用户验证及可选 iCloud 钥匙串同步的软件凭据 | [通行密钥](Documentation/Login.md#通行密钥学校生物识别登录) |
 | 学校与教务会话 | 按账号隔离会话，按需恢复教务会话。教务暂不可用时，可继续使用已认证的独立校园服务 | [登录与会话](Documentation/Login.md) |
-| 学生资料与身份码 | 本科生基本信息、头像、个人中心昵称和学校身份二维码。身份码提供场景及过期时间 | [学生信息](Documentation/Manual.md#51-学生基本信息)、[昵称与身份码](Documentation/PersonalCenter.md) |
+| 学生资料与身份码 | 本科生基本信息、头像、个人中心昵称和学校身份二维码。身份码提供场景及过期时间 | [学生信息](Documentation/Manual.md#学生基本信息)、[昵称与身份码](Documentation/PersonalCenter.md) |
 | 本科课表与教学周 | 学期选择、课程安排、按周筛选、教室编号转换、教学周与日期范围校准 | [课表](Documentation/Timetable.md)、[教学周](Documentation/TeachingCalendar.md) |
 | 本科成绩与考试 | 课程成绩筛选、统一安排考试和自主申请考试查询。已有真实查询记录 | [成绩](Documentation/Grades.md)、[考试安排](Documentation/Exams.md) |
 | 本科教学评价 | 学生评价批次、课程状态、数值问卷、暂存与提交。写入仅做离线验证 | [教学评价](Documentation/TeachingEvaluation.md) |
@@ -36,7 +36,7 @@
 ## 待支持
 
 - 研究生教务、学校日历与调休安排
-- [watchOS 核心功能](Documentation/WatchOSPlan.md)
+- watchOS 核心功能
 
 ## 演示与测试
 

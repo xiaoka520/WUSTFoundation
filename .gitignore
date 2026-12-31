@@ -13,3 +13,13 @@ DerivedData/
 /default.profraw
 
 /Documentation/Reliability.md
+
+# Local model export files
+*.pt
+/Scripts/export_campus_card_captcha.py
+
+# Local documentation archive
+/Private/Documentation/
+
+# Local development tools
+/Tools/
