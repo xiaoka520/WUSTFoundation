@@ -35,9 +35,9 @@ struct ZhihuishuSchoolSSOTests {
                 try await client.signInThroughSchool(school, loginUserAgent: "SchoolAgent")
             }
         } else {
-            await #expect(throws: ZhihuishuLoginError.invalidResponse) {
+            await #expect {
                 try await client.signInThroughSchool(school, loginUserAgent: "SchoolAgent")
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .redirect }
         }
     }
     @Test func signedOutSchoolDoesNotStartSSO() async throws {
@@ -51,12 +51,19 @@ struct ZhihuishuSchoolSSOTests {
         let key = UUID().uuidString
         let transit = "https://login.zhihuishu.com/wxTransit/3?cacheId=" + key
         #expect(try ZhihuishuSchoolSSO.transitKey(URL(string: transit)!) == key)
-        for url in [transit + "&isLock=1", transit + "&cacheId=duplicate",
-                    transit.replacingOccurrences(of: "https:", with: "http:"),
-                    transit.replacingOccurrences(of: ".com/", with: ".com.example/"),
-                    transit.replacingOccurrences(of: key, with: "bad%2Fkey")] {
-            #expect(throws: ZhihuishuLoginError.self) {
-                try ZhihuishuSchoolSSO.transitKey(URL(string: url)!)
+        #expect(throws: ZhihuishuLoginError.additionalVerificationRequired) {
+            try ZhihuishuSchoolSSO.transitKey(URL(string: transit + "&isLock=1")!)
+        }
+        let malformed: [(String, WUSTErrorCode)] = [
+            (transit + "&cacheId=duplicate", .inconsistent),
+            (transit.replacingOccurrences(of: "https:", with: "http:"), .redirect),
+            (transit.replacingOccurrences(of: ".com/", with: ".com.example/"), .redirect),
+            (transit.replacingOccurrences(of: key, with: "bad%2Fkey"), .format),
+            (String(transit.prefix(while: { $0 != "?" })), .missing)
+        ]
+        for (url, code) in malformed {
+            #expect { try ZhihuishuSchoolSSO.transitKey(URL(string: url)!) } throws: {
+                ($0 as? WUSTFailure)?.code == code && !String(reflecting: $0).contains(key)
             }
         }
     }

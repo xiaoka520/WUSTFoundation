@@ -54,15 +54,16 @@ public struct AuthServerCaptchaService: Sendable {
         guard let encoded = form.percentEncodedQuery else { throw SliderCaptchaError.encryptionFailed }
         let body = Data(encoded.replacingOccurrences(of: "+", with: "%2B").utf8)
         let result = try await request(path: "common/verifySliderCaptcha.htl", body: body, using: session, diagnostics: diagnostics)
-        guard let object = try JSONSerialization.jsonObject(with: result) as? [String: Any],
-              let value = object["errorCode"] else { throw ParsingDiagnostics.located(SliderCaptchaError.invalidResponse) }
+        let object = try WUSTOperation.login.object(result)
+        guard let value = object["errorCode"] else { throw WUSTOperation.login.issue(.missing, "errorCode") }
+        if value is NSNull { throw WUSTOperation.login.issue(.null, "errorCode") }
         let code: Int?
         if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
             code = Int(exactly: number.doubleValue)
         } else if let text = value as? String {
             code = Int(text)
         } else { code = nil }
-        guard let code else { throw ParsingDiagnostics.located(SliderCaptchaError.invalidResponse) }
+        guard let code else { throw WUSTOperation.login.issue(.type, "errorCode") }
         diagnostics?(.result(code: code))
         guard code == 1 else { throw SliderCaptchaError.rejected(code) }
     }
@@ -161,7 +162,7 @@ public struct AuthServerCaptchaService: Sendable {
                                        cookieCount: session.configuration.httpCookieStorage?.cookies?.count ?? 0))
         }
         guard let response = response as? HTTPURLResponse,
-              response.url?.host == request.url?.host else { throw ParsingDiagnostics.located(SliderCaptchaError.invalidResponse) }
+              response.url?.host == request.url?.host else { throw WUSTOperation.login.issue(.redirect, "captchaURL") }
         guard response.statusCode == 200 else { throw SliderCaptchaError.unexpectedStatusCode(response.statusCode) }
         return data
     }

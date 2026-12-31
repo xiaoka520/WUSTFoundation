@@ -2,14 +2,14 @@ import Foundation
 import CommonCrypto
 public enum ZhihuishuLoginError: Error, Sendable, Equatable, LocalizedError {
     case invalidInput, operationInProgress
-    case invalidResponse, schoolUnavailable, encryptionFailed, additionalVerificationRequired
+    case schoolUnavailable, encryptionFailed, additionalVerificationRequired
     case unexpectedStatusCode(Int)
     public var errorDescription: String? {
         switch self {
         case .invalidInput: "智慧树会话与当前学号不匹配。"
         case .operationInProgress: "登录正在进行，请稍候。"
         case .schoolUnavailable: "未能确认武汉科技大学的智慧树登录入口。"
-        case .encryptionFailed, .invalidResponse: "智慧树登录响应异常，请重试或使用官方网页登录。"
+        case .encryptionFailed: "智慧树登录响应异常，请重试或使用官方网页登录。"
         case .additionalVerificationRequired: "智慧树要求补充验证或账号信息，请在官方网页登录中继续。"
         case .unexpectedStatusCode(let code): "智慧树服务暂不可用（HTTP \(code)）。"
         }
@@ -44,10 +44,10 @@ public actor ZhihuishuSchoolSession {
         var passport = URLComponents(string: "https://passport.zhihuishu.com/login")!
         passport.queryItems = [URLQueryItem(name: "pwd", value: password),
             URLQueryItem(name: "service", value: "https://cloudapi.polymas.com/oauth/login/ssoLogin?redirect=https%3A%2F%2Fwww.zhihuishu.com")]
-        guard let url = passport.url else { throw ParsingDiagnostics.located(ZhihuishuLoginError.invalidResponse) }
+        guard let url = passport.url else { throw WUSTOperation.zhihuishuLogin.issue(.format, "passportURL") }
         let (landing, response) = try await HTTPTransport().bounded(Self.request(url), limit: 8_000_000, using: session, delegate: ZhihuishuRedirectPolicy())
         try check(generation)
-        guard let response = response as? HTTPURLResponse else { throw ParsingDiagnostics.located(ZhihuishuLoginError.invalidResponse) }
+        guard let response = response as? HTTPURLResponse else { throw WUSTOperation.zhihuishuLogin.issue(.unexpectedContent, "http") }
         guard response.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(response.statusCode) }
         try ParsingDiagnostics.inspectPage(landing)
         guard try await isLoggedIn() else { throw ZhihuishuLoginError.additionalVerificationRequired }
@@ -82,9 +82,9 @@ public actor ZhihuishuSchoolSession {
         let (data, response) = try await HTTPTransport().bounded(request, limit: 8_000_000, using: candidate, delegate: ZhihuishuRedirectPolicy())
         try check(generation)
         guard let response = response as? HTTPURLResponse, response.url == request.url,
-              data.count < 8_000_000 else { throw ParsingDiagnostics.located(ZhihuishuLoginError.invalidResponse) }
+              data.count < 8_000_000 else { throw WUSTOperation.zhihuishuLogin.issue(.redirect, "statusURL") }
         guard response.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(response.statusCode) }
-        let result = try ParsingDiagnostics.decode(StatusResponse.self, from: data, fallback: ZhihuishuLoginError.invalidResponse)
+        let result = try WUSTOperation.zhihuishuLogin.decode(StatusResponse.self, from: data)
         guard result.rt else { return false }
         session.invalidateAndCancel()
         session = candidate
@@ -138,10 +138,10 @@ public actor ZhihuishuSchoolSession {
     private func decode<T: Decodable>(_ request: URLRequest) async throws -> T {
         let (data, response) = try await HTTPTransport().bounded(request, limit: 8_000_000, using: session, delegate: ZhihuishuRedirectPolicy())
         guard let response = response as? HTTPURLResponse, response.url == request.url, data.count < 8_000_000 else {
-            throw ParsingDiagnostics.located(ZhihuishuLoginError.invalidResponse)
+            throw WUSTOperation.zhihuishuLogin.issue(.redirect, "responseURL")
         }
         guard response.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(response.statusCode) }
-        return try ParsingDiagnostics.decode(T.self, from: data, fallback: ZhihuishuLoginError.invalidResponse)
+        return try WUSTOperation.zhihuishuLogin.decode(T.self, from: data)
     }
     private static func makeSession(_ source: URLSessionConfiguration) -> URLSession {
         let config = (source.copy() as? URLSessionConfiguration) ?? .ephemeral

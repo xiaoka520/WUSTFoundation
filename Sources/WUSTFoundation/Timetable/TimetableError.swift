@@ -11,7 +11,6 @@ public enum TimetableError: Error, Equatable, LocalizedError {
     case invalidFormEncoding
     case formNotFound
     case unsupportedForm
-    case invalidResponse
     case responseTooLarge
     case unexpectedStatusCode(Int)
     case invalidEncoding
@@ -46,8 +45,6 @@ public enum TimetableError: Error, Equatable, LocalizedError {
         case .unsupportedForm:
             return "课表表单的提交方式、地址或必要字段不符合预期。"
         case .responseTooLarge: return "课表页面超过大小限制。"
-        case .invalidResponse:
-            return "课表服务器返回了无效响应。"
         case .unexpectedStatusCode(let code):
             return "课表请求失败（HTTP \(code)）。"
         case .invalidEncoding:

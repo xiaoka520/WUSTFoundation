@@ -34,13 +34,13 @@ struct CampusShuttleService: Sendable {
         let delegate = PortalSSORedirectDelegate(portal: portal)
         let (_, response) = try await session.data(for: request, delegate: delegate)
         LoginSessionDiagnostic.record(.shuttlePortalSSOResponse, using: session, response: response, diagnostics: diagnostics)
-        guard let http = response as? HTTPURLResponse, let url = http.url else { throw CampusShuttleError.invalidResponse }
+        guard let http = response as? HTTPURLResponse, let url = http.url else { throw WUSTOperation.shuttle.issue(.unexpectedContent, "http") }
         if http.statusCode == 401 || (300..<400).contains(http.statusCode) ||
             ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(url.host ?? "") {
             throw CampusShuttleError.authenticationRequired
         }
         guard http.statusCode == 200 else { throw CampusShuttleError.unexpectedStatusCode(http.statusCode) }
-        guard portal.contains(url) else { throw CampusShuttleError.invalidResponse }
+        guard portal.contains(url) else { throw WUSTOperation.shuttle.issue(.redirect, "portal") }
         // URLSession can strip fragments from the response URL. The redirect's
         // Location preserves the portal's client-side parameters.
         return PortalLanding(url: delegate.landingURL ?? url, portal: portal)
@@ -112,20 +112,21 @@ struct CampusShuttleService: Sendable {
         let (data, response) = try await session.data(for: request, delegate: CampusShuttleRedirectDelegate())
         LoginSessionDiagnostic.record(stage, using: session, response: response, diagnostics: diagnostics)
         guard let http = response as? HTTPURLResponse, let url = http.url,
-              portal.contains(url) else { throw CampusShuttleError.invalidResponse }
+              portal.contains(url) else { throw WUSTOperation.shuttle.issue(.redirect, "portal") }
         if http.statusCode == 401 || (300..<400).contains(http.statusCode) {
             throw CampusShuttleError.authenticationRequired
         }
         guard http.statusCode == 200 else {
             throw CampusShuttleError.unexpectedStatusCode(http.statusCode)
         }
-        if http.mimeType == "text/html" { throw CampusShuttleError.authenticationRequired }
-        guard let envelope = try? JSONDecoder().decode(PortalResponse<Value>.self, from: data) else {
-            throw CampusShuttleError.invalidResponse
+        if ParsingDiagnostics.shape(data) == .html, case .form = try AuthServerNavigation.loginPage(in: data) {
+            try ParsingDiagnostics.inspectPage(data)
+            throw CampusShuttleError.authenticationRequired
         }
+        let envelope = try WUSTOperation.shuttle.decode(PortalResponse<Value>.self, from: data)
         if [302, 401].contains(envelope.meta.statusCode) { throw CampusShuttleError.authenticationRequired }
         guard envelope.meta.success else { throw CampusShuttleError.rejected(envelope.meta.statusCode) }
-        guard let value = envelope.data else { throw CampusShuttleError.invalidResponse }
+        guard let value = envelope.data else { throw WUSTOperation.shuttle.issue(.missing, "data") }
         return value
     }
 }

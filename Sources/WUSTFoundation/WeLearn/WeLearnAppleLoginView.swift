@@ -130,7 +130,7 @@ public struct WeLearnAppleLoginView {
             guard frame.isMainFrame else { return decisionHandler(.allow) }
             guard Self.isHTTPS(url) else {
                 decisionHandler(.cancel)
-                return finish(.failure(WeLearnLoginError.invalidResponse))
+                return finish(.failure(WUSTOperation.weLearnLogin.issue(.redirect, "navigation")))
             }
             switch url.host {
             case let host? where Self.authorizationHosts.contains(host):
@@ -150,7 +150,7 @@ public struct WeLearnAppleLoginView {
                 }
             default:
                 decisionHandler(.cancel)
-                finish(.failure(WeLearnLoginError.invalidResponse))
+                finish(.failure(WUSTOperation.weLearnLogin.issue(.redirect, "navigation")))
             }
         }
         public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,

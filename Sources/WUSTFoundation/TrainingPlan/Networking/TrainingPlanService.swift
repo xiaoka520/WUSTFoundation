@@ -15,7 +15,7 @@ public struct TrainingPlanService: Sendable {
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         let (data, response) = try await session.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse, let finalURL = httpResponse.url else {
-            throw TrainingPlanError.invalidResponse
+            throw WUSTOperation.trainingPlan.issue(.unexpectedContent, "http")
         }
         if httpResponse.statusCode == 401 ||
             ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(finalURL.host ?? "") {

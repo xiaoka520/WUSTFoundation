@@ -13,7 +13,6 @@ struct TimetablePageLoader: Sendable {
             case .unexpectedRedirect: throw TimetableError.unexpectedRedirect
             case .invalidEncoding: throw TimetableError.invalidEncoding
             case .responseTooLarge: throw TimetableError.responseTooLarge
-            case .invalidResponse: throw TimetableError.invalidResponse
             }
         }
     }

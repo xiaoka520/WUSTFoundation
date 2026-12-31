@@ -114,3 +114,29 @@ extension ReliabilityContractTests {
         }
     }
 }
+
+extension ReliabilityContractTests {
+    @Test func directResponsesExposeSafeCausesWithoutTrace() throws {
+        let fields: [([String: Any], WUSTErrorCode, [String])] = [
+            ([:], .missing, ["data"]),
+            (["data": NSNull()], .null, ["data"]),
+            (["data": false], .type, ["data"]),
+            (["data": ["devices": "sensitive-value"]], .type, ["data", "devices"])
+        ]
+        for (object, code, path) in fields {
+            do {
+                _ = try WUSTOperation.laundryDiscovery.required(object, "data.devices", as: [[String: Any]].self)
+                Issue.record("Invalid input was accepted")
+            } catch let failure as WUSTFailure {
+                #expect(failure.code == code && failure.fieldPath == path)
+                #expect(failure.operation == .laundryDiscovery)
+                #expect(!String(reflecting: failure).contains("sensitive-value"))
+            }
+        }
+        let data = Data(#"{"code":false}"#.utf8)
+        #expect { try AuthServerReAuthService.submitAnswerCode(data) } throws: {
+            guard let failure = $0 as? WUSTFailure else { return false }
+            return failure.code == .type && failure.operation == .submitCode && failure.fieldPath == ["code"]
+        }
+    }
+}

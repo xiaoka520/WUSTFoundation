@@ -26,14 +26,14 @@ enum CardSM2 {
     static func encrypt(_ message: [UInt8], publicKey: [UInt8]) throws -> [UInt8] {
         guard !message.isEmpty, publicKey.count == 65, publicKey[0] == 4,
               let x = Field(bytes: Array(publicKey[1...32])),
-              let y = Field(bytes: Array(publicKey[33...64])) else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
+              let y = Field(bytes: Array(publicKey[33...64])) else { throw WUSTOperation.cardLogin.issue(.format, "publicKey") }
         let b = Field(hex: "28E9FA9E9D9F5E344D5A9E4BCF6509A7F39789F515AB8F92DDBCBD414D940E93")
-        guard y * y == x * x * x - (x + x + x) + b else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
+        guard y * y == x * x * x - (x + x + x) + b else { throw WUSTOperation.cardLogin.issue(.format, "publicKey") }
         let recipient = Point(x: x, y: y)
         var scalar = [UInt8](repeating: 0, count: 32)
         while true {
             guard SecRandomCopyBytes(kSecRandomDefault, 32, &scalar) == errSecSuccess else {
-                throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+                throw WUSTOperation.cardLogin.issue(.business(.unavailable), "randomSource")
             }
             guard scalar.contains(where: { $0 != 0 }), scalar.lexicographicallyPrecedes(order) else { continue }
             let shared = recipient.multiplied(by: scalar)

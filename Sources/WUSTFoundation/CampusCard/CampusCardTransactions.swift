@@ -98,7 +98,7 @@ private struct TradeQuery: Encodable {
             dates = range
         } else {
             guard let month = calendar.dateInterval(of: .month, for: Date()) else {
-                throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+                throw WUSTOperation.transactions.issue(.inconsistent, "month")
             }
             dates = month.start...month.end.addingTimeInterval(-1)
         }
@@ -130,7 +130,7 @@ private struct TradeResponse: Decodable {
                 switch try CampusCardScalar(from: decoder).text {
                 case "0": value = false
                 case "1": value = true
-                default: throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+                default: throw WUSTOperation.transactions.issue(.format, "flag")
                 }
             }
         }
@@ -144,10 +144,10 @@ private struct TradeResponse: Decodable {
         let `in`, delay: Flag?
 
         func transaction(ledger: Bool) throws -> CampusCardTransaction {
-            guard var amount = amt.number else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
-            if ParsingDiagnostics.trace != nil, let balance, balance.number == nil { throw WUSTFailureReason.format }
+            guard var amount = amt.number else { throw WUSTOperation.transactions.issue(.format, "amt") }
+            if let balance, balance.number == nil { throw WUSTOperation.transactions.issue(.format, "balance") }
             if ledger {
-                guard let incoming = self.in?.value else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
+                guard let incoming = self.in?.value else { throw WUSTOperation.transactions.issue(.missing, "in") }
                 amount = incoming ? abs(amount) : -abs(amount)
             }
             return CampusCardTransaction(
@@ -192,7 +192,7 @@ extension CampusCardClient {
         let path = account == nil ? "user/tradeListByPage" : "user/balanceTradeList"
         let result: TradeResponse = try await post(path, payload: query)
         guard let count = result.totalCount.text.flatMap(Int.init), count >= 0 else {
-            throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+            throw WUSTOperation.transactions.issue(.inconsistent, "totalCount")
         }
         return try CampusCardTransactionPage(
             records: result.list.map { try $0.transaction(ledger: account != nil) },

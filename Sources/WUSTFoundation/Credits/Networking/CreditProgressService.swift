@@ -16,7 +16,7 @@ public struct CreditProgressService: Sendable {
         request.setValue(cookie, forHTTPHeaderField: "Cookie")
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse, let finalURL = response.url else {
-            throw CreditProgressError.invalidResponse
+            throw WUSTOperation.credits.issue(.unexpectedContent, "http")
         }
         if response.statusCode == 401 || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(finalURL.host ?? "") {
             throw CreditProgressError.authenticationRequired

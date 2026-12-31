@@ -1,6 +1,6 @@
 import Foundation
 public enum PTAError: LocalizedError, Sendable {
-    case invalidAccount, loginRequired, loginRejected, captchaRequired, mfaRequired, requestFailed, invalidResponse
+    case invalidAccount, loginRequired, loginRejected, captchaRequired, mfaRequired, requestFailed
     public var errorDescription: String? {
         switch self {
         case .invalidAccount: "请输入 PTA 邮箱或手机号和密码。"
@@ -9,7 +9,6 @@ public enum PTAError: LocalizedError, Sendable {
         case .captchaRequired: "PTA 要求人机验证。"
         case .mfaRequired: "PTA 要求多因素身份验证。"
         case .requestFailed: "PTA 请求失败。"
-        case .invalidResponse: "PTA 返回的数据不完整。"
         }
     }
 }
@@ -136,7 +135,7 @@ public final class PTAClient: Sendable {
         }
         let current: Current = try await request(URL(string: "https://passport.pintia.cn/api/u/current")!)
         if let user = current.user, !user.id.isEmpty { return }
-        guard current.phoneLogin == false, current.emailLogin == false else { throw PTAError.invalidResponse }
+        guard current.phoneLogin == false, current.emailLogin == false else { throw WUSTOperation.ptaLogin.issue(.inconsistent, "binding") }
         throw PTAError.loginRequired
     }
     public func fetchBoundStudents() async throws -> [PTAStudent] {
@@ -151,7 +150,7 @@ public final class PTAClient: Sendable {
         let data: Bindings = try await request(URL(string: "https://pintia.cn/api/student-users/bindings")!)
         return try data.studentUsers.compactMap {
             guard $0.organization?.name == Self.school else { return nil }
-            guard let number = $0.studentNumber, let name = $0.name else { throw PTAError.invalidResponse }
+            guard let number = $0.studentNumber, let name = $0.name else { throw WUSTOperation.ptaLogin.issue(.missing, "studentNumber") }
             return PTAStudent(studentNumber: number, name: name)
         }
     }
@@ -176,7 +175,7 @@ public final class PTAClient: Sendable {
             guard total == nil || total == result.total,
                   result.problemSets.allSatisfy({ seen.insert($0.id).inserted }),
                   seen.count <= result.total, !result.problemSets.isEmpty || result.total == 0
-            else { throw PTAError.invalidResponse }
+            else { throw WUSTOperation.ptaTasks.issue(.inconsistent, "problemSets") }
             total = result.total
             tasks += try result.tasks()
             page += 1
@@ -210,8 +209,7 @@ public final class PTAClient: Sendable {
             if login != nil, code != nil, (400..<500).contains(http.statusCode) { throw PTAError.loginRejected }
             throw PTAError.requestFailed
         }
-        do { return try decoder.decode(T.self, from: data) }
-        catch { throw PTAError.invalidResponse }
+        return try (login == nil ? WUSTOperation.ptaTasks : .ptaLogin).decode(T.self, from: data)
     }
     private struct Failure: Decodable {
         struct Detail: Decodable { let code: String }

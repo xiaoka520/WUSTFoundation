@@ -13,7 +13,6 @@ struct ExamPageLoader: Sendable {
             case .unexpectedRedirect: throw ExamError.unexpectedRedirect
             case .invalidEncoding: throw ExamError.invalidEncoding
             case .responseTooLarge: throw ExamError.responseTooLarge
-            case .invalidResponse: throw ExamError.invalidResponse
             }
         }
     }

@@ -19,7 +19,6 @@ extension WUSTOperation {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 throw CancellationError()
             }
-            if let failure = error as? WUSTFailure { throw failure }
             let failure = trace.map(error)
             trace.report(start: start, failure: failure)
             throw failure
@@ -36,7 +35,6 @@ extension WUSTOperation {
         switch error {
         case YuketangError.schoolLoginRequired, YuketangError.platformLoginRequired: return .business(.expired)
         case YuketangError.invalidCallback: return .redirect
-        case YuketangError.invalidResponse: return .format
         case YuketangError.accountMismatch: return .business(.accountMismatch)
         case SmartLaundryError.http(let status), WeLearnLoginError.httpStatus(let status),
              ZhihuishuLoginError.unexpectedStatusCode(let status), PersonalCenterError.unexpectedStatusCode(let status),
@@ -76,10 +74,9 @@ extension WUSTOperation {
         case PersonalCenterError.unavailable, ZhihuishuLoginError.schoolUnavailable, ZhihuishuCourseError.directoryUnavailable,
              ZhihuishuCourseError.directoriesFailed, CampusCardError.serviceDisabled, SecondClassError.casServiceNotRegistered,
              PasskeyRegistrationError.deviceNotFound, PasskeyRegistrationError.browserIdentityUnavailable: return .business(.unavailable)
-        case SmartLaundryError.invalidResponse, WeLearnTaskError.invalidResponse, WeLearnLoginError.invalidResponse,
-             AuthServerPasswordRecoveryError.invalidResponse, PersonalCenterError.invalidResponse, PasskeyRegistrationError.invalidResponse,
-             PasskeyRegistrationError.invalidChallenge, PasskeyRegistrationError.invalidRelyingParty, SecondClassError.invalidResponse,
-             ZhihuishuLoginError.invalidResponse, ZhihuishuCourseError.invalidList, HTTPError.invalidEncoding, HTTPError.invalidResponse:
+        case SmartLaundryError.response(let failure): return failure.reason
+        case PasskeyRegistrationError.invalidChallenge, PasskeyRegistrationError.invalidRelyingParty,
+             ZhihuishuCourseError.invalidList, HTTPError.invalidEncoding:
             return .format
         default: return .unexpected
         }

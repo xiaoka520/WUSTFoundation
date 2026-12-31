@@ -4,7 +4,6 @@ import SwiftSoup
 public enum AuthServerLoginError: Error, Sendable, Equatable, LocalizedError {
     case invalidInput
     case invalidForm
-    case invalidResponse
     public enum ResponseFailure: Sendable, Equatable {
         case unexpectedHost, responseTooLarge, invalidEncoding, nonHTTPResponse, missingURL
         case invalidServerTime, invalidMethodResponse
@@ -37,7 +36,6 @@ public enum AuthServerLoginError: Error, Sendable, Equatable, LocalizedError {
             case .invalidServerTime: "无法读取学校认证服务器的时间。"
             case .invalidMethodResponse: "无法确认二次验证方式是否切换成功。"
             }
-        case .invalidResponse: "学校认证返回无法识别的响应。"
         case .unexpectedStatusCode(let status): "学校认证返回 HTTP \(status)。"
         case .loginNotCompleted: "学校认证尚未完成，可能需要额外验证。"
         case .teachingSessionNotEstablished: "教务页面要求返回认证，尚未确认教务会话已建立。"

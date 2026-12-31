@@ -4,7 +4,7 @@ import Foundation
 struct CampusCardCipher {
     func unwrap(_ base64: String) throws -> Data {
         guard let data = Data(base64Encoded: base64), !data.isEmpty, data.count.isMultiple(of: 16) else {
-            throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+            throw WUSTOperation.cardQuery.issue(.format, "data")
         }
         let keys = CardSM4.decryptionKeys(Array("w687-9+3C_H&je_5".utf8))
         var result = Data(capacity: data.count)
@@ -13,7 +13,7 @@ struct CampusCardCipher {
         }
         guard let padding = result.last, (1...16).contains(padding),
               result.suffix(Int(padding)).allSatisfy({ $0 == padding }) else {
-            throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+            throw WUSTOperation.cardQuery.issue(.format, "payload")
         }
         result.removeLast(Int(padding))
         return result
@@ -22,7 +22,7 @@ struct CampusCardCipher {
     func seal(_ payload: Data, publicKey: String) throws -> String {
         let unwrapped = try unwrap(publicKey)
         guard unwrapped.count == 130, let key = String(data: unwrapped, encoding: .ascii),
-              let bytes = CardSM2.decodeHex(key) else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
+              let bytes = CardSM2.decodeHex(key) else { throw WUSTOperation.cardQuery.issue(.format, "publicKey") }
         let sealed = try CardSM2.encrypt(Array(payload), publicKey: bytes)
         return sealed.map { String(format: "%02x", $0) }.joined()
     }

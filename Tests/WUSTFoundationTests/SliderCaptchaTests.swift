@@ -63,13 +63,13 @@ struct SliderCaptchaTests {
             try await service.verify(challenge, solution: solution, using: session)
         }
         let invalid = AuthServerCaptchaService(baseURL: URL(string: "https://slider.test/boolean/")!)
-        await #expect(throws: SliderCaptchaError.invalidResponse) {
+        await #expect {
             try await invalid.verify(challenge, solution: solution, using: session)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .type }
         let fractional = AuthServerCaptchaService(baseURL: URL(string: "https://slider.test/fractional/")!)
-        await #expect(throws: SliderCaptchaError.invalidResponse) {
+        await #expect {
             try await fractional.verify(challenge, solution: solution, using: session)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .type }
         let success = AuthServerCaptchaService(baseURL: URL(string: "https://slider.test/success/")!)
         try await success.verify(challenge, solution: solution, using: session)
     }

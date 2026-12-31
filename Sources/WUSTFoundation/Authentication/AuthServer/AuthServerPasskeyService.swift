@@ -46,7 +46,7 @@ public struct AuthServerPasskeyAssertion: Sendable, CustomStringConvertible {
 }
 
 public enum AuthServerPasskeyError: Error, Sendable, Equatable, LocalizedError {
-    case invalidBinding, unavailable, invalidResponse, invalidAssertion
+    case invalidBinding, unavailable, invalidAssertion
     case responseTooLarge, unexpectedRedirect, invalidChallenge, invalidRelyingParty, invalidCredentialList
 
     public var errorDescription: String? {
@@ -58,7 +58,6 @@ public enum AuthServerPasskeyError: Error, Sendable, Equatable, LocalizedError {
         case .invalidChallenge: "通行密钥登录挑战缺失或格式无效。"
         case .invalidRelyingParty: "通行密钥登录请求的域名无效或与学校不匹配。"
         case .invalidCredentialList: "学校返回的可用通行密钥列表无效。"
-        case .invalidResponse: "学校通行密钥响应不符合预期。"
         case .invalidAssertion: "通行密钥签名与本次学校登录挑战不匹配。"
         }
     }
@@ -138,9 +137,7 @@ struct AuthServerPasskeyService {
     }
 
     static func parseRequest(_ data: Data) throws -> Context {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse)
-        }
+        let root = try WUSTOperation.login.object(data)
         guard let result = root["result"] as? [String: Any], let request = result["request"] as? [String: Any] else {
             throw AuthServerPasskeyError.unavailable
         }
@@ -171,12 +168,12 @@ struct AuthServerPasskeyService {
         if let value = options["timeout"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
                   number.doubleValue.isFinite, number.doubleValue.rounded() == number.doubleValue,
-                  (1...300_000).contains(number.doubleValue) else { throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse) }
+                  (1...300_000).contains(number.doubleValue) else { throw WUSTOperation.login.issue(.format, "timeout") }
             timeout = number.intValue
         } else { timeout = nil }
         let token: String?
         if let value = request["sessionToken"], !(value is NSNull) {
-            guard let string = value as? String, string.utf8.count < 16_384 else { throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse) }
+            guard let string = value as? String, string.utf8.count < 16_384 else { throw WUSTOperation.login.issue(.format, "requestId") }
             token = string
         } else { token = nil }
         return Context(options: AuthServerPasskeyRequest(challenge: challenge, relyingPartyID: rp,
@@ -194,7 +191,7 @@ struct AuthServerPasskeyService {
         var fields: [String: String] = [:]
         for input in try form.select("input[type=hidden][name]") {
             let name = try input.attr("name")
-            guard fields[name] == nil else { throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse) }
+            guard fields[name] == nil else { throw WUSTOperation.login.issue(.inconsistent, "form") }
             fields[name] = try input.attr("value")
         }
         guard fields["cllt"] == "fidoLogin", fields["_eventId"] == "submit",
@@ -218,7 +215,7 @@ struct AuthServerPasskeyService {
         fields["responseJson"] = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
         var form = URLComponents()
         form.queryItems = fields.keys.sorted().map { URLQueryItem(name: $0, value: fields[$0]) }
-        guard let encoded = form.percentEncodedQuery else { throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse) }
+        guard let encoded = form.percentEncodedQuery else { throw WUSTOperation.login.issue(.format, "form") }
         var request = URLRequest(url: loginURL)
         request.httpMethod = "POST"
         request.timeoutInterval = 30

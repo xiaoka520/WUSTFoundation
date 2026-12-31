@@ -89,7 +89,7 @@ public struct NoticeService: Sendable {
         } catch HTTPError.responseTooLarge {
             throw NoticeError.documentTooLarge
         } catch is HTTPError {
-            throw NoticeError.invalidResponse
+            throw WUSTOperation.notice.issue(.unexpectedContent, "http")
         }
         if result.http.statusCode == 401 || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(result.url.host ?? "") {
             throw NoticeError.authenticationRequired

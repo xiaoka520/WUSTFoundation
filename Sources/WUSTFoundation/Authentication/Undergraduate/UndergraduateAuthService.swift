@@ -2,7 +2,6 @@ import Foundation
 
 public enum UndergraduateAuthServiceError: Error, Equatable, Sendable, LocalizedError {
     case invalidURL
-    case invalidResponse
     case unexpectedStatusCode(Int)
     case cookieMissing
     case invalidEncoding //UTF-8解码失败
@@ -20,7 +19,6 @@ public enum UndergraduateAuthServiceError: Error, Equatable, Sendable, Localized
     public var errorDescription: String? {
         switch self {
         case .invalidURL: "教务请求地址无效。"
-        case .invalidResponse: "教务会话校验收到无法识别的响应。"
         case .unexpectedStatusCode(let status): "教务会话校验返回 HTTP \(status)。"
         case .cookieMissing: "校验前没有适用于学生信息页的教务 Cookie。"
         case .invalidEncoding: "教务会话响应无法按 UTF-8 解码。"
@@ -103,7 +101,7 @@ public struct UndergraduateAuthService {
             delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: service))
         try AuthServerNavigation.checkGateway(data: data, url: response.url)
         guard let http = response as? HTTPURLResponse, let url = http.url else {
-            throw ParsingDiagnostics.located(UndergraduateAuthServiceError.invalidResponse)
+            throw WUSTOperation.teaching.issue(.unexpectedContent, "http")
         }
         guard url == request.url || AuthServerNavigation.reachedService(service, at: url) else {
             throw UndergraduateAuthServiceError.sessionRedirected
@@ -113,7 +111,7 @@ public struct UndergraduateAuthService {
         }
         if url == request.url {
             guard case .form = try AuthServerNavigation.loginPage(in: data) else {
-                throw ParsingDiagnostics.located(UndergraduateAuthServiceError.invalidResponse)
+                throw WUSTOperation.teaching.issue(.unexpectedContent, "loginPage")
             }
             return false
         }
@@ -135,7 +133,7 @@ public struct UndergraduateAuthService {
         LoginSessionDiagnostic.record(.sessionCheckResponse, using: session, response: response, body: data, diagnostics: diagnostics)
 
         guard let httpResponse = response as? HTTPURLResponse else {
-            throw ParsingDiagnostics.located(UndergraduateAuthServiceError.invalidResponse)
+            throw WUSTOperation.teaching.issue(.unexpectedContent, "http")
         }
         guard httpResponse.statusCode == 200 else {
             throw UndergraduateAuthServiceError.unexpectedStatusCode(httpResponse.statusCode)
@@ -160,7 +158,7 @@ public struct UndergraduateAuthService {
         if html.contains("不存在") { throw UndergraduateAuthServiceError.studentRecordNotFound }
         if html.contains("500") { throw UndergraduateAuthServiceError.remoteSystemError }
         if html.lowercased().contains("script") { throw UndergraduateAuthServiceError.invalidSession }
-        throw ParsingDiagnostics.located(UndergraduateAuthServiceError.invalidResponse)
+        throw WUSTOperation.teaching.issue(.unexpectedContent, "sessionPage")
 
     }
 

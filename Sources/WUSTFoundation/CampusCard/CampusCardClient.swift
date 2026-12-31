@@ -6,7 +6,7 @@ public enum CampusCardError: LocalizedError, Equatable {
     case invalidPaymentLimits, invalidCardPassword, passwordCheckFailed
     case invalidSelection, bindingUnconfirmed
     case loginRequired, serviceDisabled, missingRoom, missingBalance, missingReading
-    case loginFailed, invalidResponse, rejected, httpStatus(Int)
+    case loginFailed, rejected, httpStatus(Int)
 
     public var errorDescription: String? {
         switch self {
@@ -23,7 +23,6 @@ public enum CampusCardError: LocalizedError, Equatable {
         case .missingRoom: "未获取到已绑定的房间"
         case .missingBalance: "未获取到校园卡余额"
         case .missingReading: "未获取到电表读数"
-        case .invalidResponse: "一卡通返回的数据格式异常"
         case .rejected: "一卡通未能完成请求"
         case .httpStatus(let status): "一卡通请求失败（HTTP \(status)）"
         }
@@ -116,7 +115,7 @@ public struct CampusCardSessionSnapshot: Codable, Sendable, CustomStringConverti
         func valid(_ value: String) -> Bool {
             !value.isEmpty && value.utf8.allSatisfy { (33...126).contains($0) }
         }
-        guard valid(access), refresh.map(valid) ?? true else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
+        guard valid(access), refresh.map(valid) ?? true else { throw WUSTOperation.cardLogin.issue(.format, "session") }
         self.init(accessToken: access, refreshToken: refresh)
     }
 }
@@ -155,27 +154,17 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
         try Task.checkCancellation()
         let next: CampusCardSessionSnapshot = try await CampusCardHTTP(session: session)
             .post("auth/updateToken", ["refreshToken": refresh])
-        guard next.refreshToken != nil else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
+        guard next.refreshToken != nil else { throw WUSTOperation.refresh.issue(.missing, "refreshToken") }
         return Self(snapshot: next, session: session, owner: owner)
     }
 
     /// Independent of dormitory binding. A missing or masked balance is never zero.
     public func cardBalance() async throws -> Decimal {
-        if ParsingDiagnostics.trace != nil {
-            enum BalanceKey: String, CodingKey, CaseIterable { case resultData, user, balance }
-            struct RequiredInfo: Decodable {
-                struct User: Decodable { let balance: CampusCardScalar }
-                let user: User
-            }
-            let info: RequiredInfo = try await post("user/info")
-            guard let amount = info.user.balance.number else {
-                throw DecodingError.dataCorrupted(.init(codingPath: BalanceKey.allCases, debugDescription: "Invalid amount"))
-            }
-            return amount
-        }
         let info: UserInfo = try await post("user/info")
-        guard let value = info.user?.balance?.number else { throw CampusCardError.missingBalance }
-        return value
+        guard let amount = info.user.balance.number else {
+            throw WUSTOperation.balance.issue(.format, "resultData.user.balance")
+        }
+        return amount
     }
 
     private static let electric = ["utilityType": "electric", "appId": "electric"]
@@ -245,14 +234,14 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
         body["locationType"] = requested.rawValue
         let page: LocationPage = try await post("utilities/location", body)
         let key = page.locationType.rawValue
-        guard fields[key] == nil else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
+        guard fields[key] == nil else { throw WUSTOperation.cardQuery.issue(.inconsistent, "locationType") }
         let next: Kind?
         if page.end {
             next = nil
         } else {
             guard let value = page.nextLocationType.flatMap(Kind.init(rawValue:)),
                   value != page.locationType, fields[value.rawValue] == nil else {
-                throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+                throw WUSTOperation.cardQuery.issue(.inconsistent, "nextLocationType")
             }
             next = value
         }
@@ -261,7 +250,7 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
         return try page.locationList.map { item in
             guard let id = item.id.text, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   seen.insert(id).inserted, !item.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+                throw WUSTOperation.cardQuery.issue(.inconsistent, "locationList")
             }
             var path = fields
             path[key] = id
@@ -403,7 +392,6 @@ struct CampusCardHTTP: Sendable {
         if let trace {
             trace.report(start: start, status: response.http.statusCode, expected: .json,
                          actual: ParsingDiagnostics.shape(response.data), mime: response.http.mimeType)
-            if response.http.statusCode == 200 { try ParsingDiagnostics.validate(response.data, expecting: .json) }
         }
         switch response.http.statusCode {
         case 401: throw CampusCardError.loginRequired
@@ -420,16 +408,27 @@ struct CampusCardHTTP: Sendable {
 
     fileprivate func response<T: Decodable>(_ path: String, _ body: some Encodable, token: String?, transactionID: String? = nil) async throws -> T {
         let raw = try await send(path, body: JSONEncoder().encode(body), token: token, transactionID: transactionID)
+        let operation: WUSTOperation = switch path {
+        case "auth/updateToken": .refresh
+        case "auth/getEncrypt", "auth/host/pcauth": .cardLogin
+        case "user/info": T.self == Envelope<UserInfo>.self ? .balance : .cardQuery
+        case "card/pickupList", "card/lossList": .pickupRecords
+        case "user/tradeListType", "user/tradeListConfig", "user/tradeListByPage", "user/balanceTradeList": .transactions
+        case "utilities/bind", "user/updateLimit", "user/updateFacePay", "user/password/check": .cardChange
+        default: .cardQuery
+        }
         let decoder = JSONDecoder()
         do {
+            try ParsingDiagnostics.validate(raw, expecting: .json)
             var data = raw
             if let wrapped = try decoder.decode(Wrapper.self, from: raw).data {
                 data = try CampusCardCipher().unwrap(wrapped)
             }
             return try decoder.decode(T.self, from: data)
         } catch let error as DecodingError {
-            if ParsingDiagnostics.trace != nil { throw error }
-            throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+            throw operation.decodingFailure(error)
+        } catch let reason as WUSTFailureReason {
+            throw operation.issue(reason, "response")
         }
     }
 
@@ -498,8 +497,8 @@ struct CampusCardScalar: Decodable {
 }
 
 private struct UserInfo: Decodable {
-    struct User: Decodable { let balance: CampusCardScalar? }
-    let user: User?
+    struct User: Decodable { let balance: CampusCardScalar }
+    let user: User
 }
 private struct Utility: Decodable {
     let utilityType: String?
@@ -626,7 +625,7 @@ extension CampusCardClient {
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         let id: String = try await post("consume/transaction", ["datetime": formatter.string(from: Date())])
         guard !id.isEmpty, id.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+            throw WUSTOperation.cardQuery.issue(.format, "cardId")
         }
         try Task.checkCancellation()
         let _: ResponseStatus = try await CampusCardHTTP(session: session).response(
@@ -656,7 +655,7 @@ private struct PaymentInfo: Decodable {
         private func limits(_ status: CardStatus?, _ single: CampusCardScalar?, _ total: CampusCardScalar?) throws -> CampusCardPaymentLimits? {
             guard status?.visible == true else { return nil }
             guard let perTransaction = single?.number, let daily = total?.number else {
-                throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+                throw WUSTOperation.cardQuery.issue(.format, "limits")
             }
             return CampusCardPaymentLimits(perTransaction: perTransaction, daily: daily)
         }

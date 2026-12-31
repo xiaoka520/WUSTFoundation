@@ -50,7 +50,7 @@ struct PTAPage: Decodable {
             guard let raw else { return nil }
             if let value = try? Date(raw, strategy: .iso8601) { return value }
             guard let value = try? Date(raw, strategy: .iso8601.time(includingFractionalSeconds: true))
-            else { throw PTAError.invalidResponse }
+            else { throw WUSTOperation.ptaTasks.issue(.format, "deadline") }
             return value
         }
         return try problemSets.compactMap { entry in
@@ -58,11 +58,11 @@ struct PTAPage: Decodable {
                   entry.type != "MARKET" else { return nil }
             let id = entry.id
             guard !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }),
-                  let title = entry.name, !title.isEmpty else { throw PTAError.invalidResponse }
+                  let title = entry.name, !title.isEmpty else { throw WUSTOperation.ptaTasks.issue(.missing, "name") }
             let permanent = entry.timeType == "ALWAYS_AVAILABLE"
             let start = permanent ? nil : try date(entry.startAt)
             let end = permanent ? nil : try date(entry.endAt)
-            guard permanent || end != nil else { throw PTAError.invalidResponse }
+            guard permanent || end != nil else { throw WUSTOperation.ptaTasks.issue(.missing, "deadline") }
             let review = homeworkByProblemSetId?[id]?.peerReviewConfig
             return PTATask(id: id, title: title, organizationName: PTAClient.school,
                            ownerNickname: entry.ownerNickname, groups: userGroupsByProblemSetId?[id]?.items ?? [],

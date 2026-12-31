@@ -25,17 +25,16 @@ extension WUSTLoginClient {
 enum ZhihuishuSchoolSSO {
     static let entry = URL(string: "https://zhsoc.zhihuishu.com/api/authorize?source=wust")!
     static let service = "https://zhsoc.zhihuishu.com/api/callback?source=wust&platformType=1"
-    private static let invalid = ZhihuishuLoginError.invalidResponse
     private static let verification = ZhihuishuLoginError.additionalVerificationRequired
     static func exchange(studentID: String, school: URLSession, candidate: URLSession, loginUserAgent: String? = nil) async throws -> String {
         let cas = try await redirect(entry, using: candidate)
         try validate(cas, host: "auth.wust.edu.cn", path: "/authserver/login")
         guard try value("service", in: cas) == service,
-              URLComponents(url: cas, resolvingAgainstBaseURL: false)?.queryItems?.count == 1 else { throw invalid }
+              URLComponents(url: cas, resolvingAgainstBaseURL: false)?.queryItems?.count == 1 else { throw WUSTOperation.zhihuishuLogin.issue(.redirect, "casURL") }
         let callback = try await redirect(cas, using: school, loginUserAgent: loginUserAgent)
         try validate(callback, host: "zhsoc.zhihuishu.com", path: "/api/callback")
         guard try value("source", in: callback) == "wust", try value("platformType", in: callback) == "1",
-              try value("ticket", in: callback) != nil else { throw invalid }
+              try value("ticket", in: callback) != nil else { throw WUSTOperation.zhihuishuLogin.issue(.redirect, "callback") }
         let oauth = try await redirect(callback, using: candidate)
         try validate(oauth, host: "user.zhihuishu.com", path: "/zhsuser/oauth/school/ssologin/callback")
         let transit = try await redirect(oauth, using: candidate)
@@ -50,18 +49,23 @@ enum ZhihuishuSchoolSSO {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme == "https", parts.host == host, parts.percentEncodedPath == path,
               parts.user == nil, parts.password == nil, parts.port == nil || parts.port == 443,
-              parts.fragment == nil else { throw invalid }
+              parts.fragment == nil else { throw WUSTOperation.zhihuishuLogin.issue(.redirect, "origin") }
     }
     private static func value(_ name: String, in url: URL) throws -> String? {
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.filter { $0.name == name } ?? []
-        guard items.count <= 1 else { throw invalid }
+        guard items.count <= 1 else { throw WUSTOperation.zhihuishuLogin.issue(.inconsistent, "query") }
         guard let value = items.first?.value, !value.isEmpty else { return nil }
         return value
     }
     static func transitKey(_ url: URL) throws -> String {
         try validate(url, host: "login.zhihuishu.com", path: "/wxTransit/3")
-        guard try value("isLock", in: url) != "1", let key = try value("cacheId", in: url),
-              UUID(uuidString: key) != nil else { throw verification }
+        guard try value("isLock", in: url) != "1" else { throw verification }
+        guard let key = try value("cacheId", in: url) else {
+            throw WUSTOperation.zhihuishuLogin.issue(.missing, "cacheId")
+        }
+        guard UUID(uuidString: key) != nil else {
+            throw WUSTOperation.zhihuishuLogin.issue(.format, "cacheId")
+        }
         return key
     }
     struct Profile: Decodable {
@@ -92,7 +96,7 @@ enum ZhihuishuSchoolSSO {
         AuthServerRequestHeaders.apply(to: &request, ajax: false)
         if let loginUserAgent { request.setValue(loginUserAgent, forHTTPHeaderField: "User-Agent") }
         let (data, raw) = try await HTTPTransport().bounded(request, limit: 1_000_000, using: session, delegate: StopRedirect())
-        guard let http = raw as? HTTPURLResponse, http.url == url else { throw invalid }
+        guard let http = raw as? HTTPURLResponse, http.url == url else { throw WUSTOperation.zhihuishuLogin.issue(.redirect, "responseURL") }
         if http.statusCode == 200 { try ParsingDiagnostics.inspectPage(data) }
         if http.statusCode == 200 || http.statusCode == 401 {
             if url.host == "auth.wust.edu.cn" {
@@ -101,7 +105,7 @@ enum ZhihuishuSchoolSSO {
                 switch try AuthServerNavigation.loginPage(in: data) {
                 case .form: throw WUSTLoginClientError.notAuthenticated
                 case .unregistered: throw ZhihuishuLoginError.schoolUnavailable
-                case .unknown: throw invalid
+                case .unknown: throw WUSTOperation.zhihuishuLogin.issue(.unexpectedContent, "loginPage")
                 }
             }
             throw verification
@@ -110,18 +114,18 @@ enum ZhihuishuSchoolSSO {
             throw ZhihuishuLoginError.unexpectedStatusCode(http.statusCode)
         }
         guard let location = http.value(forHTTPHeaderField: "Location"),
-              let next = URL(string: location, relativeTo: url)?.absoluteURL else { throw invalid }
+              let next = URL(string: location, relativeTo: url)?.absoluteURL else { throw WUSTOperation.zhihuishuLogin.issue(.redirect, "location") }
         return next
     }
     private static func fetch<T: Decodable>(_ path: String, post: Bool = false, using session: URLSession) async throws -> T {
         try Task.checkCancellation()
-        guard let url = URL(string: "https://user.zhihuishu.com/zhsuser/" + path) else { throw invalid }
+        guard let url = URL(string: "https://user.zhihuishu.com/zhsuser/" + path) else { throw WUSTOperation.zhihuishuLogin.issue(.format, "requestURL") }
         var request = ZhihuishuSchoolSession.request(url)
         if post { request.httpMethod = "POST" }
         let (data, raw) = try await HTTPTransport().bounded(request, limit: 1_000_000, using: session, delegate: StopRedirect())
-        guard let http = raw as? HTTPURLResponse, http.url == url, data.count < 1_000_000 else { throw invalid }
+        guard let http = raw as? HTTPURLResponse, http.url == url, data.count < 1_000_000 else { throw WUSTOperation.zhihuishuLogin.issue(.redirect, "responseURL") }
         guard http.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(http.statusCode) }
-        return try ParsingDiagnostics.decode(T.self, from: data, fallback: invalid)
+        return try WUSTOperation.zhihuishuLogin.decode(T.self, from: data)
     }
     private final class StopRedirect: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

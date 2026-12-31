@@ -1,7 +1,6 @@
 import Foundation
 
 public enum StudentInfoServiceError: Error, LocalizedError {
-    case invalidResponse
     case unexpectedStatusCode(Int)
     case invalidEncoding
     case invalidURL
@@ -10,7 +9,6 @@ public enum StudentInfoServiceError: Error, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidResponse: "学籍信息响应无效。"
         case .unexpectedStatusCode(let status): "学籍信息查询失败（HTTP \(status)）。"
         case .invalidEncoding: "无法解码学籍信息页面。"
         case .invalidURL: "学籍信息查询地址无效。"
@@ -44,7 +42,7 @@ public struct StudentInfoService {
             switch error {
             case .unacceptableStatus(let code): throw StudentInfoServiceError.unexpectedStatusCode(code)
             case .invalidEncoding: throw StudentInfoServiceError.invalidEncoding
-            default: throw ParsingDiagnostics.located(StudentInfoServiceError.invalidResponse)
+            default: throw WUSTOperation.teaching.issue(.unexpectedContent, "studentRecord")
             }
         }
         LoginSessionDiagnostic.record(.studentInfoResponse, using: session, response: page.response,

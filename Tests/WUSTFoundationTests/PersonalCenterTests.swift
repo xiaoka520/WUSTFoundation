@@ -8,7 +8,7 @@ struct PersonalCenterTests {
         let scenes = try PersonalCenterService.scenes(from: html)
         #expect(scenes.first?.wid == "synthetic")
         #expect(scenes.first?.sceneName == "通行")
-        #expect(throws: PersonalCenterError.invalidResponse) { try PersonalCenterService.scenes(from: "<html>login</html>") }
+        #expect { try PersonalCenterService.scenes(from: "<html>login</html>") } throws: { ($0 as? WUSTFailure)?.code == .missing }
     }
     @Test func authenticationAndOtherBusinessFailuresAreDistinct() {
         #expect(throws: PersonalCenterError.authenticationRequired) { try PersonalCenterService.check("2106040302") }
@@ -23,8 +23,8 @@ struct PersonalCenterTests {
         }
         let image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
         let data = Data((#"{"errcode":"0","validTime":"15","qrCodeImageBase64":""# + image + #""}"#).utf8)
-        #expect(throws: PersonalCenterError.invalidResponse) {
+        #expect {
             try PersonalCenterService.qrCode(from: data, scene: scene, started: start, received: start.addingTimeInterval(16))
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
     }
 }

@@ -35,7 +35,6 @@ public enum LaundryResponseFailure: Error, Equatable, Sendable, LocalizedError {
 }
 public enum LaundryQueryError: Error, Equatable, LocalizedError {
     case invalidQuery
-    case invalidResponse
     case responseFailure(LaundryResponseFailure)
     case unexpectedStatusCode(Int)
     case rejected(Int)
@@ -43,7 +42,6 @@ public enum LaundryQueryError: Error, Equatable, LocalizedError {
         switch self {
         case .invalidQuery: "洗衣机查询参数无效。"
         case .responseFailure(let reason): reason.localizedDescription
-        case .invalidResponse: "无法识别设备平台返回的设备数据。"
         case .unexpectedStatusCode(let status): "洗衣机查询失败（HTTP \(status)）。"
         case .rejected(let code): "设备平台拒绝了设备查询（业务码 \(code)）。"
         }

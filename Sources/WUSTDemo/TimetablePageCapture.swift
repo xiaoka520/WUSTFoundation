@@ -28,7 +28,7 @@ enum TimetablePageCapture {
         onSaved: @Sendable (URL) -> Void
     ) async throws -> TimetableCaptureResult {
         guard let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/xskb/xskb_list.do") else {
-            throw CaptureError.invalidResponse
+            throw CaptureError.missingRequestURL
         }
         var entryRequest = URLRequest(url: url)
         entryRequest.httpMethod = "GET"
@@ -67,7 +67,7 @@ enum TimetablePageCapture {
 
     private static func fetch(_ request: URLRequest, using session: URLSession) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse else { throw CaptureError.invalidResponse }
+        guard let response = response as? HTTPURLResponse else { throw CaptureError.nonHTTPResponse }
         guard response.statusCode == 200 else { throw CaptureError.unexpectedStatusCode(response.statusCode) }
         guard let requested = request.url, let final = response.url,
               final.scheme == requested.scheme, final.host == requested.host,

@@ -226,7 +226,7 @@ extension WUSTLoginClient {
         try checkActive(generation)
         if let pendingID, authentication.pendingReAuth?.id != pendingID { throw CancellationError() }
         guard let id = fields.accountSetting?.userid, !id.isEmpty else {
-            if checkCAS { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+            if checkCAS { throw WUSTOperation.login.issue(.inconsistent, "profile") }
             return false
         }
         guard id == username else { throw WUSTLoginClientError.studentIDMismatch }
@@ -356,7 +356,7 @@ extension WUSTLoginClient {
     // verified student ID opts in to binding all identity-bearing reads to that ID.
     nonisolated func checkStudentID(_ id: String?) throws {
         guard requireMatchingStudentID else { return }
-        guard let id, !id.isEmpty else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+        guard let id, !id.isEmpty else { throw WUSTOperation.login.issue(.missing, "accountSetting.userid") }
         guard id == username else { throw WUSTLoginClientError.studentIDMismatch }
     }
 

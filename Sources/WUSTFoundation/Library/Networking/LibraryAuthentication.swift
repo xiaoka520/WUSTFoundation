@@ -13,7 +13,7 @@ public enum LibraryAuthentication {
         request.timeoutInterval = 30
         request.setValue("text/html", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request, delegate: LibrarySSORedirectDelegate())
-        guard let http = response as? HTTPURLResponse, let url = http.url else { throw LibraryError.invalidResponse }
+        guard let http = response as? HTTPURLResponse, let url = http.url else { throw WUSTOperation.libraryPage.issue(.unexpectedContent, "http") }
         try validateLanding(url: url, status: http.statusCode, data: data)
     }
 

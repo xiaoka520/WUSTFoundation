@@ -8,8 +8,8 @@ struct LibraryPageLoader: Sendable {
         do {
             response = try await HTTPTransport().send(request, using: session, replay: .readOnly,
                                                       redirect: followsRedirects ? .follow : .reject)
-        } catch is HTTPError { throw LibraryError.invalidResponse }
-        guard let requestedURL = request.url else { throw LibraryError.invalidResponse }
+        } catch is HTTPError { throw WUSTOperation.libraryPage.issue(.unexpectedContent, "http") }
+        guard let requestedURL = request.url else { throw WUSTOperation.libraryPage.issue(.missing, "requestURL") }
         let httpResponse = response.http
         let finalURL = response.url
         let data = response.data

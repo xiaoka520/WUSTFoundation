@@ -3,7 +3,6 @@ public enum ChaoxingInboxError: Error, Equatable, LocalizedError {
     case loginForm
     case authenticationRequired
     case unexpectedStatusCode(Int)
-    case invalidResponse
     case response(ChaoxingInboxResponseIssue)
     case rejected
     public var errorDescription: String? {
@@ -11,7 +10,6 @@ public enum ChaoxingInboxError: Error, Equatable, LocalizedError {
         case .loginForm: return "超星返回了登录页面，请重新登录。"
         case .authenticationRequired: return "超星登录会话未建立或已失效。"
         case .unexpectedStatusCode(let status): return "超星请求失败（HTTP \(status)）。"
-        case .invalidResponse: return "无法识别超星返回的数据。"
         case .rejected: return "超星拒绝了通知查询。"
         case .response(let issue):
             let reason = switch issue.reason {
@@ -148,7 +146,7 @@ struct ChaoxingInbox {
     func send(_ request: URLRequest, using session: URLSession) async throws -> (data: Data, status: Int) {
         let (data, response) = try await session.data(for: request, delegate: InboxRedirects())
         guard let http = response as? HTTPURLResponse, let url = http.url else {
-            throw ChaoxingInboxError.invalidResponse
+            throw WUSTOperation.inbox.issue(.unexpectedContent, "http")
         }
         if request.url == Self.entry, http.statusCode == 200,
            url.scheme == "https", url.host == "auth.wust.edu.cn", (url.port ?? 443) == 443,

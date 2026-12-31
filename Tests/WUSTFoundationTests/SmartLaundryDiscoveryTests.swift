@@ -53,9 +53,9 @@ private func smartLaundryService() -> SmartLaundryDiscovery {
     await #expect(throws: SmartLaundryError.loginRequired) {
         try await service.fetchNearbyStores(credential: SmartLaundryCredential(token: "expired"))
     }
-    await #expect(throws: SmartLaundryError.invalidResponse) {
+    await #expect {
         try await service.fetchMachineGroups(storeID: "bad", credential: credential)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
 }
 @Test func smartLaundryIncompleteReserveUsesStoreTagsWithoutInventingCounts() async throws {
     let groups = try await smartLaundryService().fetchMachineGroups(
@@ -149,9 +149,9 @@ private func smartLaundryService() -> SmartLaundryDiscovery {
     #expect(item.deviceNo == "8" && item.deviceID == "sample-id")
     #expect(item.createdAt != nil && item.statusRemark == "订单完成")
     #expect(item.estimatedEndTime == nil)
-    await #expect(throws: SmartLaundryError.invalidResponse) {
+    await #expect {
         try await service.fetchOrderDetail(orderID: item.id, credential: token)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
     await #expect(throws: SmartLaundryError.invalidInput) {
         try await service.fetchOrderDetail(orderID: "../history", credential: token)
     }

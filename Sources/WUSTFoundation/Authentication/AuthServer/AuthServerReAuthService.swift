@@ -241,20 +241,14 @@ public struct AuthServerReAuthService: Sendable {
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         let http = try AuthServerLoginService.http(response)
         guard http.url?.host == Self.host, http.url?.path == Self.sendPath else {
-            throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
-        }
-        if ParsingDiagnostics.trace != nil {
-            try ParsingDiagnostics.validate(data, expecting: .json)
-            struct Answer: Decodable { let res: String }
-            _ = try JSONDecoder().decode(Answer.self, from: data)
+            throw WUSTOperation.sendCode.issue(.redirect, "sendURL")
         }
         return try Self.parseSendResponse(data)
     }
 
     static func parseSendResponse(_ data: Data) throws -> AuthServerReAuthSMSSending {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let res = object["res"] as? String else {
-            throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
-        }
+        let object = try WUSTOperation.sendCode.object(data)
+        let res = try WUSTOperation.sendCode.required(object, "res", as: String.self)
         let codeTime = nonNegativeInt(object["codeTime"])
         let mobile = (object["mobile"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(32)) }
         let message = (object["returnMessage"] as? String).map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)) }
@@ -310,8 +304,8 @@ public struct AuthServerReAuthService: Sendable {
         let finished = Date()
         let http = try AuthServerLoginService.http(response)
         guard http.url?.scheme == "https", http.url?.host == Self.host, http.url?.path == "/authserver/systemTime",
-              (http.url?.port ?? 443) == 443,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+              (http.url?.port ?? 443) == 443 else { throw WUSTOperation.submitCode.issue(.redirect, "systemTimeURL") }
+        let object = try WUSTOperation.submitCode.object(data)
         let text = (object["systemTime"] as? String) ?? ((object["data"] as? [String: Any])?["systemTime"] as? String)
         guard let serverTime = Self.parseServerTime(text, now: finished) else { throw AuthServerLoginError.responseFailure(.invalidServerTime) }
         return (serverTime, started.addingTimeInterval(finished.timeIntervalSince(started) / 2))
@@ -438,7 +432,7 @@ public struct AuthServerReAuthService: Sendable {
                     throw OTPBindingError.malformedResponse(httpStatus: http.statusCode)
                 }
             }
-            guard let httpStatus else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+            guard let httpStatus else { throw WUSTOperation.submitCode.issue(.unexpectedContent, "http") }
             return try Self.parseOTPBindingSendResponse(data, httpStatus: httpStatus)
         } catch HTTPError.responseTooLarge {
             throw AuthServerLoginError.responseFailure(.responseTooLarge)
@@ -468,9 +462,11 @@ public struct AuthServerReAuthService: Sendable {
             delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         let checkHTTP = try AuthServerLoginService.http(checkResponse)
         guard checkHTTP.url?.scheme == "https", checkHTTP.url?.host == Self.host, checkHTTP.url?.path == Self.otpCheckPath,
-              (checkHTTP.url?.port ?? 443) == 443,
-              let checkObject = try? JSONSerialization.jsonObject(with: checkData) as? [String: Any],
-              let errCode = Self.otpBindingStatusCode(checkObject["errCode"]) else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+              (checkHTTP.url?.port ?? 443) == 443 else { throw WUSTOperation.submitCode.issue(.redirect, "verificationURL") }
+        let checkObject = try WUSTOperation.submitCode.object(checkData)
+        guard let errCode = Self.otpBindingStatusCode(checkObject["errCode"]) else {
+            throw WUSTOperation.submitCode.badField(checkObject["errCode"], "errCode", expected: Int.self)
+        }
         guard errCode == 1, let sign = checkObject["data"] as? String, !sign.isEmpty, sign.utf8.count <= 4_096 else {
             throw OTPBindingError.codeRejected
         }
@@ -483,9 +479,11 @@ public struct AuthServerReAuthService: Sendable {
             delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, diagnostics: sessionDiagnostics))
         let http = try AuthServerLoginService.http(response)
         guard http.url?.scheme == "https", http.url?.host == Self.host, http.url?.path == Self.otpTokenPath,
-              (http.url?.port ?? 443) == 443,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let code = Self.otpBindingStatusCode(object["code"]) else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+              (http.url?.port ?? 443) == 443 else { throw WUSTOperation.submitCode.issue(.redirect, "verificationURL") }
+        let object = try WUSTOperation.submitCode.object(data)
+        guard let code = Self.otpBindingStatusCode(object["code"]) else {
+            throw WUSTOperation.submitCode.badField(object["code"], "code", expected: Int.self)
+        }
         guard code == 1, let inner = object["data"] as? [String: Any],
               let otpURL = inner["otpUrl"] as? String, !otpURL.isEmpty else {
             throw OTPBindingError.tokenFailed
@@ -493,7 +491,7 @@ public struct AuthServerReAuthService: Sendable {
         // The page sets `src="data:image/jpeg;base64,"+otpUrl`; otpUrl is the bare base64 payload.
         let jpeg = otpURL.hasPrefix("data:") ? otpURL : "data:image/jpeg;base64," + otpURL
         guard let image = Data(base64Encoded: jpeg.components(separatedBy: ",").last ?? ""), image.count <= 4_000_000 else {
-            throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
+            throw WUSTOperation.submitCode.issue(.business(.invalidImage), "data.otpUrl")
         }
         return image
     }
@@ -539,7 +537,7 @@ public struct AuthServerReAuthService: Sendable {
         }
         let http = try AuthServerLoginService.http(response)
         guard http.url?.host == Self.host, http.url?.path == Self.submitPath else {
-            throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
+            throw WUSTOperation.submitCode.issue(.redirect, "submitURL")
         }
         let code = try Self.submitAnswerCode(data)
         switch code {
@@ -575,32 +573,25 @@ public struct AuthServerReAuthService: Sendable {
               let location = http.value(forHTTPHeaderField: "Location"),
               let target = URL(string: location, relativeTo: source)?.absoluteURL,
               target.scheme == "https", target.user == nil, target.password == nil else {
-            throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
+            throw WUSTOperation.submitCode.issue(.redirect, "location")
         }
         if isView(target) { throw AuthServerReAuthError.challengeExpired }
         let isLogin = target.host == host && (target.port ?? 443) == 443 &&
             ["/authserver/login", "/lyuapServer/login"].contains(target.path)
         let isService = target.host == challenge.service.host &&
             (target.port ?? 443) == (challenge.service.port ?? 443) && target.path == challenge.service.path
-        guard isLogin || isService else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+        guard isLogin || isService else { throw WUSTOperation.submitCode.issue(.redirect, "service") }
         return true
     }
 
-    /// The `code` of a reAuthSubmit answer. Empty or malformed JSON is `invalidResponse`, never
-    /// acceptance and never a reason to attempt the CAS follow-up.
+    /// Only a nonempty string can initiate the CAS follow-up.
     static func submitAnswerCode(_ data: Data) throws -> String {
         struct Answer: Decodable { let code: String }
-        do {
-            try ParsingDiagnostics.validate(data, expecting: .json)
-            let code = try JSONDecoder().decode(Answer.self, from: data).code
-            guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw WUSTFailureReason.format
-            }
-            return code
-        } catch {
-            if ParsingDiagnostics.trace != nil { throw error }
-            throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
+        let code = try WUSTOperation.submitCode.decode(Answer.self, from: data).code
+        guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw WUSTOperation.submitCode.issue(.format, "code")
         }
+        return code
     }
 
     static func installDeviceFingerprint(_ identifier: String, using storage: HTTPCookieStorage?) {
@@ -636,7 +627,7 @@ public struct AuthServerReAuthService: Sendable {
             data: data, response: response, service: challenge.service, using: session
         ) { return }
         let http = try AuthServerLoginService.http(response)
-        guard let final = http.url else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+        guard let final = http.url else { throw WUSTOperation.submitCode.issue(.missing, "responseURL") }
         try AuthServerNavigation.checkGateway(data: data, url: final)
         if Self.isView(final) { throw AuthServerReAuthError.challengeExpired }
         guard AuthServerNavigation.reachedService(challenge.service, at: final) else {

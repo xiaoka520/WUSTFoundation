@@ -21,7 +21,7 @@ public struct SecondClassService: Sendable {
         request.setValue("text/html", forHTTPHeaderField: "Accept")
         let (data, response) = try await HTTPTransport().bounded(request, limit: 4_000_000, using: session, delegate: SecondClassSSORedirectDelegate())
         guard let http = response as? HTTPURLResponse, let url = http.url else {
-            throw ParsingDiagnostics.located(SecondClassError.invalidResponse)
+            throw WUSTOperation.secondClassTranscript.issue(.unexpectedContent, "http")
         }
         guard url.scheme == "https", (url.port ?? 443) == 443, url.user == nil, url.password == nil,
               !(300..<400).contains(http.statusCode) else { throw SecondClassError.unexpectedRedirect }
@@ -36,7 +36,7 @@ public struct SecondClassService: Sendable {
             switch try AuthServerNavigation.loginPage(in: data) {
             case .form where url.path == "/authserver/login": throw SecondClassError.loginForm
             case .unregistered: throw SecondClassError.casServiceNotRegistered
-            default: throw ParsingDiagnostics.located(SecondClassError.invalidResponse)
+            default: throw WUSTOperation.secondClassTranscript.issue(.unexpectedContent, "loginPage")
             }
         }
         guard Self.isStudentAffairsURL(url), url.path == Self.entryURL.path else {
@@ -65,9 +65,9 @@ public struct SecondClassService: Sendable {
             URLQueryItem(name: "appName", value: "dektapp")
         ]
         let data = try await fetchData(makeRequest(url: components.url!), using: session)
-        let configuration = try ParsingDiagnostics.object(data, fallback: SecondClassError.invalidResponse)
+        let configuration = try WUSTOperation.secondClassTranscript.object(data)
         guard let modules = configuration["MODULES"], !(modules is NSNull) else {
-            throw ParsingDiagnostics.fieldFailure(configuration["MODULES"], fallback: SecondClassError.invalidResponse)
+            throw WUSTOperation.secondClassTranscript.badField(configuration["MODULES"], "MODULES", expected: [Any].self)
         }
     }
 
@@ -79,8 +79,7 @@ public struct SecondClassService: Sendable {
         } catch let error as SecondClassError {
             throw error
         } catch {
-            if ParsingDiagnostics.trace != nil { throw error }
-            throw ParsingDiagnostics.located(SecondClassError.invalidResponse)
+            throw WUSTOperation.secondClassTranscript.failure(for: error, diagnosticID: ParsingDiagnostics.trace?.id ?? UUID())
         }
     }
 
@@ -100,7 +99,7 @@ public struct SecondClassService: Sendable {
             request, limit: 4_000_000, using: session, delegate: SecondClassRedirectDelegate()
         )
         guard let http = response as? HTTPURLResponse, let finalURL = http.url else {
-            throw ParsingDiagnostics.located(SecondClassError.invalidResponse)
+            throw WUSTOperation.secondClassTranscript.issue(.unexpectedContent, "http")
         }
         if http.statusCode == 401 { throw SecondClassError.authenticationRequired }
         if (300..<400).contains(http.statusCode) {
@@ -211,12 +210,12 @@ struct SecondClassNumber: Decodable {
         if let text = try? container.decode(String.self) {
             guard let number = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")),
                   text.range(of: #"\A[0-9]+(?:\.[0-9]+)?\z"#, options: .regularExpression) != nil else {
-                throw ParsingDiagnostics.located(SecondClassError.invalidResponse)
+                throw WUSTOperation.secondClassTranscript.issue(.format, "credits")
             }
             value = number
         } else {
             value = try container.decode(Decimal.self)
         }
-        guard !value.isNaN, value >= 0 else { throw ParsingDiagnostics.located(SecondClassError.invalidResponse) }
+        guard !value.isNaN, value >= 0 else { throw WUSTOperation.secondClassTranscript.issue(.inconsistent, "credits") }
     }
 }

@@ -2,7 +2,6 @@ import Foundation
 
 public enum ExamError: Error, Equatable, Sendable, LocalizedError {
     case invalidURL
-    case invalidResponse
     case responseTooLarge
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
@@ -21,7 +20,6 @@ public enum ExamError: Error, Equatable, Sendable, LocalizedError {
         switch self {
         case .invalidURL: return "考试安排查询地址无效。"
         case .responseTooLarge: return "考试安排页面超过大小限制。"
-        case .invalidResponse: return "考试安排响应无效。"
         case .unexpectedStatusCode(let code): return "考试安排请求失败（HTTP \(code)）。"
         case .unexpectedRedirect: return "考试安排请求跳转到了非预期页面。"
         case .authenticationRequired: return "考试安排查询需要有效的教务会话。"

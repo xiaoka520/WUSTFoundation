@@ -34,9 +34,9 @@ struct HTTPTransport: Sendable {
                 continue
             }
             try Task.checkCancellation()
-            guard let http = result.1 as? HTTPURLResponse else { throw HTTPError.invalidResponse }
+            guard let http = result.1 as? HTTPURLResponse else { throw WUSTOperation.transport.issue(.unexpectedContent, "http") }
             if let limit = maximumResponseBytes, result.0.count > limit { throw HTTPError.responseTooLarge }
-            guard let url = http.url, let requestedURL = request.url else { throw HTTPError.invalidResponse }
+            guard let url = http.url, let requestedURL = request.url else { throw WUSTOperation.transport.issue(.missing, "responseURL") }
             let response = HTTPResponse(data: result.0, http: http, url: url)
             try response.validateRedirect(redirect, requestedURL: requestedURL)
             return response

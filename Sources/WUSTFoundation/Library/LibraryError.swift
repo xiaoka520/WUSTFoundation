@@ -34,7 +34,6 @@ public enum LibraryPayloadFailure: Error, Equatable, Sendable, LocalizedError {
 
 public enum LibraryError: Error, Equatable, Sendable, LocalizedError {
     case invalidURL
-    case invalidResponse
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
     case casServiceNotRegistered
@@ -52,7 +51,6 @@ public enum LibraryError: Error, Equatable, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidURL: return "图书馆请求地址无效。"
-        case .invalidResponse: return "图书馆返回了无效响应。"
         case .unexpectedStatusCode(let code): return "图书馆请求失败（HTTP \(code)）。"
         case .unexpectedRedirect: return "图书馆请求跳转到非预期地址。"
         case .casServiceNotRegistered: return "图书馆 CAS 服务地址未注册，请更新登录配置。"

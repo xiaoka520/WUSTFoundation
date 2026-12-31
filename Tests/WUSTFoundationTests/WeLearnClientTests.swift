@@ -41,9 +41,9 @@ struct WeLearnClientTests {
         #expect(start.host == "sso.sflep.com" && start.path == "/idsvr/external/challenge")
         #expect(start.query?.contains("scheme=Apple") == true)
         let callback = URL(string: "https://welearn.sflep.com/signin-sflep?code=test&state=fixture")!
-        await #expect(throws: WeLearnLoginError.invalidResponse) {
+        await #expect {
             try await client.completeApple(URL(string: callback.absoluteString + "changed")!)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .redirect }
         _ = try await client.beginApple()
         let cookies = ["sso.sflep.com", ".sflep.com", "appleid.apple.com", "sso.sflep.com.example.org"].compactMap {
             HTTPCookie(properties: [.name: "fixture", .value: "sample", .domain: $0, .path: "/"])
@@ -82,9 +82,9 @@ struct WeLearnClientTests {
     }
     @Test func rejectsMismatchedCallback() async throws {
         let client = try WeLearnClient(account: "other@example.invalid", protocols: [WeLearnFixture.self])
-        await #expect(throws: WeLearnLoginError.invalidResponse) {
+        await #expect {
             try await client.login(password: "sample")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .redirect }
     }
     @Test func verificationSteps() async throws {
         let client = try WeLearnClient(account: "example@example.invalid", protocols: [WeLearnFixture.self])

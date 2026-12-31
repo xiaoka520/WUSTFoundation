@@ -923,7 +923,7 @@ struct WUSTLoginClientTests {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
         LoginTestServer.shared.update { $0.blankPageBody = "unexpected response" }
-        await #expect(throws: UndergraduateAuthServiceError.invalidResponse) { try await client.ensureSession() }
+        await #expect { try await client.ensureSession() } throws: { ($0 as? WUSTFailure)?.code == .unexpectedContent }
         LoginTestServer.shared.update { $0.blankPageBody = "" }
         #expect(isAuthenticated(try await client.ensureSession()))
     }

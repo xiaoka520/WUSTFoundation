@@ -3,7 +3,6 @@ import Foundation
 public enum NoticeError: Error, Equatable, LocalizedError {
     case invalidURL
     case unsupportedURL
-    case invalidResponse
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
     case authenticationRequired
@@ -22,7 +21,6 @@ public enum NoticeError: Error, Equatable, LocalizedError {
         switch self {
         case .invalidURL: return "通知地址无效。"
         case .unsupportedURL: return "该地址不在当前通知接口支持的页面范围内，请查看原文。"
-        case .invalidResponse: return "通知站点返回了无效响应。"
         case .unexpectedStatusCode(let code): return "通知请求失败（HTTP \(code)）。"
         case .unexpectedRedirect: return "通知跳转到了非预期页面。"
         case .authenticationRequired: return "该通知需要学校身份认证，请通过原文入口登录查看。"

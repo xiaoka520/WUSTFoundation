@@ -328,7 +328,7 @@ struct PasskeyRegistrationTests {
         #expect(server.requests("isUserRecheckNecessary").isEmpty)
         server.reset { $0.needsVerification = false; $0.listedOwner = nil }
         let noOwner = try registration()
-        await #expect(throws: PasskeyRegistrationError.invalidResponse) { try await noOwner.remove(binding: binding) }
+        await #expect { try await noOwner.remove(binding: binding) } throws: { ($0 as? WUSTFailure)?.code == .missing }
         #expect(server.requests("deleteDevice").isEmpty)
     }
 
@@ -461,10 +461,10 @@ struct PasskeyRegistrationTests {
         #expect(await record.created == 0)
         server.reset { $0.needsVerification = false }
         let invalid = try registration(record: record)
-        await #expect(throws: PasskeyRegistrationError.invalidResponse) {
+        await #expect {
             try await invalid.register(createCredential: { _ in try RegistrationServer.credential(origin: "https://example.com") },
                 discardCredential: { _ in await record.discard() })
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .format }
         #expect(await record.discarded == 1)
         #expect(server.requests("finishRegister").isEmpty)
     }

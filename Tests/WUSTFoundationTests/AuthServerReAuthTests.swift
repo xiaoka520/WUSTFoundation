@@ -451,9 +451,9 @@ struct AuthServerReAuthTests {
         }
         for target in ["http://auth.wust.edu.cn/authserver/login", "https://other.invalid/", "https://auth.wust.edu.cn:8000/authserver/login", "https://user:pass@auth.wust.edu.cn/authserver/login", "https://bkjx.wust.edu.cn/other"] {
             let response = HTTPURLResponse(url: source, statusCode: 302, httpVersion: nil, headerFields: ["Location": target])!
-            #expect(throws: AuthServerLoginError.invalidResponse) {
+            #expect {
                 try AuthServerReAuthService.isSubmitContinuation(response, for: challenge)
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .redirect }
         }
         let expired = HTTPURLResponse(url: source, statusCode: 302, httpVersion: nil, headerFields: ["Location": ReAuthServer.view.absoluteString])!
         #expect(throws: AuthServerReAuthError.challengeExpired) {
@@ -494,8 +494,12 @@ struct AuthServerReAuthTests {
         #expect(await client.pendingReAuthChallenge == nil)
         #expect(ReAuthServer.shared.requests().filter { $0 == "GET /authserver/login" }.count == 1)
         // Empty / malformed answers are never acceptance.
-        for body in ["{}", #"{"code":""}"#, #"{"msg":"ok"}"#, #"{"code":1}"#, "not json"] {
-            #expect(throws: AuthServerLoginError.invalidResponse) { try AuthServerReAuthService.submitAnswerCode(Data(body.utf8)) }
+        let malformed: [(String, WUSTErrorCode)] = [
+            ("{}", .missing), (#"{"code":""}"#, .format), (#"{"msg":"ok"}"#, .missing),
+            (#"{"code":1}"#, .type), (#"{"code":null}"#, .null), ("not json", .format), ("  ", .empty)
+        ]
+        for (body, expected) in malformed {
+            #expect { try AuthServerReAuthService.submitAnswerCode(Data(body.utf8)) } throws: { ($0 as? WUSTFailure)?.code == expected }
         }
     }
 }

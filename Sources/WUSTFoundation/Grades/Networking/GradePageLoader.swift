@@ -13,7 +13,6 @@ struct GradePageLoader: Sendable {
             case .unexpectedRedirect: throw GradeError.unexpectedRedirect
             case .invalidEncoding: throw GradeError.invalidEncoding
             case .responseTooLarge: throw GradeError.responseTooLarge
-            case .invalidResponse: throw GradeError.invalidResponse
             }
         }
     }

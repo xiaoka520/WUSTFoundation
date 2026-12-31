@@ -11,7 +11,6 @@ public enum AuthServerPasswordRecoveryError: Error, Sendable, Equatable, Localiz
     case invalidInput
     case invalidStep
     case operationInProgress
-    case invalidResponse
     case additionalIdentityVerificationRequired
     case rejected(code: String, message: String?, retryAfterSeconds: Int?)
     case passwordRejected(message: String?)
@@ -21,7 +20,6 @@ public enum AuthServerPasswordRecoveryError: Error, Sendable, Equatable, Localiz
         case .invalidInput: "找回密码的输入信息无效。"
         case .invalidStep: "当前步骤已失效，请重新发起密码找回。"
         case .operationInProgress: "上一次密码找回操作尚未结束。"
-        case .invalidResponse: "无法识别学校密码找回接口的响应。"
         case .additionalIdentityVerificationRequired: "学校要求进一步核验身份，请在学校页面完成验证。"
         case .rejected: "学校未接受本次密码找回请求。"
         case .passwordRejected: "学校未接受新密码，请检查密码要求。"
@@ -80,7 +78,7 @@ public actor AuthServerPasswordRecovery {
             URLQueryItem(name: "ltId", value: id), URLQueryItem(name: "codeType", value: "2")
         ])
         guard image.http.mimeType?.hasPrefix("image/") == true, !image.data.isEmpty else {
-            throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+            throw WUSTOperation.recoverPassword.issue(.business(.invalidImage), "captcha")
         }
         captchaID = id
         return Captcha(image: image.data, id: id)
@@ -100,12 +98,12 @@ public actor AuthServerPasswordRecovery {
         let result = try await post("passwordRetrieve/checkUserInfo", accountFields)
         accountFields.merge(try result.requiredFields(), uniquingKeysWith: { _, new in new })
         guard let sign = accountFields["sign"] as? String, !sign.isEmpty else {
-            throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+            throw WUSTOperation.recoverPassword.badField(accountFields["sign"], "sign", expected: String.self)
         }
 
         let tenant = try await object("tenant/info", query: [URLQueryItem(name: "type", value: "1")])
         guard let methodList = tenant["retrieveMethod"] as? String else {
-            throw ParsingDiagnostics.fieldFailure(tenant["retrieveMethod"], fallback: AuthServerPasswordRecoveryError.invalidResponse)
+            throw WUSTOperation.recoverPassword.badField(tenant["retrieveMethod"], "retrieveMethod", expected: String.self)
         }
         let basic = methodList.split(separator: ",")
         let other = try await post("getRetrieveOtherMethod", ["sign": sign])
@@ -157,7 +155,7 @@ public actor AuthServerPasswordRecovery {
         submission["service"] = Self.encodedService
         let result = try await post("passwordRetrieve/resetLink", submission)
         guard let account = result.fields["loginNo"] as? String, !account.isEmpty else {
-            throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+            throw WUSTOperation.recoverPassword.badField(result.fields["loginNo"], "loginNo", expected: String.self)
         }
 
         fields = (submission as [String: Any]).merging(result.fields, uniquingKeysWith: { _, new in new })
@@ -197,7 +195,7 @@ public actor AuthServerPasswordRecovery {
         defer { busy = false }
         try await checkIdentityRequirement()
         let result = try await post("getAllPwdRules", ["sign": try sign(), "operationSource": 1])
-        guard let rules = result.payload as? [String] else { throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse) }
+        guard let rules = result.payload as? [String] else { throw WUSTOperation.recoverPassword.badField(result.payload, "passwordRules", expected: [String].self) }
         return rules
     }
 
@@ -274,7 +272,7 @@ public actor AuthServerPasswordRecovery {
 
     private func sign() throws -> String {
         guard let sign = fields["sign"] as? String, !sign.isEmpty else {
-            throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+            throw WUSTOperation.recoverPassword.badField(fields["sign"], "sign", expected: String.self)
         }
         return sign
     }
@@ -285,7 +283,7 @@ public actor AuthServerPasswordRecovery {
         ])
         let result = try Response(data)
         guard let number = result.payload as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else {
-            throw ParsingDiagnostics.fieldFailure(result.payload, fallback: AuthServerPasswordRecoveryError.invalidResponse)
+            throw WUSTOperation.recoverPassword.badField(result.payload, "datas", expected: Bool.self)
         }
         let required = number.boolValue
         if required { throw AuthServerPasswordRecoveryError.additionalIdentityVerificationRequired }
@@ -299,7 +297,7 @@ public actor AuthServerPasswordRecovery {
         _ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil
     ) async throws -> [String: Any] {
         let response = try await request(path, query: query, body: body)
-        return try ParsingDiagnostics.object(response.data, fallback: AuthServerPasswordRecoveryError.invalidResponse)
+        return try WUSTOperation.recoverPassword.object(response.data)
     }
 
     private func request(
@@ -342,7 +340,7 @@ public actor AuthServerPasswordRecovery {
                 URLQueryItem(name: "n", value: String(Int64(Date().timeIntervalSince1970 * 1000)))
             ])
             guard let encoded = value["publicKey"] as? String else {
-                throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+                throw WUSTOperation.recoverPassword.badField(value["publicKey"], "publicKey", expected: String.self)
             }
             key = try Self.parsePublicKey(encoded)
             publicKey = key
@@ -352,7 +350,7 @@ public actor AuthServerPasswordRecovery {
             throw AuthServerPasswordRecoveryError.invalidInput
         }
         guard let encrypted = SecKeyCreateEncryptedData(key, .rsaEncryptionPKCS1, data as CFData, nil) else {
-            throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+            throw WUSTOperation.recoverPassword.issue(.format, "contact")
         }
         return (encrypted as Data).base64EncodedString()
     }
@@ -390,12 +388,12 @@ private extension AuthServerPasswordRecovery {
 
         init(_ value: [String: Any]) throws {
             guard let code = value["code"] as? String ?? Self.integer(value["code"]).map(String.init) else {
-                throw ParsingDiagnostics.fieldFailure(value["code"], fallback: AuthServerPasswordRecoveryError.invalidResponse)
+                throw WUSTOperation.recoverPassword.badField(value["code"], "code", expected: Int.self)
             }
             payload = value["datas"]
             if let string = payload as? String, let data = string.data(using: .utf8) {
                 if code == "0", ParsingDiagnostics.shape(data) == .json {
-                    fields = try ParsingDiagnostics.object(data, fallback: AuthServerPasswordRecoveryError.invalidResponse)
+                    fields = try WUSTOperation.recoverPassword.object(data)
                 } else {
                     fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
                 }
@@ -410,7 +408,7 @@ private extension AuthServerPasswordRecovery {
         }
 
         func requiredFields() throws -> [String: Any] {
-            guard !fields.isEmpty else { throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse) }
+            guard !fields.isEmpty else { throw WUSTOperation.recoverPassword.issue(.missing, "datas") }
             return fields
         }
 
@@ -423,7 +421,7 @@ private extension AuthServerPasswordRecovery {
     static func checkPasswordScore(_ fields: [String: Any]) throws {
         func number(_ key: String) throws -> Int {
             guard let value = Response.integer(fields[key]) else {
-                throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+                throw WUSTOperation.recoverPassword.issue(.type, "passwordScore")
             }
             return value
         }
@@ -437,12 +435,12 @@ private extension AuthServerPasswordRecovery {
         case 3:
             guard let provided = fields["pwdMatchTypes"] as? String,
                   let required = fields["confPwdMatchTypes"] as? String else {
-                throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+                throw WUSTOperation.recoverPassword.issue(.type, "pwdMatchTypes")
             }
             passes = try number("pwdLength") >= number("confPwdLength")
                 && Set(required.split(separator: ",")).isSubset(of: Set(provided.split(separator: ",")))
         default:
-            throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+            throw WUSTOperation.recoverPassword.issue(.inconsistent, "pwdRule")
         }
         let message = fields["message"] as? String
         guard passes, message?.isEmpty != false else {
@@ -457,7 +455,7 @@ private extension AuthServerPasswordRecovery {
                 kSecAttrKeyType: kSecAttrKeyTypeRSA,
                 kSecAttrKeyClass: kSecAttrKeyClassPublic
               ] as CFDictionary, nil) else {
-            throw ParsingDiagnostics.located(AuthServerPasswordRecoveryError.invalidResponse)
+            throw WUSTOperation.recoverPassword.issue(.format, "publicKey")
         }
         return publicKey
     }

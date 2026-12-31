@@ -36,7 +36,6 @@ public enum SecondClassError: Error, Equatable, Sendable, LocalizedError {
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
     case rejected(String)
-    case invalidResponse
 
     public var errorDescription: String? {
         switch self {
@@ -49,7 +48,6 @@ public enum SecondClassError: Error, Equatable, Sendable, LocalizedError {
         case .rejected(let code):
             let safe = code.range(of: #"\A[A-Za-z0-9_-]{1,32}\z"#, options: .regularExpression) != nil ? code : "未知"
             return "第二课堂拒绝查询（业务码 \(safe)）。"
-        case .invalidResponse: return "第二课堂成绩单响应格式无法识别。"
         }
     }
 }

@@ -2,7 +2,6 @@ import Foundation
 
 public enum GradeError: Error, Equatable, Sendable, LocalizedError {
     case invalidURL
-    case invalidResponse
     case responseTooLarge
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
@@ -21,7 +20,6 @@ public enum GradeError: Error, Equatable, Sendable, LocalizedError {
         switch self {
         case .invalidURL: return "成绩查询地址无效。"
         case .responseTooLarge: return "成绩页面超过大小限制。"
-        case .invalidResponse: return "成绩查询响应无效。"
         case .unexpectedStatusCode(let code): return "成绩查询失败（HTTP \(code)）。"
         case .unexpectedRedirect: return "成绩查询跳转到了非预期页面。"
         case .authenticationRequired: return "成绩查询需要有效的教务会话。"

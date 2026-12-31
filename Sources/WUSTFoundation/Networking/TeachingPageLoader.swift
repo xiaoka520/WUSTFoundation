@@ -25,7 +25,7 @@ struct TeachingPageLoader: Sendable {
             }
             throw HTTPError.unexpectedRedirect(url)
         }
-        guard let original = request.url else { throw HTTPError.invalidResponse }
+        guard let original = request.url else { throw WUSTOperation.teaching.issue(.missing, "requestURL") }
         if response.http.statusCode == 401 {
             throw Failure.authenticationRequired
         }

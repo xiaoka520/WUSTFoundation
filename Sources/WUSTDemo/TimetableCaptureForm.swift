@@ -4,7 +4,7 @@ import SwiftSoup
 
 enum TimetableCaptureError: Error {
     case authenticationRequired
-    case invalidResponse
+    case missingRequestURL, nonHTTPResponse
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
     case sourceDirectoryUnavailable

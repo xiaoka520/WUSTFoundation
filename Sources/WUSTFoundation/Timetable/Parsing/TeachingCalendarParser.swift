@@ -19,7 +19,7 @@ public struct TeachingCalendarParser {
             for match in assignmentRegex.matches(in: source, range: range) {
                 let capture = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
                 guard let range = Range(capture, in: source) else {
-                    throw TimetableError.invalidResponse
+                    throw WUSTOperation.timetable.issue(.format, "week")
                 }
                 let label = String(source[range])
                     .replacingOccurrences(of: #"\/"#, with: "/")

@@ -31,7 +31,7 @@ public struct CampusCardPickupRecord: Decodable, Sendable, Equatable {
         publishTime = try fields.decode(String.self, forKey: .publishTime)
         ownerName = try fields.decode(String.self, forKey: .ownerName)
         guard let id = try fields.decode(CampusCardScalar.self, forKey: .ownerID).text, !id.isEmpty else {
-            throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
+            throw WUSTOperation.pickupRecords.issue(.format, "ownerID")
         }
         ownerID = id
     }
@@ -46,7 +46,7 @@ extension CampusCardClient {
         }
         let profile: Profile = try await post("user/info")
         guard let id = profile.user.idSerial.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !id.isEmpty else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
+              !id.isEmpty else { throw WUSTOperation.pickupRecords.issue(.format, "id") }
         let notices: [CampusCardRecoveryNotice]? = try await post("card/lossList", ["idSerial": id])
         return notices ?? []
     }

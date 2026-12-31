@@ -1,14 +1,15 @@
 import Foundation
 import OSLog
 public enum SmartLaundryError: Error, LocalizedError, Equatable {
-    case invalidInput, loginRequired, verificationRequired, invalidResponse
+    case invalidInput, loginRequired, verificationRequired
     case http(Int), rejected(Int)
+    case response(WUSTFailure)
     public var errorDescription: String? {
         switch self {
         case .invalidInput: "自助洗衣查询或登录参数无效。"
         case .loginRequired: "请重新登录自助洗衣。"
         case .verificationRequired: "请先在自助洗衣 App 中完成验证。"
-        case .invalidResponse: "无法识别自助洗衣返回的数据。"
+        case .response(let failure): failure.localizedDescription
         case .http(let status): "自助洗衣请求失败（HTTP \(status)）。"
         case .rejected(let code): "自助洗衣拒绝了请求（业务码 \(code)）。"
         }
@@ -89,11 +90,11 @@ public struct SmartLaundryDiscovery: Sendable {
         guard Self.validPhone(mobile), (4...8).contains(code.count),
               code.utf8.allSatisfy({ (48...57).contains($0) }) else { throw SmartLaundryError.invalidInput }
         let data = try await request("login", body: ["mobile": mobile, "captcha": code])
-        guard let result = data["data"] as? Object else { throw ParsingDiagnostics.fieldFailure(data["data"], fallback: SmartLaundryError.invalidResponse) }
+        guard let result = data["data"] as? Object else { throw WUSTOperation.laundryLogin.badField(data["data"], "data", expected: Object.self) }
         if let flag = result["isTempToken"], (flag as? Bool) != false && integer(flag) != 0 {
             throw SmartLaundryError.verificationRequired
         }
-        guard let token = result["token"] as? String else { throw ParsingDiagnostics.fieldFailure(result["token"], fallback: SmartLaundryError.invalidResponse) }
+        guard let token = result["token"] as? String else { throw WUSTOperation.laundryLogin.badField(result["token"], "token", expected: String.self) }
         return try SmartLaundryCredential(token: token, mobileID: mobileID)
     }
     private static func validPhone(_ value: String) -> Bool {
@@ -136,9 +137,12 @@ public struct SmartLaundryDiscovery: Sendable {
                 if !next.ids.isEmpty, fingerprints.contains(next.ids) { return result(.unknown) }
                 fingerprints.append(next.ids)
             }
-        } catch is WUSTFailureReason {
+        } catch let failure as WUSTFailure {
             try Task.checkCancellation()
-            return result(.failed(.invalidResponse))
+            return result(.failed(.response(failure)))
+        } catch let reason as WUSTFailureReason {
+            try Task.checkCancellation()
+            return result(.failed(.response(WUSTOperation.laundryDiscovery.failure(for: reason))))
         } catch let error as SmartLaundryError {
             try Task.checkCancellation()
             return result(.failed(error))
@@ -166,19 +170,19 @@ public struct SmartLaundryDiscovery: Sendable {
         if !term.isEmpty { query["keyword"] = term }
         let response = try await request("stores/near", query: query, credential: credential)
         guard let data = response["data"] as? Object else {
-            throw ParsingDiagnostics.fieldFailure(response["data"], fallback: SmartLaundryError.invalidResponse)
+            throw WUSTOperation.laundryDiscovery.badField(response["data"], "data", expected: Object.self)
         }
         guard let stores = data["storeList"] as? [Object] else {
-            throw ParsingDiagnostics.fieldFailure(data["storeList"], fallback: SmartLaundryError.invalidResponse)
+            throw WUSTOperation.laundryDiscovery.badField(data["storeList"], "storeList", expected: [Object].self)
         }
         var seen = Set<String>()
         let visible: [SmartLaundryStore] = try stores.compactMap { store in
             if store["storeInfo"] == nil || store["storeInfo"] is NSNull { return nil }
-            guard let items = store["storeInfo"] as? [Object] else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+            guard let items = store["storeInfo"] as? [Object] else { throw WUSTOperation.laundryDiscovery.badField(store["storeInfo"], "storeInfo", expected: [Object].self) }
             let rows: [SmartLaundryStoreInfo] = try items.compactMap { item in
-                guard let category = integer(item["category"]) else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+                guard let category = integer(item["category"]) else { throw WUSTOperation.laundryDiscovery.badField(item["category"], "storeInfo.category", expected: Int.self) }
                 guard let values = try? counts(item["access"], item["num"]) else {
-                    if category == 1 { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+                    if category == 1 { throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "storeInfo.access") }
                     return nil
                 }
                 let name = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -188,14 +192,14 @@ public struct SmartLaundryDiscovery: Sendable {
             }
             var idle = 0, total = 0
             for row in rows where row.isWasher {
-                guard total <= Int.max - row.total else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+                guard total <= Int.max - row.total else { throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "storeInfo.total") }
                 idle += row.idle
                 total += row.total
             }
             guard total > 0 else { return nil }
             let id = storeID(store)
             guard let id, !id.isEmpty, let name = store["name"] as? String, !name.isEmpty else {
-                throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse)
+                throw WUSTOperation.laundryDiscovery.issue(.missing, "store.name")
             }
             guard seen.insert(id).inserted else { return nil }
             let distance = number(store["distance"]).flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
@@ -210,7 +214,7 @@ public struct SmartLaundryDiscovery: Sendable {
         let response = try await request("devices/reserve", query: query, credential: credential)
         do {
             return try reserveGroups(response)
-        } catch SmartLaundryError.invalidResponse {
+        } catch let issue as WUSTFailure where issue.category == .data {
             try Task.checkCancellation()
             return try await fetchStoreMachineGroups(storeID: storeID, credential: credential)
         }
@@ -219,28 +223,24 @@ public struct SmartLaundryDiscovery: Sendable {
         guard !storeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SmartLaundryError.invalidInput }
         let query = ["storeId": storeID]
         let info = try await request("app/washer/store/info", query: query, credential: credential)
-        guard let data = info["data"] as? Object, let tags = data["deviceTags"] as? [Object],
-              !tags.isEmpty else {
-            throw ParsingDiagnostics.failure(SmartLaundryError.invalidResponse, "store/info data.deviceTags missing or empty")
-        }
+        let tags = try WUSTOperation.laundryDiscovery.required(info, "data.deviceTags", as: [Object].self)
+        guard !tags.isEmpty else { throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "data.deviceTags") }
         return try tags.map { tag in
             guard let values = try? counts(tag["idleNum"], tag["totalNum"]) else {
-                throw ParsingDiagnostics.failure(SmartLaundryError.invalidResponse, "store/info invalid idleNum/totalNum")
+                throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "data.deviceTags.idleNum")
             }
             return SmartLaundryMachineGroup(name: tag["deviceTypeName"] as? String ?? "未命名机型",
                                      idle: values.idle, total: values.total, waitMinutes: nil)
         }
     }
     private func reserveGroups(_ response: Object) throws -> [SmartLaundryMachineGroup] {
-        guard let data = response["data"] as? Object, let groups = data["devices"] as? [Object] else {
-            throw ParsingDiagnostics.failure(SmartLaundryError.invalidResponse, "reserve invalid data.devices")
-        }
+        let groups = try WUSTOperation.laundryDiscovery.required(response, "data.devices", as: [Object].self)
         return try groups.map { group in
             guard let device = group["device"] as? Object else {
-                throw ParsingDiagnostics.failure(SmartLaundryError.invalidResponse, "reserve invalid devices[].device")
+                throw WUSTOperation.laundryDiscovery.badField(group["device"], "data.devices.device", expected: Object.self)
             }
             guard let values = try? counts(device["free"], device["total"]) else {
-                throw ParsingDiagnostics.failure(SmartLaundryError.invalidResponse, "reserve invalid free/total")
+                throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "data.devices.device.free")
             }
             return SmartLaundryMachineGroup(name: device["deviceTypeName"] as? String ?? "未命名机型",
                                      idle: values.idle, total: values.total,
@@ -258,7 +258,7 @@ public struct SmartLaundryDiscovery: Sendable {
     }
     private func counts(_ available: Any?, _ capacity: Any?) throws -> (idle: Int, total: Int) {
         guard let idle = integer(available), let total = integer(capacity), idle >= 0, idle <= total else {
-            throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse)
+            throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "counts")
         }
         return (idle, total)
     }
@@ -280,15 +280,21 @@ public struct SmartLaundryDiscovery: Sendable {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        let operation: WUSTOperation
+        if credential == nil { operation = .laundryLogin }
+        else if path == "orders/create" || path.hasSuffix("/cancel") || path == "payment/arguments" || path.hasPrefix("ble/") {
+            operation = .laundryChange
+        } else if path.hasPrefix("orders/") || path.hasPrefix("app/payment/") { operation = .laundryOrder }
+        else { operation = .laundryDiscovery }
         let (bytes, response) = try await HTTPTransport().bounded(request, limit: 8_000_000, using: session, delegate: NoRedirect())
-        guard let http = response as? HTTPURLResponse else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+        guard let http = response as? HTTPURLResponse else { throw operation.issue(.unexpectedContent, "http") }
         if http.statusCode == 401 { throw SmartLaundryError.loginRequired }
         guard (200..<300).contains(http.statusCode) else { throw SmartLaundryError.http(http.statusCode) }
-        try ParsingDiagnostics.inspectPage(bytes)
-        if ParsingDiagnostics.trace != nil { try ParsingDiagnostics.validate(bytes, expecting: .json) }
+        do { try ParsingDiagnostics.validate(bytes, expecting: .json) }
+        catch let reason as WUSTFailureReason { throw operation.issue(reason, "response") }
         let json: Any
         do { json = try JSONSerialization.jsonObject(with: bytes) }
-        catch { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+        catch { throw operation.issue(.format, "response") }
         if path.hasPrefix("ble/") {
             if let array = json as? [Object], path == "ble/command/acquire" { return ["data": array] }
             if let object = json as? Object, object["code"] == nil, object["data"] == nil,
@@ -296,9 +302,9 @@ public struct SmartLaundryDiscovery: Sendable {
                 return ["data": object]
             }
         }
-        guard let result = json as? Object else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+        guard let result = json as? Object else { throw operation.issue(.type, "response") }
         guard let code = integer(result["code"]) else {
-            throw ParsingDiagnostics.fieldFailure(result["code"], fallback: SmartLaundryError.invalidResponse)
+            throw operation.badField(result["code"], "code", expected: Int.self)
         }
         if code == 401 { throw SmartLaundryError.loginRequired }
         guard code == 0 || code == 200 else {
@@ -338,12 +344,12 @@ public struct SmartLaundryOrder: Identifiable, Sendable, Equatable, CustomString
 extension SmartLaundryDiscovery {
     public func fetchRunningOrders(credential: SmartLaundryCredential) async throws -> [SmartLaundryOrder] {
         let response = try await request("orders/running", credential: credential)
-        guard let rows = response["data"] as? [Object] else { throw ParsingDiagnostics.fieldFailure(response["data"], fallback: SmartLaundryError.invalidResponse) }
+        guard let rows = response["data"] as? [Object] else { throw WUSTOperation.laundryOrder.badField(response["data"], "data", expected: [Object].self) }
         var orders: [SmartLaundryOrder] = []
         var seen = Set<String>()
         for row in rows {
             try Task.checkCancellation()
-            guard let id = orderField(row["orderId"]) else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+            guard let id = orderField(row["orderId"]) else { throw WUSTOperation.laundryOrder.issue(.missing, "orderId") }
             guard seen.insert(id).inserted else { continue }
             let detail = try await orderDetail(id: id, credential: credential)
             orders.append(try orderSnapshot(detail, summary: row))
@@ -354,7 +360,7 @@ extension SmartLaundryDiscovery {
         guard page > 0, size > 0 else { throw SmartLaundryError.invalidInput }
         let response = try await request("orders/history", query: ["page": String(page), "size": String(size)],
                                          credential: credential)
-        guard let rows = response["data"] as? [Object] else { throw ParsingDiagnostics.fieldFailure(response["data"], fallback: SmartLaundryError.invalidResponse) }
+        guard let rows = response["data"] as? [Object] else { throw WUSTOperation.laundryOrder.badField(response["data"], "data", expected: [Object].self) }
         return try rows.map { try orderSnapshot($0) }
     }
     public func fetchOrderDetail(orderID: String, credential: SmartLaundryCredential) async throws -> SmartLaundryOrder {
@@ -367,7 +373,7 @@ extension SmartLaundryDiscovery {
         }) else { throw SmartLaundryError.invalidInput }
         let response = try await request("orders/\(id)/detail", query: includePrice ? ["additional": "price"] : [:], credential: credential)
         guard let detail = response["data"] as? Object, orderField(detail["orderId"]) == id else {
-            throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse)
+            throw WUSTOperation.laundryOrder.issue(.inconsistent, "data.orderId")
         }
         return detail
     }
@@ -381,7 +387,7 @@ extension SmartLaundryDiscovery {
         return String(id)
     }
     private func orderSnapshot(_ row: Object, summary: Object = [:]) throws -> SmartLaundryOrder {
-        guard let id = orderField(row["orderId"]) else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+        guard let id = orderField(row["orderId"]) else { throw WUSTOperation.laundryOrder.issue(.missing, "orderId") }
         func field(_ key: String) -> String? { orderField(row[key]) ?? orderField(summary[key]) }
         let created = field("createAt").flatMap { text in
             (try? Date(text, strategy: .iso8601)) ??
@@ -392,7 +398,7 @@ extension SmartLaundryDiscovery {
             if let value = flag as? Bool { paused = value }
             else if let value = integer(flag) { paused = value != 0 }
             else if let text = flag as? String, let value = Bool(text.lowercased()) { paused = value }
-            else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
+            else { throw WUSTOperation.laundryOrder.issue(.type, "isPauseStatus") }
         }
         return SmartLaundryOrder(id: id, storeName: field("storeName"), deviceID: field("deviceId"),
                           deviceNo: field("deviceNo"), deviceTypeName: field("deviceTypeName"),

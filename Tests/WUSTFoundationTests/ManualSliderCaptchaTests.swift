@@ -53,12 +53,12 @@ struct ManualSliderCaptchaTests {
         defer { fixture.close() }
         let handle = ManualSliderCaptchaSession(using: fixture.session)
         let config = try await handle.webConfiguration()
-        await #expect(throws: AuthServerLoginError.invalidResponse) {
+        await #expect {
             try await handle.acceptWebVerification(id: config.id, pageURL: URL(string: "https://evil.invalid/authserver/login")!, cookies: cookies())
-        }
-        await #expect(throws: AuthServerLoginError.invalidResponse) {
+        } throws: { ($0 as? WUSTFailure)?.code == .redirect }
+        await #expect {
             try await handle.acceptWebVerification(id: config.id, pageURL: OfficialSliderWebPage.componentURL, cookies: [])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .missing }
         #expect(fixture.requests().count == 1)
         handle.cancel()
     }

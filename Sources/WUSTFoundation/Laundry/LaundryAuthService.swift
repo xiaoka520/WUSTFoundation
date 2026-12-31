@@ -6,7 +6,6 @@ public enum LaundryAuthError: Error, Equatable, LocalizedError {
     case loginRequired
     case unexpectedStatusCode(Int)
     case rejected(Int)
-    case invalidResponse
     case responseFailure(LaundryResponseFailure)
     case accountMismatch
     case unexpectedWebOrigin
@@ -19,7 +18,6 @@ public enum LaundryAuthError: Error, Equatable, LocalizedError {
         case .unexpectedStatusCode(let status): "设备平台请求失败（HTTP \(status)）。"
         case .rejected(let code): "设备平台服务端拒绝了请求（业务码 \(code)）。"
         case .responseFailure(let reason): reason.localizedDescription
-        case .invalidResponse: "设备平台响应格式无法识别。"
         case .accountMismatch: "设备平台返回的账号与已保存的凭据不一致。"
         case .unexpectedWebOrigin: "请在设备平台官方网页完成登录。"
         }
@@ -36,7 +34,7 @@ public struct LaundryAuthService: Sendable {
     public func sendSMSCode(to phone: String) async throws {
         try validatePhone(phone)
         let preflight: Bool? = try await post("common/isNeedCaptcha", fields: ["phone": phone])
-        guard let needsCaptcha = preflight else { throw LaundryAuthError.invalidResponse }
+        guard let needsCaptcha = preflight else { throw WUSTOperation.deviceLogin.issue(.missing, "captchaRequired") }
         guard !needsCaptcha else { throw LaundryAuthError.captchaRequired }
         let _: EmptyPayload? = try await post("common/sms/sendCode", fields: [
             "phone": phone, "template": "reg",
@@ -50,7 +48,7 @@ public struct LaundryAuthService: Sendable {
         let response: LoginPayload? = try await post("user/reg", fields: [
             "channel": "ios_app", "phone": phone, "verify": smsCode,
         ])
-        guard let token = response?.token, !token.isEmpty else { throw LaundryAuthError.invalidResponse }
+        guard let token = response?.token, !token.isEmpty else { throw WUSTOperation.deviceLogin.issue(.missing, "token") }
         return try await validate(token: token)
     }
     public func validate(token: String) async throws -> LaundryCredential {
@@ -69,7 +67,7 @@ public struct LaundryAuthService: Sendable {
     private func fetchUserID(token: String) async throws -> String {
         guard !token.isEmpty else { throw LaundryAuthError.loginRequired }
         let response: UserPayload? = try await post("user/info", fields: ["token": token])
-        guard let id = response?.id, !id.isEmpty else { throw LaundryAuthError.invalidResponse }
+        guard let id = response?.id, !id.isEmpty else { throw WUSTOperation.deviceLogin.issue(.missing, "id") }
         return id
     }
     private func validatePhone(_ phone: String) throws {
@@ -88,8 +86,6 @@ public struct LaundryAuthService: Sendable {
             throw LaundryAuthError.unexpectedStatusCode(status)
         } catch LaundryQueryError.responseFailure(let reason) {
             throw LaundryAuthError.responseFailure(reason)
-        } catch LaundryQueryError.invalidResponse {
-            throw LaundryAuthError.invalidResponse
         }
     }
     private struct EmptyPayload: Decodable {

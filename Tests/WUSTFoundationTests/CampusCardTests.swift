@@ -12,9 +12,9 @@ struct CampusCardTests {
         #expect(CardSM4.decrypt(block, keys: CardSM4.decryptionKeys(key)) == key)
         var invalid = [UInt8](repeating: 0, count: 65)
         invalid[0] = 4
-        #expect(throws: CampusCardError.invalidResponse) {
+        #expect {
             try CardSM2.encrypt([1], publicKey: invalid)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .format }
     }
 
     private var session: URLSession {
@@ -78,9 +78,9 @@ struct CampusCardTests {
         let type = try #require(filters.tradeTypes.first)
         let empty = try await client.balanceTransactions(account: account, type: type)
         #expect(empty.records.isEmpty && !empty.hasMore)
-        await #expect(throws: CampusCardError.invalidResponse) {
+        await #expect {
             try await client.balanceTransactions(account: account, type: type, page: 2)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .format }
     }
 
     @Test func lostCardNoticesUseCurrentAccount() async throws {
@@ -92,7 +92,7 @@ struct CampusCardTests {
         let empty = CampusCardClient(token: "empty", session: session)
         #expect(try await empty.lostCardNotices().isEmpty)
         let missingID = CampusCardClient(token: "invalid", session: session)
-        await #expect(throws: CampusCardError.invalidResponse) { try await missingID.lostCardNotices() }
+        await #expect { try await missingID.lostCardNotices() } throws: { ($0 as? WUSTFailure)?.code == .missing }
     }
 
     @Test func pickupRecordsAndRegistration() async throws {
@@ -204,16 +204,16 @@ struct CampusCardTests {
             try await CampusCardClient(token: "expired", session: session).renewed()
         }
         let bad = Data(#"{"accessToken":"bad\nheader"}"#.utf8)
-        #expect(throws: CampusCardError.invalidResponse) {
+        #expect {
             try JSONDecoder().decode(CampusCardSessionSnapshot.self, from: bad)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .format }
     }
 
     @Test func preservesRealZeroAndRejectsInvalidReadings() async throws {
         let meter = try await CampusCardClient(token: "zero", session: session).electricity()
         #expect(meter.balance == 0 && meter.estimatedBalance == nil && meter.cardBalance == 15)
         let invalid = CampusCardClient(token: "invalid", session: session)
-        await #expect(throws: CampusCardError.missingBalance) { try await invalid.cardBalance() }
+        await #expect { try await invalid.cardBalance() } throws: { ($0 as? WUSTFailure)?.code == .format }
         await #expect(throws: CampusCardError.missingReading) { try await invalid.electricity() }
     }
 
@@ -322,7 +322,7 @@ struct CampusCardTests {
         let other = CampusCardClient(token: "another", session: session)
         await #expect(throws: CampusCardError.invalidSelection) { try await other.electricityLocations(under: area) }
         let cyclic = CampusCardClient(token: "cycle", session: session)
-        await #expect(throws: CampusCardError.invalidResponse) { try await cyclic.electricityLocations() }
+        await #expect { try await cyclic.electricityLocations() } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
     }
 
     @Test func P0ReliabilityRefresh() async throws {

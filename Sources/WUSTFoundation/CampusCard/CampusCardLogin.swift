@@ -32,7 +32,7 @@ public struct CampusCardLogin: Sendable {
         }
         try Task.checkCancellation()
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) > 0 else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
+              CGImageSourceGetCount(source) > 0 else { throw WUSTOperation.cardLogin.issue(.business(.invalidImage), "captcha") }
         return Self(imageData: data, id: id, http: http)
     }
 

@@ -1,13 +1,23 @@
 import Foundation
 
-public enum WUSTService: Sendable { case authentication, campusCard, smartLaundry, weLearn, personalCenter, secondClass, zhihuishu, yuketang }
+public enum WUSTService: Sendable { case authentication, campusCard, smartLaundry, weLearn, personalCenter, secondClass, zhihuishu, yuketang, teaching, campusShuttle, chaoxing, library, notices, pta, laundry, network }
 public enum WUSTOperation: Sendable {
+    case teaching, cardLogin, shuttle, inbox, credits, exam, grade, timetable, trainingPlan, libraryPage, notice, ptaTasks, ptaLogin, showerPayment, deviceLogin, transport
     case login, sendCode, submitCode, balance, transactions, pickupRecords, refresh, saveSnapshot
     case registerPasskey, recoverPassword, laundryLogin, laundryDiscovery, laundryOrder, laundryChange
     case weLearnLogin, weLearnTasks, personalProfile, identityCode, secondClassTranscript
     case zhihuishuLogin, zhihuishuCourses, yuketangLogin, yuketangProfile, cardQuery, cardChange
     public var service: WUSTService {
         switch self {
+        case .teaching, .credits, .exam, .grade, .timetable, .trainingPlan: .teaching
+        case .cardLogin: .campusCard
+        case .shuttle: .campusShuttle
+        case .inbox: .chaoxing
+        case .libraryPage: .library
+        case .notice: .notices
+        case .ptaTasks, .ptaLogin: .pta
+        case .showerPayment, .deviceLogin: .laundry
+        case .transport: .network
         case .login, .sendCode, .submitCode: .authentication
         case .registerPasskey, .recoverPassword: .authentication
         case .laundryLogin, .laundryDiscovery, .laundryOrder, .laundryChange: .smartLaundry
@@ -139,7 +149,7 @@ public protocol WUSTError: LocalizedError, Sendable {
     var diagnosticID: UUID { get }
 }
 
-public struct WUSTFailure: WUSTError {
+public struct WUSTFailure: WUSTError, Equatable {
     public let operation: WUSTOperation
     public let reason: WUSTFailureReason
     public let diagnosticID: UUID
@@ -170,7 +180,7 @@ public struct WUSTFailure: WUSTError {
     }
     public var recovery: WUSTRecoveryAction {
         // A lost response to a write must never be treated as permission to submit again.
-        if operation == .cardChange || operation == .laundryChange || operation == .registerPasskey || operation == .recoverPassword {
+        if operation == .showerPayment || operation == .cardChange || operation == .laundryChange || operation == .registerPasskey || operation == .recoverPassword {
             switch reason {
             case .network, .http(500...599), .empty, .unexpectedContent, .format, .missing, .null, .type:
                 return .checkResult

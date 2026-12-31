@@ -2,7 +2,6 @@ import Foundation
 
 public enum TrainingPlanError: Error, Equatable, Sendable, LocalizedError {
     case invalidURL
-    case invalidResponse
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
     case authenticationRequired
@@ -16,7 +15,6 @@ public enum TrainingPlanError: Error, Equatable, Sendable, LocalizedError {
         switch self {
         case .authenticationRequired: return "培养方案查询需要有效的教务会话。"
         case .invalidURL: return "培养方案地址无效。"
-        case .invalidResponse: return "培养方案响应无效。"
         case .unexpectedStatusCode(let code): return "培养方案请求失败（HTTP \(code)）。"
         case .unexpectedRedirect: return "培养方案请求被转到非预期页面。"
         case .invalidEncoding: return "培养方案页面无法按 UTF-8 解码。"

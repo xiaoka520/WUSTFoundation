@@ -43,7 +43,7 @@ enum AuthServerPasswordResponse {
     /// `loginNotCompleted`; the caller keeps the same session to finish it.
     static func resolve(data: Data, response: URLResponse, loginURL: URL, service: URL) throws -> AuthServerPasswordOutcome {
         let response = try AuthServerLoginService.http(response)
-        guard let url = response.url, url.scheme == "https" else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+        guard let url = response.url, url.scheme == "https" else { throw WUSTOperation.login.issue(.redirect, "loginURL") }
         try AuthServerNavigation.checkGateway(data: data, url: url)
         if AuthServerReAuthService.isView(url) {
             let challenge = try AuthServerReAuthService.challenge(from: data, url: url)
@@ -58,8 +58,9 @@ enum AuthServerPasswordResponse {
         guard url.host == loginURL.host, url.port == loginURL.port, url.path == loginURL.path else {
             throw AuthServerLoginError.loginNotCompleted
         }
-        guard data.count < 12_000_000, let html = String(data: data, encoding: .utf8) else {
-            throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
+        guard data.count < 12_000_000 else { throw WUSTOperation.login.issue(.tooLarge, "loginPage") }
+        guard let html = String(data: data, encoding: .utf8) else {
+            throw WUSTOperation.login.issue(.format, "loginPage")
         }
         if let rejection = try credentialError(html) { throw rejection }
         throw AuthServerLoginError.loginNotCompleted

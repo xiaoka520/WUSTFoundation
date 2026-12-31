@@ -57,7 +57,7 @@ final class SchoolServiceTicket: NSObject, URLSessionTaskDelegate, Sendable {
         let service = site.serviceURL
         let (data, response) = try await AuthServerLoginService.load(request, using: session,
             delegate: SchoolServiceTicket(service: service))
-        guard let http = response as? HTTPURLResponse, let url = http.url else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+        guard let http = response as? HTTPURLResponse, let url = http.url else { throw WUSTOperation.login.issue(.unexpectedContent, "http") }
         if http.statusCode == 200 { try ParsingDiagnostics.inspectPage(data) }
         try AuthServerNavigation.checkGateway(data: data, url: url)
         // Only a form on the original CAS request is a negative result. A protected
@@ -65,7 +65,7 @@ final class SchoolServiceTicket: NSObject, URLSessionTaskDelegate, Sendable {
         if url == request.url {
             guard http.statusCode == 200 else { throw AuthServerLoginError.unexpectedStatusCode(http.statusCode) }
             guard case .form = try AuthServerNavigation.loginPage(in: data) else {
-                throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
+                throw WUSTOperation.login.issue(.unexpectedContent, "loginPage")
             }
             return false
         }

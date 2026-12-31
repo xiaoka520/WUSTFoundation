@@ -2,7 +2,6 @@ import Foundation
 
 public enum CreditProgressError: Error, Equatable, Sendable, LocalizedError {
     case invalidURL
-    case invalidResponse
     case unexpectedStatusCode(Int)
     case unexpectedRedirect
     case authenticationRequired
@@ -14,7 +13,6 @@ public enum CreditProgressError: Error, Equatable, Sendable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidURL: return "学分查询地址无效。"
-        case .invalidResponse: return "学分查询响应无效。"
         case .unexpectedStatusCode(let code): return "学分查询失败（HTTP \(code)）。"
         case .unexpectedRedirect: return "学分查询跳转到了非预期页面。"
         case .authenticationRequired: return "学分查询需要有效的教务会话。"

@@ -15,12 +15,11 @@ public enum YuketangError: LocalizedError, Sendable {
         switch self {
         case .schoolLoginRequired: "学校统一认证需要登录。"
         case .invalidCallback: "雨课堂登录跳转地址无效。"
-        case .invalidResponse: "雨课堂返回的数据格式异常。"
         case .platformLoginRequired: "雨课堂会话未建立。"
         case .accountMismatch: "雨课堂账号与当前学号不一致。"
         }
     }
-    case schoolLoginRequired, invalidCallback, invalidResponse, platformLoginRequired, accountMismatch
+    case schoolLoginRequired, invalidCallback, platformLoginRequired, accountMismatch
 }
 public actor YuketangSession {
     public nonisolated let studentID: String
@@ -53,13 +52,13 @@ public actor YuketangSession {
         if response.http.statusCode == 200 {
             try ParsingDiagnostics.inspectPage(response.data)
             try AuthServerNavigation.checkGateway(data: response.data, url: response.url)
-            guard case .form = try AuthServerNavigation.loginPage(in: response.data) else { throw ParsingDiagnostics.located(YuketangError.invalidResponse) }
+            guard case .form = try AuthServerNavigation.loginPage(in: response.data) else { throw WUSTOperation.yuketangLogin.issue(.unexpectedContent, "loginPage") }
             throw YuketangError.schoolLoginRequired
         }
         guard response.http.statusCode < 400 else { throw HTTPError.unacceptableStatus(response.http.statusCode) }
         guard [302, 303].contains(response.http.statusCode),
               let location = response.http.value(forHTTPHeaderField: "Location") else {
-            throw ParsingDiagnostics.located(YuketangError.invalidResponse)
+            throw WUSTOperation.yuketangLogin.issue(.missing, "location")
         }
         let callback = try Self.callback(location)
         let landing = try await HTTPTransport().send(URLRequest(url: callback), using: session, redirect: .reject, maximumResponseBytes: 2_000_000)
@@ -87,9 +86,9 @@ public actor YuketangSession {
                 data = success && login_status ? try fields.decode(User.self, forKey: .data) : nil
             }
         }
-        let profile = try ParsingDiagnostics.decode(Profile.self, from: data, fallback: YuketangError.invalidResponse)
+        let profile = try WUSTOperation.yuketangLogin.decode(Profile.self, from: data)
         guard profile.login_status else { return false }
-        guard let user = profile.data else { throw ParsingDiagnostics.located(YuketangError.invalidResponse) }
+        guard let user = profile.data else { throw WUSTOperation.yuketangProfile.issue(.missing, "data") }
         guard user.user_number == studentID else { throw YuketangError.accountMismatch }
         return true
     }

@@ -6,7 +6,6 @@ public enum PersonalCenterError: Error, Equatable, Sendable, LocalizedError {
     case authenticationRequired
     case unavailable
     case invalidScene
-    case invalidResponse
     case responseTooLarge
     case invalidImage
     case unexpectedStatusCode(Int)
@@ -18,7 +17,6 @@ public enum PersonalCenterError: Error, Equatable, Sendable, LocalizedError {
         case .unavailable: "个人中心没有可用的身份码场景或入口。"
         case .invalidScene: "身份码使用场景无效。"
         case .responseTooLarge: "个人中心响应超过大小限制。"
-        case .invalidResponse: "无法识别个人中心返回的数据。"
         case .invalidImage: "身份码图片无效。"
         case .unexpectedStatusCode(let status): "个人中心请求失败（HTTP \(status)）。"
         case .rejected: "个人中心拒绝了请求。"
@@ -66,10 +64,10 @@ public struct PersonalCenterService: Sendable {
         guard let raw = fields.identityQrCodeH5Url, !raw.isEmpty else { throw PersonalCenterError.unavailable }
         guard let page = URL(string: raw, relativeTo: Self.page)?.absoluteURL,
               Self.allowed(page), page.path == "/authserver/identityQrCode/getExIdentityQrCode.do" else {
-            throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse)
+            throw WUSTOperation.identityCode.issue(.redirect, "identityQrCodeH5Url")
         }
         let htmlData = try await load(page, referer: Self.page, using: session)
-        guard let html = String(data: htmlData, encoding: .utf8) else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+        guard let html = String(data: htmlData, encoding: .utf8) else { throw WUSTOperation.identityCode.issue(.format, "page") }
         let scenes = try Self.scenes(from: html)
         guard let scene = sceneID == nil ? scenes.first : scenes.first(where: { $0.wid == sceneID }) else {
             throw sceneID == nil ? PersonalCenterError.unavailable : PersonalCenterError.invalidScene
@@ -89,13 +87,13 @@ public struct PersonalCenterService: Sendable {
     func profile(using session: URLSession, includeAvatar: Bool = false) async throws -> Profile {
         let landing = try await load(Self.page, referer: Self.page, using: session)
         if ParsingDiagnostics.shape(landing) == .json {
-            let result = try ParsingDiagnostics.decode(EntryResponse.self, from: landing, fallback: PersonalCenterError.invalidResponse)
+            let result = try WUSTOperation.personalProfile.decode(EntryResponse.self, from: landing)
             try Self.check(result.code)
         }
         let data = try await load(Self.profile, referer: Self.page, using: session)
-        let result = try ParsingDiagnostics.decode(ProfileResponse.self, from: data, fallback: PersonalCenterError.invalidResponse)
+        let result = try WUSTOperation.personalProfile.decode(ProfileResponse.self, from: data)
         try Self.check(result.code)
-        guard var fields = result.data else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+        guard var fields = result.data else { throw WUSTOperation.personalProfile.issue(.missing, "data") }
         if !includeAvatar { fields.headImageIcon = nil }
         return fields
     }
@@ -121,18 +119,18 @@ public struct PersonalCenterService: Sendable {
             let (data, response) = try await HTTPTransport().bounded(
                 request, limit: Self.maximumResponseBytes, using: session, delegate: PersonalCenterRedirectPolicy()
             ) { response in
-                guard let http = response as? HTTPURLResponse, let final = http.url else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
-                guard Self.allowed(final) else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+                guard let http = response as? HTTPURLResponse, let final = http.url else { throw WUSTOperation.personalProfile.issue(.unexpectedContent, "http") }
+                guard Self.allowed(final) else { throw WUSTOperation.personalProfile.issue(.redirect, "host") }
                 if http.statusCode == 401 {
                     throw PersonalCenterError.authenticationRequired
                 }
                 guard http.statusCode == 200 else { throw PersonalCenterError.unexpectedStatusCode(http.statusCode) }
-                guard final.path == url.path || final.path == "/authserver/login" else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+                guard final.path == url.path || final.path == "/authserver/login" else { throw WUSTOperation.personalProfile.issue(.redirect, "path") }
             }
             try Task.checkCancellation()
             try ParsingDiagnostics.inspectPage(data)
             if response.url?.path == "/authserver/login" {
-                guard case .form = try AuthServerNavigation.loginPage(in: data) else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+                guard case .form = try AuthServerNavigation.loginPage(in: data) else { throw WUSTOperation.personalProfile.issue(.unexpectedContent, "loginPage") }
                 throw PersonalCenterError.authenticationRequired
             }
             return data
@@ -161,24 +159,24 @@ public struct PersonalCenterService: Sendable {
             let group = match.range(at: 1).location == NSNotFound ? 2 : 1
             guard let range = Range(match.range(at: group), in: source) else { continue }
             let text = String(source[range]).replacingOccurrences(of: "&quot;", with: "\"")
-            let scenes = try ParsingDiagnostics.decode([Scene].self, from: Data(text.utf8), fallback: PersonalCenterError.invalidResponse)
-            guard scenes.allSatisfy({ !$0.wid.isEmpty }) else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+            let scenes = try WUSTOperation.personalProfile.decode([Scene].self, from: Data(text.utf8))
+            guard scenes.allSatisfy({ !$0.wid.isEmpty }) else { throw WUSTOperation.identityCode.issue(.format, "tabList.wid") }
             return scenes
         }
-        throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse)
+        throw WUSTOperation.identityCode.issue(.missing, "tabList")
     }
 
     static func qrCode(from data: Data, scene: Scene, started: Date, received: Date) throws -> IdentityQRCode {
-        let response = try ParsingDiagnostics.decode(QRResponse.self, from: data, fallback: PersonalCenterError.invalidResponse)
+        let response = try WUSTOperation.personalProfile.decode(QRResponse.self, from: data)
         try check(response.errcode)
-        guard let lifetime = response.validTime, lifetime.isFinite, lifetime > 0 else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+        guard let lifetime = response.validTime, lifetime.isFinite, lifetime > 0 else { throw WUSTOperation.identityCode.issue(.inconsistent, "validTime") }
         guard let encoded = response.qrCodeImageBase64, encoded.utf8.count <= 12 * 1024 * 1024,
               encoded.hasPrefix("data:image/"), let comma = encoded.firstIndex(of: ","),
               encoded[..<comma].hasSuffix(";base64"), let image = Data(base64Encoded: String(encoded[encoded.index(after: comma)...])),
               image.count <= 8 * 1024 * 1024, let source = CGImageSourceCreateWithData(image as CFData, nil),
               CGImageSourceGetCount(source) > 0 else { throw PersonalCenterError.invalidImage }
         let expires = started.addingTimeInterval(lifetime)
-        guard expires > received else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+        guard expires > received else { throw WUSTOperation.identityCode.issue(.inconsistent, "expiresAt") }
         return IdentityQRCode(imageData: image, sceneID: scene.wid, sceneName: scene.sceneName, fetchedAt: received, expiresAt: expires)
     }
 

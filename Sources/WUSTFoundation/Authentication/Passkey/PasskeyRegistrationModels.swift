@@ -39,7 +39,7 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
     case invalidOperation
     case deviceNotFound
     case invalidApplicationName
-    case invalidDeviceName, invalidResponse, authenticationRequired, operationInProgress
+    case invalidDeviceName, authenticationRequired, operationInProgress
     case verificationNotPending, staleChallenge, unsupportedMethod, invalidInput
     case rejected(code: String)
     case requestRejected(endpoint: String, code: String, reason: String? = nil)
@@ -63,7 +63,6 @@ public enum PasskeyRegistrationError: Error, Sendable, Equatable, LocalizedError
         case .invalidChallenge: "设备密钥登记挑战缺失或格式无效。"
         case .invalidRelyingParty: "设备密钥登记请求的域名无效或与学校不匹配。"
         case .devicePageLimitExceeded: "已达到设备列表查询页数上限，无法确认目标密钥是否存在。"
-        case .invalidResponse: "学校设备密钥接口响应不符合预期。"
         case .authenticationRequired: "学校个人中心会话已失效，请重新登录。"
         case .operationInProgress: "设备密钥请求正在进行中。"
         case .verificationNotPending: "当前没有待完成的设备登记身份验证。"

@@ -60,7 +60,7 @@ struct ChaoxingCourses {
             request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         }
         let (data, response) = try await session.data(for: request, delegate: CourseRedirects())
-        guard let http = response as? HTTPURLResponse else { throw ChaoxingInboxError.invalidResponse }
+        guard let http = response as? HTTPURLResponse else { throw WUSTOperation.inbox.issue(.unexpectedContent, "http") }
         if http.statusCode == 401 || (300..<400).contains(http.statusCode) &&
             (http.value(forHTTPHeaderField: "Location").flatMap(URL.init(string:))?.host == "passport2.chaoxing.com") {
             throw ChaoxingInboxError.authenticationRequired
@@ -169,7 +169,9 @@ struct ChaoxingCourses {
                     .dnsLookupFailed, .notConnectedToInternet, .badServerResponse].contains(error.code)
         case ChaoxingInboxError.unexpectedStatusCode(let status):
             return [408, 500, 502, 503, 504].contains(status)
-        case ChaoxingInboxError.invalidResponse, is ChaoxingCourseError:
+        case let failure as WUSTFailure where failure.service == .chaoxing && failure.category == .data:
+            return true
+        case is ChaoxingCourseError:
             return true
         default:
             return (error as? CocoaError)?.code == .propertyListReadCorrupt

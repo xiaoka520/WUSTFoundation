@@ -1,12 +1,10 @@
 import Foundation
 public enum ShowerPaymentError: Error, Sendable, LocalizedError {
     case invalidOrder
-    case invalidResponse
     case invalidCashierParameters
     public var errorDescription: String? {
         switch self {
         case .invalidOrder: "淋浴订单信息无效。"
-        case .invalidResponse: "无法识别淋浴支付响应，请先核对订单状态。"
         case .invalidCashierParameters: "淋浴收银台参数无效，请先核对订单状态。"
         }
     }
@@ -35,7 +33,7 @@ public struct ShowerPaymentService: Sendable {
     public func createSettlement(preOrderNo: String, credential: LaundryCredential) async throws -> ShowerSettlement {
         try Self.validate(preOrderNo)
         let result: ShowerSettlement = try await post("order/afterPay/creating", fields: ["orderNo": preOrderNo], credential: credential)
-        if let id = result.orderID, id.isEmpty { throw ShowerPaymentError.invalidResponse }
+        if let id = result.orderID, id.isEmpty { throw WUSTOperation.showerPayment.issue(.format, "orderID") }
         return result
     }
     public func prepareCampusCardPayment(orderID: String, credential: LaundryCredential) async throws -> CampusCardPayment {
@@ -84,7 +82,7 @@ public struct ShowerPaymentService: Sendable {
         var fields = fields
         fields["token"] = credential.token
         do {
-            guard let result: T = try await api.post(path, fields: fields) else { throw ShowerPaymentError.invalidResponse }
+            guard let result: T = try await api.post(path, fields: fields) else { throw WUSTOperation.showerPayment.issue(.missing, "data") }
             return result
         } catch LaundryQueryError.rejected(2) { throw LaundryAuthError.loginRequired }
     }

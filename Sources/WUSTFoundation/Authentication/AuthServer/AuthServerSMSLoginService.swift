@@ -38,7 +38,7 @@ public struct AuthServerSMSLoginService: Sendable {
             delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn"))
         let http = try AuthServerLoginService.http(response)
         guard http.url == loginURL, data.count < 12_000_000,
-              let html = String(data: data, encoding: .utf8) else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+              let html = String(data: data, encoding: .utf8) else { throw WUSTOperation.sendCode.issue(.format, "loginPage") }
         let fields = try Self.formFields(html: html, loginURL: loginURL, account: account)
         _ = try await AuthServerCaptchaService(referer: loginURL).solveAndVerify(
             using: session, maxAttempts: maxSliderAttempts, diagnostics: diagnostics
@@ -49,7 +49,7 @@ public struct AuthServerSMSLoginService: Sendable {
             sms, using: session, limit: 1_000_000, delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn")
         )
         let sentHTTP = try AuthServerLoginService.http(sentResponse)
-        guard sentHTTP.url == sms.url else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+        guard sentHTTP.url == sms.url else { throw WUSTOperation.sendCode.issue(.redirect, "smsURL") }
         let result = try JSONDecoder().decode(CodeResponse.self, from: sentData)
         guard result.code == "success" else { throw AuthServerLoginError.smsCodeRejected(result.code) }
         try Task.checkCancellation()

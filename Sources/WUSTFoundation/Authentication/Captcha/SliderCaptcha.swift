@@ -32,7 +32,6 @@ public enum SliderCaptchaError: Error, Sendable, Equatable, LocalizedError {
     /// Consecutive unreliable challenges exhausted the independent image-refresh budget.
     case challengeRefreshLimitExceeded(Int)
     case encryptionFailed
-    case invalidResponse
     case unexpectedStatusCode(Int)
     case rejected(Int)
     case invalidAttempts
@@ -44,7 +43,6 @@ public enum SliderCaptchaError: Error, Sendable, Equatable, LocalizedError {
         case .noReliableMatch: "无法确定滑块位置，请尝试手动验证。"
         case .challengeRefreshLimitExceeded(let count): "滑块验证码刷新已达上限（\(count) 次）。"
         case .encryptionFailed: "滑块验证数据加密失败。"
-        case .invalidResponse: "无法识别滑块验证响应。"
         case .unexpectedStatusCode(let status): "滑块验证请求失败（HTTP \(status)）。"
         case .rejected(let code): "滑块验证未通过（业务码 \(code)）。"
         case .invalidAttempts: "滑块验证尝试次数无效。"
