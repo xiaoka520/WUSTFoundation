@@ -42,3 +42,10 @@ enum TimetableHTML {
         try TimetableParser().parse(from: page(cells: cells), term: term, maxWeek: 30, maxSection: 12)
     }
 }
+
+extension CompatibilitySamples {
+    static func pendingTask(id: Any, deadline: Any) -> [String: Any] {
+        ["TaskName": "sample", "TaskTypeName": "exercise", "TaskHref": "open(12)",
+         "TaskID": id, "EndDateStr": deadline]
+    }
+}

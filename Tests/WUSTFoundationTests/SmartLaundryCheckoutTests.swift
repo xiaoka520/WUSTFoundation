@@ -58,6 +58,10 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
         case "/api/v1/orders/7/detail":
             let paid = Self.attempts.withLock { $0.queries >= 2 }
             data = #"{"orderId":7,"deviceId":"A","payPrice":"0.01","status":10,"payFlag":\#(paid ? 1 : 0)}"#
+        case "/api/v1/orders/9/detail":
+            data = #"{"orderId":9,"deviceId":"A","payPrice":"1.00","status":10,"payFlag":0}"#
+        case "/api/v1/payment/methods" where query.contains(URLQueryItem(name: "orderId", value: "9")):
+            data = #"{"channels":null}"#
         case "/api/v1/orders/8/detail":
             data = #"{"orderId":8,"deviceId":"A","payPrice":true,"status":10,"payFlag":0}"#
         case "/api/v1/payment/arguments" where query.contains(URLQueryItem(name: "orderId", value: "7")):
@@ -202,4 +206,35 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
             ($0 as? WUSTFailure)?.fieldPath == ["promotionPrice"]
         }
     }
+}
+
+@Test func conflictingOrderChangesAreRejectedAcrossClients() async throws {
+    let token = try SmartLaundryCredential(token: "demo")
+    let other = try SmartLaundryCredential(token: "separate")
+    let api = checkoutService()
+    let washer = try await api.scanWasher(qrCode: sampleQR, credential: token)
+    let bill = try await api.fetchBill(orderID: "1", washer: washer, credential: token)
+    let key = LaundryMutations.Resource.order(bill.orderID)
+    let isolated = try SmartLaundryCredential(token: "isolated")
+    try await LaundryMutations.shared.perform(key, for: isolated) {
+        try await LaundryMutations.shared.perform(key, for: other) {}
+        await #expect {
+            try await checkoutService().prepareWalletPayment(bill: bill, credential: isolated)
+        } throws: { ($0 as? WUSTFailure)?.code == .busy }
+        await #expect {
+            try await api.cancelWasherOrder(bill: bill, credential: isolated)
+        } throws: { ($0 as? WUSTFailure)?.code == .busy }
+    }
+    try await LaundryMutations.shared.perform(key, for: isolated) {}
+}
+
+@Test func paymentMethodFailureKeepsOriginalBill() async throws {
+    let api = checkoutService(), token = try SmartLaundryCredential(token: "demo")
+    let washer = try await api.scanWasher(qrCode: sampleQR, credential: token)
+    let bill = try await api.fetchBill(orderID: "9", washer: washer, credential: token)
+    #expect(bill.pending && !bill.canPayDirectly && bill.amountFen == 100)
+    let failure = try #require(bill.paymentMethodFailure)
+    #expect(failure.reason == .null)
+    #expect(failure.fieldPath == ["data", "channels"])
+    await #expect(throws: failure) { try await api.prepareWalletPayment(bill: bill, credential: token) }
 }

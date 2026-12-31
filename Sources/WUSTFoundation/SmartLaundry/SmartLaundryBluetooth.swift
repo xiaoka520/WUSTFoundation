@@ -96,9 +96,14 @@ private struct WasherCommand: Sendable {
 }
 extension SmartLaundryDiscovery {
     @MainActor private static var starting = Set<Data>()
+    /// 核对订单并启动设备。响应丢失时请先查询原订单状态。
     @MainActor public func startBluetoothWasher(_ washer: SmartLaundryWasher, orderID: String,
                                                credential: SmartLaundryCredential) async throws -> SmartLaundryOrder {
-        do { return try await startBluetoothWasherCore(washer, orderID: orderID, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.order(orderID), for: credential) {
+                try await startBluetoothWasherCore(washer, orderID: orderID, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.laundryChange.outward(error) }
     }
 

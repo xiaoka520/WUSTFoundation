@@ -5,6 +5,7 @@ public struct WeLearnPendingTask: Sendable, Identifiable, Equatable {
     public let taskID: String
     public let title: String
     public let kind: String
+    /// 上海时区的截止时间。仅在接口未提供截止时间时为空。
     public let deadline: Date?
     public var id: String { "\(courseID):\(taskID)" }
 }
@@ -24,9 +25,7 @@ extension WeLearnPendingTask {
         URL(string: path, relativeTo: home)!.absoluteURL
     }
     private static func int(_ value: Any?) -> Int? {
-        if let value = value as? String { return Int(value) }
-        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
-        return value as? Int
+        JSONScalar.integer(value)
     }
     private static func read(_ url: URL, from referer: URL, using session: URLSession) async throws -> Data {
         try Task.checkCancellation()
@@ -108,7 +107,8 @@ extension WeLearnPendingTask {
         var tasks: [Self] = []
         let detail = endpoint("/student/course_info.aspx?cid=\(cid)")
         let html = try await read(detail, from: home, using: session)
-        let params = try taskParameters(String(decoding: html, as: UTF8.self), courseID: cid)
+        guard let text = String(data: html, encoding: .utf8) else { throw WUSTOperation.weLearnTasks.issue(.format, "html") }
+        let params = try taskParameters(text, courseID: cid)
         var offset = 0
         var previous = Set<Data>()
         var expected: Int?
@@ -118,9 +118,11 @@ extension WeLearnPendingTask {
             )
             let response = try await read(url, from: detail, using: session)
             let page = try json(response)
-            guard let rows = page["list"] as? [Row], let total = int(page["count"]), total >= 0 else {
-                throw WUSTOperation.weLearnTasks.issue(.type, "list")
+            let rows = try WUSTOperation.weLearnTasks.required(page, "list", as: [Row].self)
+            guard let total = int(page["count"]) else {
+                throw WUSTOperation.weLearnTasks.badField(page["count"], "count", expected: String.self)
             }
+            guard total >= 0 else { throw WUSTOperation.weLearnTasks.issue(.inconsistent, "count") }
             guard (expected ?? total) == total, rows.count <= total - offset else { throw WeLearnTaskError.incompleteList }
             expected = total
             guard previous.insert(response).inserted else { throw WeLearnTaskError.incompleteList }
@@ -135,21 +137,43 @@ extension WeLearnPendingTask {
         }
         return tasks
     }
-    private static func parse(_ row: Row, cid: Int, name: String) throws -> Self {
+    static func parse(_ row: [String: Any], cid: Int, name: String) throws -> Self {
         let action = (row["TaskHref"] as? String ?? "") + " " + (row["TaskAction"] as? String ?? "")
         let pattern = #"(?<=\()[0-9]+(?=\))|(?<=taskid=)[0-9]+"#
         let actionID = action.range(of: pattern, options: [.regularExpression, .caseInsensitive])
             .flatMap { Int(action[$0]) }
-        guard let tid = int(row["TaskID"] ?? row["TaskId"]) ?? actionID, tid > 0,
+        var explicitID: Int?
+        for key in ["TaskID", "TaskId"] {
+            guard let raw = row[key] else { continue }
+            guard let id = int(raw) else { throw WUSTOperation.weLearnTasks.badField(raw, "list.TaskID", expected: String.self) }
+            guard explicitID == nil || explicitID == id else { throw WUSTOperation.weLearnTasks.issue(.inconsistent, "list.TaskID") }
+            explicitID = id
+        }
+        guard let tid = explicitID ?? actionID, tid > 0,
               let title = row["TaskName"] as? String, !title.isEmpty,
               let kind = row["TaskTypeName"] as? String else { throw WUSTOperation.weLearnTasks.issue(.format, "task") }
-        let raw = (row["EndDateStr"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let deadline = try deadlineDate(row["EndDateStr"])
+        return Self(courseID: String(cid), courseName: name, taskID: String(tid),
+                    title: title, kind: kind, deadline: deadline)
+    }
+
+    private static func deadlineDate(_ value: Any?) throws -> Date? {
+        guard let value, !(value is NSNull) else { return nil }
+        let raw: String
+        if let text = value as? String {
+            raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw.isEmpty { return nil }
+        } else if let epoch = int(value) {
+            raw = String(epoch)
+        } else { throw WUSTOperation.weLearnTasks.issue(.type, "list.EndDateStr") }
+        if let date = JSONScalar.timestamp(raw) { return date }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
         formatter.dateFormat = raw.filter { $0 == ":" }.count == 2 ? "yyyy/M/d HH:mm:ss" : "yyyy/M/d HH:mm"
-        let deadline = formatter.date(from: raw.replacingOccurrences(of: "-", with: "/"))
-        return Self(courseID: String(cid), courseName: name, taskID: String(tid),
-                    title: title, kind: kind, deadline: deadline)
+        guard let date = formatter.date(from: raw.replacingOccurrences(of: "-", with: "/")) else {
+            throw WUSTOperation.weLearnTasks.issue(.format, "list.EndDateStr")
+        }
+        return date
     }
 }

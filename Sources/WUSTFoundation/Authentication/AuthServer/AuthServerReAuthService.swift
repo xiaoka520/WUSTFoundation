@@ -732,10 +732,7 @@ public struct AuthServerReAuthService: Sendable {
     }
 
     private static func nonNegativeInt(_ value: Any?) -> Int? {
-        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-            return number.intValue >= 0 ? number.intValue : nil
-        }
-        return (value as? String).flatMap { Int($0) }.flatMap { $0 >= 0 ? $0 : nil }
+        JSONScalar.integer(value).flatMap { $0 >= 0 ? $0 : nil }
     }
 }
 

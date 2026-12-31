@@ -38,7 +38,7 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
     }
     static func parseTime(_ value: String?) throws -> Date? {
         guard let value, !value.isEmpty else { return nil }
-        if let date = OrderTimestamp.parse(value) { return date }
+        if let date = JSONScalar.timestamp(value) { return date }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
@@ -91,18 +91,5 @@ extension KeyedDecodingContainer {
             }
         }
         return try decode(Decimal.self, forKey: key)
-    }
-}
-
-
-enum OrderTimestamp {
-    static func parse(_ text: String) -> Date? {
-        if [10, 13].contains(text.utf8.count), text.utf8.allSatisfy({ (48...57).contains($0) }),
-           let epoch = Int64(text) {
-            return Date(timeIntervalSince1970: Double(epoch) / (text.utf8.count == 13 ? 1000 : 1))
-        }
-        guard text.contains("T") else { return nil }
-        return (try? Date(text, strategy: .iso8601))
-            ?? (try? Date(text, strategy: .iso8601.time(includingFractionalSeconds: true)))
     }
 }

@@ -256,3 +256,41 @@ private final class NetworkProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 }
+
+private final class StalledBodyProtocol: URLProtocol, @unchecked Sendable {
+    static let events = Mutex((started: false, stopped: false))
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data([1]))
+        Self.events.withLock { $0.started = true }
+        // Deliberately leave the body open until the caller cancels.
+    }
+    override func stopLoading() { Self.events.withLock { $0.stopped = true } }
+}
+
+@Test func cancellationStopsStalledResponseBody() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [StalledBodyProtocol.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    let request = URLRequest(url: URL(string: "https://example.invalid/stall")!, timeoutInterval: 3)
+    let task = Task {
+        try await WUSTOperation.weLearnTasks.perform {
+            try await HTTPTransport().send(request, using: session)
+        }
+    }
+    defer { task.cancel() }
+    for _ in 0..<100 where !StalledBodyProtocol.events.withLock({ $0.started }) {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(StalledBodyProtocol.events.withLock { $0.started })
+    task.cancel()
+    for _ in 0..<100 where !StalledBodyProtocol.events.withLock({ $0.stopped }) {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(StalledBodyProtocol.events.withLock { $0.stopped })
+    await #expect(throws: CancellationError.self) { try await task.value }
+}

@@ -36,8 +36,24 @@ public enum WUSTOperation: Sendable {
 }
 public enum WUSTFailureStage: Sendable { case transport, response, decoding, business, persistence }
 public enum WUSTErrorCategory: Sendable { case network, service, authentication, data, business, storage }
+/// SDK 完成本次请求允许的恢复步骤后，调用方可采取的下一步。
 public enum WUSTRecoveryAction: Sendable {
-    case retryLater, refreshSession, authenticateService, enterCode, verifyInBrowser, retrySaving, checkResult, none
+    /// 等待服务恢复，遵守服务端的等待时间。仅重试可安全重放的请求。
+    case retryLater
+    /// 通过账号会话管理器刷新当前服务凭证。
+    case refreshSession
+    /// 请求目标服务的认证。优先复用已登录的校园会话。
+    case authenticateService
+    /// 保留当前验证流程，等待用户输入验证码。
+    case enterCode
+    /// 在浏览器中完成验证。
+    case verifyInBrowser
+    /// 重试保存已刷新的凭证，继续使用内存中的有效凭证。
+    case retrySaving
+    /// 查询原操作的最终状态。禁止直接重放写入。
+    case checkResult
+    /// 没有通用恢复步骤。检查错误原因后再决定如何处理。
+    case none
 }
 
 /// Wire identifiers are independent of Swift type names. Never recycle a retired value.
@@ -165,6 +181,7 @@ public enum WUSTFailureReason: Sendable, Equatable {
     }
 }
 
+/// 调用方使用稳定的错误码判断原因，使用诊断 ID 关联同一次操作的事件。
 public protocol WUSTError: LocalizedError, Sendable {
     var code: WUSTErrorCode { get }
     var category: WUSTErrorCategory { get }
@@ -175,10 +192,13 @@ public protocol WUSTError: LocalizedError, Sendable {
     var diagnosticID: UUID { get }
 }
 
+/// 服务调用的结构化失败。用 ``code`` 分支处理错误，向用户显示本地化描述。
+/// 捕获取消时应直接退出当前任务，避免触发登录或再次提交。
 public struct WUSTFailure: WUSTError, Equatable {
     public let operation: WUSTOperation
     public let reason: WUSTFailureReason
     public let diagnosticID: UUID
+    /// 经过筛选的字段路径，可能为空。路径不含响应字段的值。
     public let fieldPath: [String]
     /// Only returned to the caller after order creation. Never included in diagnostics.
     public let pendingPayment: LaundryPaymentBinding?
@@ -249,6 +269,7 @@ public struct WUSTFailure: WUSTError, Equatable {
         }
     }
     public var errorDescription: String? { code.message }
+    /// 表示可稍后重试或先刷新凭证。调用方仍需判断操作能否安全重放。
     public var isRetryable: Bool { recovery == .retryLater || recovery == .refreshSession }
     public var requiresReauthentication: Bool { recovery == .authenticateService }
     public var requiresUserInteraction: Bool {

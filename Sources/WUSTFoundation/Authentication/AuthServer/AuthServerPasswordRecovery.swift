@@ -468,8 +468,7 @@ private extension AuthServerPasswordRecovery {
         }
 
         static func integer(_ value: Any?) -> Int? {
-            if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
-            return value as? Int ?? (value as? String).flatMap(Int.init)
+            JSONScalar.integer(value)
         }
     }
 

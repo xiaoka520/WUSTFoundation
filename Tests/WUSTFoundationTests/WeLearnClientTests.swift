@@ -215,3 +215,15 @@ private final class RenewalFixture: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
+
+@Test func taskFieldsDoNotHideInvalidIDsOrDates() throws {
+    func parse(_ id: Any, _ date: Any) throws -> WeLearnPendingTask {
+        try WeLearnPendingTask.parse(CompatibilitySamples.pendingTask(id: id, deadline: date), cid: 1, name: "sample")
+    }
+    #expect(try parse("12", 1700000000000).deadline == parse(12, "2023-11-14T22:13:20Z").deadline)
+    #expect(try parse(12, NSNull()).deadline == nil)
+    for id: Any in [true, 1.5, "", NSNull(), Double(9007199254740992), NSDecimalNumber(string: "1.00000000000000001")] {
+        #expect(throws: WUSTFailure.self) { try parse(id, "") }
+    }
+    #expect(throws: WUSTFailure.self) { try parse(12, "invalid") }
+}

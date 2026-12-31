@@ -9,7 +9,7 @@ struct HTTPTransport: Sendable {
     func send(_ request: URLRequest, using session: URLSession,
               replay: RequestReplayPolicy = .never,
               redirect: HTTPRedirectPolicy = .follow,
-              maximumResponseBytes: Int? = nil) async throws -> HTTPResponse {
+              maximumResponseBytes: Int = Self.pageLimit) async throws -> HTTPResponse {
         var retried = false
         while true {
             try Task.checkCancellation()
@@ -19,14 +19,9 @@ struct HTTPTransport: Sendable {
             do {
                 // A size limit is enforced while the body streams in, so an oversized or
                 // lying server is cut off instead of buffered whole and rejected afterwards.
-                if let limit = maximumResponseBytes {
-                    result = try await bounded(request, limit: limit, using: session, delegate: gate, retries: retried ? 1 : 0) { _ in
-                        try gate.checkRefused()
-                    }
-                } else {
-                    result = try await session.data(for: request, delegate: gate)
-                    ParsingDiagnostics.trace?.report(start: started, status: (result.1 as? HTTPURLResponse)?.statusCode,
-                        actual: ParsingDiagnostics.shape(result.0), mime: result.1.mimeType, retries: retried ? 1 : 0)
+                result = try await bounded(request, limit: maximumResponseBytes, using: session,
+                                           delegate: gate, retries: retried ? 1 : 0) { _ in
+                    try gate.checkRefused()
                 }
                 try gate.checkRefused()
             } catch let error as URLError where replay == .readOnly && !retried && request.httpBodyStream == nil &&
@@ -40,13 +35,12 @@ struct HTTPTransport: Sendable {
             }
             try Task.checkCancellation()
             guard let http = result.1 as? HTTPURLResponse else { throw WUSTOperation.transport.issue(.unexpectedContent, "http") }
-            if let limit = maximumResponseBytes, result.0.count > limit { throw HTTPError.responseTooLarge }
             guard let url = http.url, let requestedURL = request.url else { throw WUSTOperation.transport.issue(.missing, "responseURL") }
             let response = HTTPResponse(data: result.0, http: http, url: url)
             try response.validateRedirect(redirect, requestedURL: requestedURL)
             if !retried, request.httpBodyStream == nil, let delay = replay.retryDelay(for: http) {
                 retried = true
-                try await Task.sleep(for: .seconds(delay))
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 continue
             }
             return response
@@ -71,10 +65,16 @@ struct HTTPTransport: Sendable {
         if response.expectedContentLength > Int64(limit) { throw HTTPError.responseTooLarge }
         var data = Data()
         data.reserveCapacity(Int(min(max(response.expectedContentLength, 0), Int64(limit))))
-        for try await byte in bytes {
-            if data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
-            guard data.count < limit else { throw HTTPError.responseTooLarge }
-            data.append(byte)
+        let task = bytes.task
+        try await withTaskCancellationHandler {
+            for try await byte in bytes {
+                if data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
+                guard data.count < limit else { throw HTTPError.responseTooLarge }
+                data.append(byte)
+            }
+            try Task.checkCancellation()
+        } onCancel: {
+            task.cancel()
         }
         if let trace = ParsingDiagnostics.trace,
            trace.operation.service != .campusCard, trace.operation.service != .authentication ||

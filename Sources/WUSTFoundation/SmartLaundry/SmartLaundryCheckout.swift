@@ -25,6 +25,9 @@ public struct SmartLaundryBill: Sendable {
     public let programID: Int?
     public let pending: Bool
     public var canPayDirectly: Bool { channel != nil }
+    /// 账单有效但付款方式查询失败时保留原因。可继续查询或取消原订单。
+    /// 为空且无法直接付款时，表示没有可用的直接付款渠道或无需支付。
+    public let paymentMethodFailure: WUSTFailure?
     fileprivate let channel: String?
     public let statusRemark: String?
     public let orderNumber: String?
@@ -140,9 +143,14 @@ extension SmartLaundryDiscovery {
     private func allowsWhenFalse(_ value: Any?) -> Bool {
         value == nil || boolean(value) == false
     }
+    /// 创建订单。同一凭证对同一设备的并发下单会被拒绝。结果未知时先查订单。
     public func createWasherOrder(washer: SmartLaundryWasher, program: SmartLaundryProgram,
                                   credential: SmartLaundryCredential) async throws -> String {
-        do { return try await createWasherOrderCore(washer: washer, program: program, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.device(washer.deviceID), for: credential) {
+                try await createWasherOrderCore(washer: washer, program: program, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.laundryChange.outward(error) }
     }
 
@@ -170,25 +178,48 @@ extension SmartLaundryDiscovery {
               let paid = integer(data["payFlag"]), [0,1].contains(paid),
               let fen = amountFen(data["payPrice"]) else { throw SmartLaundryCheckoutError.mismatch }
         let pending = isPending(data)
+        var methodFailure: WUSTFailure?
         var selectedChannel: String?
         var branch: Int?
         if pending && fen > 0 {
             do {
                 let options = try await request("payment/methods", query: ["orderId": orderID, "include": "alipay"],
                                                 credential: credential)
-                let channels = (options["data"] as? Object)?["channels"] as? [Object] ?? []
+                let data = try WUSTOperation.laundryOrder.required(options, "data", as: Object.self)
+                guard let channels = data["channels"] as? [Object] else {
+                    throw WUSTOperation.laundryOrder.badField(data["channels"], "data.channels", expected: [Object].self)
+                }
+                for option in channels {
+                    guard let name = option["channel"] as? String, !name.isEmpty else {
+                        throw WUSTOperation.laundryOrder.badField(option["channel"], "data.channels.channel", expected: String.self)
+                    }
+                    guard name == "alipay" || name == "alipayF2F" else { continue }
+                    for key in ["needUpgrade", "needOAuth", "jumpToAliMini"] {
+                        if let flag = option[key], boolean(flag) == nil {
+                            throw WUSTOperation.laundryOrder.badField(flag, "data.channels.flag", expected: String.self)
+                        }
+                    }
+                }
                 let eligible = channels.filter { allowsWhenFalse($0["needUpgrade"]) && allowsWhenFalse($0["needOAuth"]) }
                 let channel = eligible.first { $0["channel"] as? String == "alipay" && allowsWhenFalse($0["jumpToAliMini"]) }
                     ?? eligible.first { $0["channel"] as? String == "alipayF2F" }
+                if let value = channel?["branchType"] {
+                    guard let number = integer(value) else {
+                        throw WUSTOperation.laundryOrder.badField(value, "data.channels.branchType", expected: String.self)
+                    }
+                    branch = number
+                }
                 selectedChannel = channel?["channel"] as? String
-                branch = integer(channel?["branchType"])
             } catch SmartLaundryError.loginRequired { throw SmartLaundryError.loginRequired }
             catch {
-                try Task.checkCancellation()
+                let failure = WUSTOperation.laundryOrder.outward(error)
+                guard let reason = failure as? WUSTFailure else { throw failure }
+                methodFailure = reason
             }
         }
         return SmartLaundryBill(orderID: orderID, amountFen: fen, paid: paid == 1,
-                         programID: integer(data["deviceWashModelId"]), pending: pending, channel: selectedChannel,
+                         programID: integer(data["deviceWashModelId"]), pending: pending,
+                         paymentMethodFailure: methodFailure, channel: selectedChannel,
                          statusRemark: orderField(data["statusRemark"]), orderNumber: orderField(data["orderNo"]),
                          deviceID: washer.deviceID, branch: branch)
     }
@@ -196,8 +227,13 @@ extension SmartLaundryDiscovery {
         guard let status = integer(data["status"]) else { return false }
         return (status == 10 || status == 17) && integer(data["payFlag"]) == 0
     }
+    /// 复核并取消待支付订单。与同一订单上的付款和启动操作互斥。
     public func cancelWasherOrder(bill: SmartLaundryBill, credential: SmartLaundryCredential) async throws {
-        do { return try await cancelWasherOrderCore(bill: bill, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.order(bill.orderID), for: credential) {
+                try await cancelWasherOrderCore(bill: bill, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.laundryChange.outward(error) }
     }
 
@@ -222,12 +258,18 @@ extension SmartLaundryDiscovery {
               let yuan = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
         return Int(NSDecimalNumber(decimal: yuan * 100).stringValue)
     }
+    /// 重新核对订单和金额。收到 checkStatus 时只查询原订单，避免重复付款。
     public func prepareWalletPayment(bill: SmartLaundryBill, credential: SmartLaundryCredential) async throws -> SmartLaundryWalletAction {
-        do { return try await prepareWalletPaymentCore(bill: bill, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.order(bill.orderID), for: credential) {
+                try await prepareWalletPaymentCore(bill: bill, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.laundryChange.outward(error) }
     }
 
     func prepareWalletPaymentCore(bill: SmartLaundryBill, credential: SmartLaundryCredential) async throws -> SmartLaundryWalletAction {
+        if let failure = bill.paymentMethodFailure { throw failure }
         guard let channel = bill.channel else { throw SmartLaundryCheckoutError.unavailable }
         // A bill may have stayed open while another device completed or cancelled it.
         let current = try await orderDetail(id: bill.orderID, credential: credential, includePrice: true)

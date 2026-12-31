@@ -25,7 +25,7 @@ struct TeachingResultTable {
         }
     }
 
-    init(_ table: Element, aliases: [String: String], invalid: any Error) throws {
+    init(_ table: Element, aliases: [String: String], invalid: any Error, allowHeaderOnly: Bool = false) throws {
         let grid: HTMLTableGrid
         do { grid = try HTMLTableGrid(table) }
         catch { throw ParsingDiagnostics.failure(invalid, "invalid table spans") }
@@ -61,13 +61,13 @@ struct TeachingResultTable {
             if cells.isEmpty && active.allSatisfy({ $0.end <= index }) { continue }
             guard !empty, !cells.isEmpty else { throw invalid }
             if cells.count == 1, let cell = cells.first, cell.columnSpan == headers.count,
-               cell.rowSpan == 1, try cell.element.text().filter({ !$0.isWhitespace }) == "未查询到数据" {
+               cell.rowSpan == 1, cell.element.tagName() == "td", try cell.element.select("table").isEmpty(), try cell.element.text().filter({ !$0.isWhitespace }) == "未查询到数据" {
                 guard output.isEmpty else { throw invalid }
                 empty = true
                 continue
             }
             for cell in cells {
-                guard cell.columnSpan == 1, try cell.element.select("table").isEmpty() else {
+                guard cell.element.tagName() == "td", cell.columnSpan == 1, try cell.element.select("table").isEmpty() else {
                     throw ParsingDiagnostics.failure(invalid, "ambiguous data cell")
                 }
                 active[cell.column] = (index + cell.rowSpan, try cell.element.text().trimmingCharacters(in: .whitespacesAndNewlines))
@@ -75,7 +75,7 @@ struct TeachingResultTable {
             guard active.allSatisfy({ $0.end > index }) else { throw invalid }
             output.append(active.map(\.value))
         }
-        guard empty || !output.isEmpty else { throw invalid }
+        guard allowHeaderOnly || empty || !output.isEmpty else { throw invalid }
         rows = output
     }
 }

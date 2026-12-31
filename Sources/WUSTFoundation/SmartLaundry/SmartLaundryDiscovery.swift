@@ -290,11 +290,7 @@ public struct SmartLaundryDiscovery: Sendable {
         return numeric.doubleValue
     }
     func integer(_ value: Any?) -> Int? {
-        if let text = value as? String { return Int(text) }
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        if let integer = Int(number.stringValue) { return integer }
-        guard abs(number.doubleValue) < 9_007_199_254_740_992 else { return nil }
-        return Int(exactly: number.doubleValue)
+        JSONScalar.integer(value)
     }
     func boolean(_ value: Any?) -> Bool? {
         if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
@@ -335,7 +331,7 @@ public struct SmartLaundryDiscovery: Sendable {
         if credential == nil { operation = .laundryLogin }
         else if path == "orders/create" || path.hasSuffix("/cancel") || path == "payment/arguments" || path.hasPrefix("ble/") {
             operation = .laundryChange
-        } else if path.hasPrefix("orders/") || path.hasPrefix("app/payment/") { operation = .laundryOrder }
+        } else if path == "payment/methods" || path.hasPrefix("orders/") || path.hasPrefix("app/payment/") { operation = .laundryOrder }
         else { operation = .laundryDiscovery }
         let (bytes, response) = try await HTTPTransport().bounded(request, limit: 8_000_000, using: session, delegate: NoRedirect())
         guard let http = response as? HTTPURLResponse else { throw operation.issue(.unexpectedContent, "http") }
@@ -457,7 +453,7 @@ extension SmartLaundryDiscovery {
         func field(_ key: String) -> String? { orderField(row[key]) ?? orderField(summary[key]) }
         var created: Date?
         if let raw = row["createAt"] ?? summary["createAt"], !(raw is NSNull) {
-            guard let text = orderField(raw), let date = OrderTimestamp.parse(text) else {
+            guard let text = orderField(raw), let date = JSONScalar.timestamp(text) else {
                 throw WUSTOperation.laundryOrder.badField(raw, "createAt", expected: String.self)
             }
             created = date
@@ -478,5 +474,22 @@ extension SmartLaundryDiscovery {
                           createdAt: created, isPaused: paused,
                           remainingSeconds: try optionalInteger(row["remainTime"], "remainTime").flatMap { $0 >= 0 ? $0 : nil },
                           observedAt: Date())
+    }
+}
+
+/// Only active calls are retained. No result or credential is cached after completion.
+actor LaundryMutations {
+    enum Resource: Hashable, Sendable { case device(String), order(String) }
+    private struct Key: Hashable { let token: String; let resource: Resource }
+    static let shared = LaundryMutations()
+    private var active = Set<Key>()
+
+    func perform<T: Sendable>(_ resource: Resource, for credential: SmartLaundryCredential,
+                              _ operation: @Sendable () async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        let key = Key(token: credential.token, resource: resource)
+        guard active.insert(key).inserted else { throw WUSTFailureReason.business(.busy) }
+        defer { active.remove(key) }
+        return try await operation()
     }
 }

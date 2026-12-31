@@ -69,14 +69,8 @@ public struct NoticeService: Sendable {
         guard NoticeURL.isUniversityURL(url) else { throw NoticeError.unsupportedURL }
         let request = makeRequest(url)
         let result = try await fetchResponse(request, using: session)
-        let (data, response, finalURL) = (result.data, result.http, result.url)
-        if let html = String(data: data, encoding: .utf8) { return (html, finalURL) }
-        let charset = response.textEncodingName?.lowercased() ?? ""
-        if ["gbk", "gb2312", "gb18030"].contains(charset) {
-            let raw = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
-            if let html = String(data: data, encoding: String.Encoding(rawValue: raw)) { return (html, finalURL) }
-        }
-        throw NoticeError.invalidEncoding
+        do { return (try result.htmlText(), result.url) }
+        catch { throw NoticeError.invalidEncoding }
     }
 
     public func fetchPDF(_ document: NoticeDocument, using session: URLSession) async throws -> Data {
@@ -99,7 +93,7 @@ public struct NoticeService: Sendable {
     }
 
     private func fetchResponse(
-        _ request: URLRequest, using session: URLSession, maximumBytes: Int? = nil
+        _ request: URLRequest, using session: URLSession, maximumBytes: Int = HTTPTransport.pageLimit
     ) async throws -> HTTPResponse {
         let result: HTTPResponse
         do {

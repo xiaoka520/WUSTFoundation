@@ -33,7 +33,7 @@ struct TeachingPageLoader: Sendable {
         let targets = AuthServerNavigation.targets(in: response.data, relativeTo: response.url)
         if targets.contains(where: \.requiresGatewayVerification) { throw AuthServerLoginError.gatewayVerificationRequired }
         if targets.contains(where: \.requiresLogin) { throw Failure.authenticationRequired }
-        let html = try response.text(encoding: SiteConfiguration.teaching.textEncoding)
+        let html = try response.htmlText()
         return Page(html: html, url: response.url, response: response.http)
     }
 }

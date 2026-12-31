@@ -4,6 +4,8 @@ import SwiftSoup
 public struct CreditProgressParser: Sendable {
     public init() {}
 
+    /// 按表头读取学分进度。默认隐藏要求和已获学分同时为零的分类。
+    /// 允许统计及明细表只有表头。列名重复、跨字段合并或存在未读取分页时抛出错误。
     public func parse(from html: String, includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) throws -> CreditProgress {
         do { return try parseCore(from: html, includeAllGeneralElectives: includeAllGeneralElectives, includeAllCourseCategories: includeAllCourseCategories) }
         catch { throw WUSTOperation.credits.outward(error) }
@@ -11,6 +13,7 @@ public struct CreditProgressParser: Sendable {
 
     func parseCore(from html: String, includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) throws -> CreditProgress {
         let document = try SwiftSoup.parse(html)
+        try TeachingResultTable.checkPagination(document, unsupported: CreditProgressError.invalidTableStructure("pagination"))
         let categoryRows = try rows(in: document, tableID: "byxf1", requiredColumns: [
             "课程性质", "课程属性", "要求学分", "已获得学分"
         ])
@@ -88,52 +91,10 @@ public struct CreditProgressParser: Sendable {
         let tables = try document.select("table[id=\(tableID)]").array()
         guard let table = tables.first else { throw CreditProgressError.tableNotFound(tableID) }
         guard tables.count == 1 else { throw CreditProgressError.invalidTableStructure(tableID) }
-        let rows = try table.select("tr").array().filter { row in
-            var parent = row.parent()
-            while let element = parent {
-                if element.tagName() == "table" { return element === table }
-                parent = element.parent()
-            }
-            return false
-        }
-        guard let header = rows.first else { throw CreditProgressError.invalidTableStructure(tableID) }
-        let headerCells = header.children().array()
-        let columns = try headerCells.map { try cellText($0) }
-        guard headerCells.allSatisfy({ $0.tagName() == "th" }),
-              !columns.contains(""), Set(columns).count == columns.count,
-              requiredColumns.allSatisfy(columns.contains) else {
-            throw CreditProgressError.invalidTableStructure(tableID)
-        }
-        var result: [[String: String]] = []
-        var emptyMarkerSeen = false
-        for row in rows.dropFirst() {
-            let cells = row.children().array()
-            if cells.isEmpty, try row.text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
-            if cells.count == 1, let cell = cells.first,
-               cell.tagName() == "td", try cellText(cell) == "未查询到数据",
-               Int(try cell.attr("colspan")) == columns.count {
-                guard result.isEmpty, !emptyMarkerSeen else { throw CreditProgressError.invalidTableStructure(tableID) }
-                emptyMarkerSeen = true
-                continue
-            }
-            guard !emptyMarkerSeen, cells.count == columns.count,
-                  cells.allSatisfy({ $0.tagName() == "td" }) else {
-                throw CreditProgressError.invalidTableStructure(tableID)
-            }
-            for cell in cells {
-                for attribute in ["rowspan", "colspan"] where cell.hasAttr(attribute) {
-                    guard Int(try cell.attr(attribute)) == 1 else {
-                        throw CreditProgressError.invalidTableStructure(tableID)
-                    }
-                }
-            }
-            result.append(Dictionary(uniqueKeysWithValues: zip(columns, try cells.map(cellText))))
-        }
-        return result
-    }
-
-    private func cellText(_ cell: Element) throws -> String {
-        try cell.text().trimmingCharacters(in: .whitespacesAndNewlines)
+        let invalid = CreditProgressError.invalidTableStructure(tableID)
+        let result = try TeachingResultTable(table, aliases: [:], invalid: invalid, allowHeaderOnly: true)
+        guard requiredColumns.allSatisfy(result.columns.contains) else { throw invalid }
+        return result.rows.map { Dictionary(uniqueKeysWithValues: zip(result.columns, $0)) }
     }
 
     private func value(in row: [String: String], column: String) -> String? {
