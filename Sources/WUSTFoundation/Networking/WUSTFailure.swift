@@ -173,14 +173,17 @@ public struct WUSTFailure: WUSTError, Equatable {
     public let fieldPath: [String]
     /// Only returned to the caller after order creation. Never included in diagnostics.
     public let pendingPayment: LaundryPaymentBinding?
+    /// The server's bounded resend delay. Never schedules a retry on its own.
+    public let retryAfterSeconds: Int?
 
     init(operation: WUSTOperation, reason: WUSTFailureReason, diagnosticID: UUID,
-         fieldPath: [String], pendingPayment: LaundryPaymentBinding? = nil) {
+         fieldPath: [String], pendingPayment: LaundryPaymentBinding? = nil, retryAfterSeconds: Int? = nil) {
         self.operation = operation
         self.reason = reason
         self.diagnosticID = diagnosticID
         self.fieldPath = fieldPath
         self.pendingPayment = pendingPayment
+        self.retryAfterSeconds = retryAfterSeconds.flatMap { (0...86400).contains($0) ? $0 : nil }
     }
 
     var diagnosticCopy: Self {

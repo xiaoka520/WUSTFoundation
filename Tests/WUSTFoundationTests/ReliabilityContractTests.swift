@@ -22,6 +22,20 @@ struct ReliabilityContractTests {
         #expect(WUSTErrorCode.allCases.allSatisfy { !$0.message.isEmpty })
     }
 
+    @Test func nestedSiteRecoveryAndResendDelay() throws {
+        let expired = try #require(WUSTOperation.login.outward(NoticeError.authenticationRequired) as? WUSTFailure)
+        #expect(expired.operation == .notice)
+        #expect(SchoolLoginDestination.campusNotices.requiresRenewal(expired))
+        #expect(!SchoolLoginDestination.personalCenter.requiresRenewal(expired))
+        let blocked = WUSTOperation.login.outward(NoticeError.unexpectedStatusCode(403))
+        #expect(!SchoolLoginDestination.campusNotices.requiresRenewal(blocked))
+        let rejection = AuthServerPasswordRecoveryError.rejected(code: "sensitive", message: "sensitive", retryAfterSeconds: 45)
+        let failure = WUSTOperation.recoverPassword.failure(for: rejection)
+        #expect(failure.retryAfterSeconds == 45)
+        #expect(failure.diagnosticCopy.retryAfterSeconds == nil)
+        #expect(!String(reflecting: failure).contains("sensitive"))
+    }
+
     @Test func P0ReliabilityContract() throws {
         let trace = ParsingDiagnostics.Trace(operation: .balance, id: UUID(), retry: 0, handler: nil)
         let cases: [(WUSTFailureReason, String, WUSTRecoveryAction)] = [

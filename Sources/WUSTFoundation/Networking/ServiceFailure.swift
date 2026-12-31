@@ -139,6 +139,17 @@ extension WUSTOperation {
             return CancellationError()
         }
         if let failure = error as? WUSTFailure { return failure }
-        return failure(for: error, diagnosticID: ParsingDiagnostics.trace?.id ?? UUID())
+        // A callback supplied to withSchoolSession may carry a more specific site rejection.
+        let operation: WUSTOperation
+        switch error {
+        case is NoticeError: operation = .notice
+        case is LibraryError: operation = .libraryPage
+        case is SecondClassError: operation = .secondClassTranscript
+        case is CampusShuttleError: operation = .shuttle
+        case is ChaoxingInboxError: operation = .inbox
+        case is PersonalCenterError where self == .login: operation = .personalProfile
+        default: operation = self
+        }
+        return operation.failure(for: error, diagnosticID: ParsingDiagnostics.trace?.id ?? UUID())
     }
 }

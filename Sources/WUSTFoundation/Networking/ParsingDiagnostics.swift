@@ -133,6 +133,10 @@ extension ParsingDiagnostics {
             let allowed: Set<String> = ["user", "resultData", "balance", "code", "success", "data", "list",
                                         "login_status", "user_number", "clist", "count", "rt", "datas", "ret", "validTime", "idSerial", "ownerID", "totalCount", "amount", "amt", "date", "merchantName", "res", "accessToken", "refreshToken"]
             let path = keys.prefix(12).map { allowed.contains($0.stringValue) ? $0.stringValue : "?" }
+            if case AuthServerPasswordRecoveryError.rejected(_, _, let wait) = error {
+                return WUSTFailure(operation: operation, reason: reason, diagnosticID: id, fieldPath: path,
+                                   retryAfterSeconds: wait)
+            }
             return WUSTFailure(operation: operation, reason: reason, diagnosticID: id, fieldPath: path)
         }
     }
