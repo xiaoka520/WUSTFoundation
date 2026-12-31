@@ -8,7 +8,7 @@ extension WUSTLoginClient {
     }
 
     func fetchCreditProgressCore(includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) async throws -> CreditProgress {
-        try await withUndergraduateSessionCore(authenticationFailure: Self.isCreditProgressAuthenticationFailure) { cookie, session in
+        try await teachingRead(authenticationFailure: Self.isCreditProgressAuthenticationFailure) { cookie, session in
             try await CreditProgressService().fetchCreditProgressCore(cookie: cookie, using: session,
                                                                   includeAllGeneralElectives: includeAllGeneralElectives, includeAllCourseCategories: includeAllCourseCategories)
         }

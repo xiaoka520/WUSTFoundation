@@ -56,7 +56,7 @@ struct CreditProgressTests {
         }
     }
 
-    fileprivate static let html = """
+    static let html = """
     <table id="byxf1">
       <tr><th>课程性质</th><th>课程属性</th><th>要求学分</th><th>已获得学分</th></tr>
       <tr><td>零学分课程性质</td><td>必修</td><td>0</td><td>0</td></tr>

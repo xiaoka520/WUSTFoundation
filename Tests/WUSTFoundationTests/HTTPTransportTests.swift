@@ -168,6 +168,7 @@ struct HTTPTransportTests {
         let request = URLRequest(url: source)
         let destinations: [(String, any Error)] = [
             ("https://auth.wust.edu.cn/authserver/login", TeachingPageLoader.Failure.authenticationRequired),
+            ("https://auth.wust.edu.cn/lyuapServer/login", TeachingPageLoader.Failure.authenticationRequired),
             ("https://atrust.wust.edu.cn/controller/v1/public/verify", AuthServerLoginError.gatewayVerificationRequired),
             ("https://auth.wust.edu.cn:8000/authserver/login", HTTPError.unexpectedRedirect(URL(string: "https://auth.wust.edu.cn:8000/authserver/login"))),
             ("https://example.invalid/", HTTPError.unexpectedRedirect(URL(string: "https://example.invalid/")))

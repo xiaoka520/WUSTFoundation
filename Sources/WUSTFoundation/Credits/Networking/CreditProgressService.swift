@@ -24,6 +24,10 @@ public struct CreditProgressService: Sendable {
         let html: String
         do { html = try await TeachingPageLoader().fetch(request, using: session).html }
         catch TeachingPageLoader.Failure.authenticationRequired { throw CreditProgressError.authenticationRequired }
+        catch WUSTFailureReason.unexpectedContent {
+            // The teaching HTML loader rejects a JSON body even when HTTP and MIME look successful.
+            throw WUSTOperation.credits.issue(.unexpectedContent, "creditPage")
+        }
         return try CreditProgressParser().parse(from: html, includeAllGeneralElectives: includeAllGeneralElectives, includeAllCourseCategories: includeAllCourseCategories)
     }
 }

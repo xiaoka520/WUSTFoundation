@@ -10,6 +10,8 @@ final class LoginTestServer: @unchecked Sendable {
     struct Scenario {
         var offline = false
         var refusedConnections = 0
+        var creditBody = CreditProgressTests.html
+        var blankPageAfterTicket: String?
         var blankPageBody = ""
         var blankPageStatus = 200
         var blankPageRedirect = false
@@ -60,12 +62,17 @@ final class LoginTestServer: @unchecked Sendable {
                url.query?.contains("bkjx.wust.edu.cn") == true {
                 finalURL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!
                 status = casStatus
-                if status == 200 { scenario.blankPageRedirect = false }
+                if status == 200 {
+                    scenario.blankPageRedirect = false
+                    if let body = scenario.blankPageAfterTicket { scenario.blankPageBody = body }
+                }
                 text = "teaching service"
             } else {
                 text = "<form id='pwdFromId'></form>"
             }
 
+        case ("bkjx.wust.edu.cn", "/jsxsd/xxwcqk/xxwcqk_idxOnzh.do"):
+            text = scenario.creditBody
         case ("bkjx.wust.edu.cn", "/jsxsd/framework/blankPage.jsp"):
             if scenario.blankPageRedirect { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
             text = scenario.blankPageBody

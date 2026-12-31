@@ -37,6 +37,10 @@ struct ScriptRedirectAuthenticationTests {
         "<script>var url='https://bkjx.wust.edu.cn/jsxsd/xskb/xskb_list.do'; location.href=url;</script>",
         "// window.location.href='https://auth.wust.edu.cn/authserver/login';",
         "<script>location.href=buildNextUrl();</script>",
+        "<script>window.location.href='https://auth.wust.edu.cn.evil.invalid/lyuapServer/login'</script>",
+        "<script>window.location.href='http://auth.wust.edu.cn/lyuapServer/login'</script>",
+        "<script>window.location.href='https://auth.wust.edu.cn/lyuapServer/loginHelp'</script>",
+        "<script>/* window.location.href='https://auth.wust.edu.cn/lyuapServer/login' */</script>",
         "<script>window.location.href='https://auth.wust.edu.cn.evil.invalid/authserver/login';</script>"
     ])
     func legitimateTeachingPagesAreNotAuthenticationFailures(_ body: String) {

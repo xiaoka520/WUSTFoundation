@@ -58,7 +58,8 @@ enum AuthServerNavigation {
         let host: String
         let path: String
         var requiresLogin: Bool {
-            host == "auth.wust.edu.cn" && path == "/authserver/login"
+            // Expired teaching sessions also navigate to the legacy CAS login endpoint.
+            host == "auth.wust.edu.cn" && (path == "/authserver/login" || path == "/lyuapServer/login")
         }
         var requiresGatewayVerification: Bool {
             host == "atrust.wust.edu.cn" && path == "/controller/v1/public/verify"

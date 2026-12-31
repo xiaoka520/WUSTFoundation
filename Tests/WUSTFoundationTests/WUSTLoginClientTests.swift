@@ -6,6 +6,68 @@ import Testing
 struct WUSTLoginClientTests {
     init() { LoginTestServer.shared.reset() }
 
+    @Test func expiredCreditProbeExchangesOneTicketWithoutSubmittingCredentials() async throws {
+        let server = LoginTestServer.shared
+        let client = try testClient()
+        let cas = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), cas])
+        server.update {
+            $0.blankPageBody = "<script languge='javascript'>window.location.href='https://auth.wust.edu.cn/lyuapServer/login?service=https%3A%2F%2Fbkjx.wust.edu.cn%2Fjsxsd%2Fframework%2FblankPage.jsp'</script>"
+            $0.blankPageAfterTicket = ""
+            $0.teachingCASStatus = 200
+        }
+        let report = try await client.fetchCreditProgress()
+        #expect(!report.courseCategories.isEmpty)
+        #expect(server.count("/authserver/login") == 1)
+        #expect(server.count("/lyuapServer/login") == 0)
+        #expect(server.count("/jsxsd/xxwcqk/xxwcqk_idxOnzh.do") == 1)
+        #expect(!server.requests().contains { $0.httpMethod == "POST" })
+    }
+
+    @Test func creditsReuseOnlyFreshValidation() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LoginTestURLProtocol.self]
+        let client = try WUSTLoginClient(username: "test-account", sessionConfiguration: config, reuseTeachingReads: true)
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let server = LoginTestServer.shared
+        server.update { $0.blankPageBody = "<p>unrecognized probe</p>" }
+        let progress = try await client.fetchCreditProgress()
+        #expect(!progress.courseCategories.isEmpty)
+        #expect(server.count("/jsxsd/framework/blankPage.jsp") == 1)
+        #expect(server.count("/jsxsd/xxwcqk/xxwcqk_idxOnzh.do") == 1)
+        #expect(server.count("/authserver/login") == 0)
+    }
+
+    @Test func creditsDistinguishSessionAndBusinessMismatch() async throws {
+        let client = try testClient()
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
+        let server = LoginTestServer.shared
+        let path = "/jsxsd/xxwcqk/xxwcqk_idxOnzh.do"
+        server.update { $0.blankPageBody = "<p>unrecognized probe</p>" }
+        await #expect { try await client.fetchCreditProgress() } throws: {
+            guard let failure = $0 as? WUSTFailure else { return false }
+            return failure.code == .unexpectedContent && failure.fieldPath == ["sessionPage"]
+        }
+        #expect(server.count(path) == 0)
+        server.update {
+            $0.blankPageBody = ""
+            $0.creditBody = #"{"message":"private-sentinel"}"#
+        }
+        await #expect { try await client.fetchCreditProgress() } throws: {
+            guard let failure = $0 as? WUSTFailure else { return false }
+            return failure.code == .unexpectedContent && failure.operation == .credits &&
+                failure.fieldPath == ["creditPage"] && !String(reflecting: failure).contains("private-sentinel")
+        }
+        #expect(server.count(path) == 1)
+        server.update { $0.creditBody = CreditProgressTests.html }
+        let progress = try await client.fetchCreditProgress()
+        #expect(!progress.courseCategories.isEmpty)
+        #expect(server.count(path) == 2)
+        #expect(server.count("/authserver/login") == 0)
+    }
+
     @Test func restoredTeachingReadsReuseValidationAndConsumeFormsOnce() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LoginTestURLProtocol.self]

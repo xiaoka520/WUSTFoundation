@@ -181,7 +181,8 @@ public struct UndergraduateAuthService: Sendable {
         }
         if message.contains("不存在") { throw UndergraduateAuthServiceError.studentRecordNotFound }
         if message == "500" { throw UndergraduateAuthServiceError.remoteSystemError }
-        if AuthServerNavigation.targets(in: data, relativeTo: finalURL).contains(where: \.requiresLogin) {
+        if let target = AuthServerNavigation.teachingAuthenticationTarget(data: data, url: finalURL) {
+            if target.requiresUserVerification { throw AuthServerLoginError.gatewayVerificationRequired }
             throw UndergraduateAuthServiceError.invalidSession
         }
         throw WUSTOperation.teaching.issue(.unexpectedContent, "sessionPage")
