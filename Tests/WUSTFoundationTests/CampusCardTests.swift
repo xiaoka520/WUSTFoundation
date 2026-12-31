@@ -338,6 +338,10 @@ struct CampusCardTests {
         async let second = reads.cardBalance()
         let values = try await [first, second]
         #expect(values == [16, 16])
+        let replacement = try await reads.replacement(for: client)
+        #expect(try await replacement.cardBalance() == 16)
+        let other = CampusCardClient(token: "valid", session: session)
+        await #expect(throws: CancellationError.self) { try await reads.replacement(for: other) }
         #expect(try await reads.cardBalance() == 16)
         #expect(events.withLock { $0.filter { $0.operation == .refresh && $0.status == 200 }.count } == 1)
         #expect(warnings.withLock { $0.map(\.code) } == [.saveFailed])

@@ -70,12 +70,12 @@ public actor ManualSliderCaptchaSession: Identifiable {
         }
         try checkFresh(pendingWeb.created)
         guard OfficialSliderWebPage.isComponentURL(pageURL) else {
-            throw AuthServerLoginError.invalidResponse
+            throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
         }
         let host = original.loginURL.host ?? ""
         let authCookies = cookies.filter { Self.isLoginCookie($0, host: host) }
         guard !authCookies.isEmpty, let storage = transport.configuration.httpCookieStorage else {
-            throw AuthServerLoginError.invalidResponse
+            throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
         }
         // Only CAPTCHA requests run in WebKit. Keep the original native login form/execution;
         // no second login-page GET is allowed to rotate that form underneath this session.

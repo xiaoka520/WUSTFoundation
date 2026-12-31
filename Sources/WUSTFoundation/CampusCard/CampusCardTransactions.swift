@@ -98,7 +98,7 @@ private struct TradeQuery: Encodable {
             dates = range
         } else {
             guard let month = calendar.dateInterval(of: .month, for: Date()) else {
-                throw CampusCardError.invalidResponse
+                throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
             }
             dates = month.start...month.end.addingTimeInterval(-1)
         }
@@ -130,7 +130,7 @@ private struct TradeResponse: Decodable {
                 switch try CampusCardScalar(from: decoder).text {
                 case "0": value = false
                 case "1": value = true
-                default: throw CampusCardError.invalidResponse
+                default: throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
                 }
             }
         }
@@ -144,10 +144,10 @@ private struct TradeResponse: Decodable {
         let `in`, delay: Flag?
 
         func transaction(ledger: Bool) throws -> CampusCardTransaction {
-            guard var amount = amt.number else { throw CampusCardError.invalidResponse }
+            guard var amount = amt.number else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
             if ParsingDiagnostics.trace != nil, let balance, balance.number == nil { throw WUSTFailureReason.format }
             if ledger {
-                guard let incoming = self.in?.value else { throw CampusCardError.invalidResponse }
+                guard let incoming = self.in?.value else { throw ParsingDiagnostics.located(CampusCardError.invalidResponse) }
                 amount = incoming ? abs(amount) : -abs(amount)
             }
             return CampusCardTransaction(
@@ -192,7 +192,7 @@ extension CampusCardClient {
         let path = account == nil ? "user/tradeListByPage" : "user/balanceTradeList"
         let result: TradeResponse = try await post(path, payload: query)
         guard let count = result.totalCount.text.flatMap(Int.init), count >= 0 else {
-            throw CampusCardError.invalidResponse
+            throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
         }
         return try CampusCardTransactionPage(
             records: result.list.map { try $0.transaction(ledger: account != nil) },

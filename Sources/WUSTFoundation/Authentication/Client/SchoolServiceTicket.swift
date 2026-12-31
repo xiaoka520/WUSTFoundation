@@ -57,14 +57,15 @@ final class SchoolServiceTicket: NSObject, URLSessionTaskDelegate, Sendable {
         let service = site.serviceURL
         let (data, response) = try await AuthServerLoginService.load(request, using: session,
             delegate: SchoolServiceTicket(service: service))
-        guard let http = response as? HTTPURLResponse, let url = http.url else { throw AuthServerLoginError.invalidResponse }
+        guard let http = response as? HTTPURLResponse, let url = http.url else { throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse) }
+        if http.statusCode == 200 { try ParsingDiagnostics.inspectPage(data) }
         try AuthServerNavigation.checkGateway(data: data, url: url)
         // Only a form on the original CAS request is a negative result. A protected
         // site's 401, gateway or redirect elsewhere says nothing about CAS validity.
         if url == request.url {
             guard http.statusCode == 200 else { throw AuthServerLoginError.unexpectedStatusCode(http.statusCode) }
             guard case .form = try AuthServerNavigation.loginPage(in: data) else {
-                throw AuthServerLoginError.invalidResponse
+                throw ParsingDiagnostics.located(AuthServerLoginError.invalidResponse)
             }
             return false
         }

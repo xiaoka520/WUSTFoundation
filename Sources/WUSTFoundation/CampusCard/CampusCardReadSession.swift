@@ -20,6 +20,19 @@ public actor CampusCardReadSession {
         self.warning = onPersistenceFailure
     }
 
+    /// The current token pair may rotate while another read is in flight.
+    public var currentClient: CampusCardClient? { client }
+
+    /// Reuse the same refresh task for other operations. Never repeats the rejected request.
+    public func replacement(for rejected: CampusCardClient) async throws -> CampusCardClient {
+        try Task.checkCancellation()
+        guard let active = client, active.belongsToSameSession(as: rejected) else { throw CancellationError() }
+        if active.revision == rejected.revision { try await renew(active, id: UUID()) }
+        try Task.checkCancellation()
+        guard let client else { throw CancellationError() }
+        return client
+    }
+
     public var snapshot: CampusCardSessionSnapshot? { client?.snapshot }
 
     public func close() {

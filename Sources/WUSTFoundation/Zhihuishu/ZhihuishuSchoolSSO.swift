@@ -91,8 +91,9 @@ enum ZhihuishuSchoolSSO {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         AuthServerRequestHeaders.apply(to: &request, ajax: false)
         if let loginUserAgent { request.setValue(loginUserAgent, forHTTPHeaderField: "User-Agent") }
-        let (data, raw) = try await session.data(for: request, delegate: StopRedirect())
+        let (data, raw) = try await HTTPTransport().bounded(request, limit: 1_000_000, using: session, delegate: StopRedirect())
         guard let http = raw as? HTTPURLResponse, http.url == url else { throw invalid }
+        if http.statusCode == 200 { try ParsingDiagnostics.inspectPage(data) }
         if http.statusCode == 200 || http.statusCode == 401 {
             if url.host == "auth.wust.edu.cn" {
                 try AuthServerNavigation.checkGateway(data: data, url: url)
@@ -117,11 +118,10 @@ enum ZhihuishuSchoolSSO {
         guard let url = URL(string: "https://user.zhihuishu.com/zhsuser/" + path) else { throw invalid }
         var request = ZhihuishuSchoolSession.request(url)
         if post { request.httpMethod = "POST" }
-        let (data, raw) = try await session.data(for: request, delegate: StopRedirect())
+        let (data, raw) = try await HTTPTransport().bounded(request, limit: 1_000_000, using: session, delegate: StopRedirect())
         guard let http = raw as? HTTPURLResponse, http.url == url, data.count < 1_000_000 else { throw invalid }
         guard http.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(http.statusCode) }
-        guard let value = try? JSONDecoder().decode(T.self, from: data) else { throw invalid }
-        return value
+        return try ParsingDiagnostics.decode(T.self, from: data, fallback: invalid)
     }
     private final class StopRedirect: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

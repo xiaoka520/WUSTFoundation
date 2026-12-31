@@ -1,0 +1,87 @@
+import Foundation
+
+extension WUSTOperation {
+    /// Scope a business operation to one diagnostic ID. The closure is invoked exactly once.
+    /// Wrap outside the service's recovery logic so business-specific errors remain usable inside it.
+    public func perform<Value: Sendable>(
+        diagnosticID: UUID = UUID(), diagnostics: WUSTDiagnosticHandler? = nil,
+        isolation: isolated (any Actor)? = #isolation,
+        _ body: () async throws -> Value
+    ) async throws -> Value {
+        let trace = ParsingDiagnostics.Trace(operation: self, id: diagnosticID, retry: 0, handler: diagnostics)
+        let start = DispatchTime.now().uptimeNanoseconds
+        do {
+            try Task.checkCancellation()
+            let value = try await ParsingDiagnostics.$trace.withValue(trace, operation: body, isolation: isolation)
+            try Task.checkCancellation()
+            return value
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
+            if let failure = error as? WUSTFailure { throw failure }
+            let failure = trace.map(error)
+            trace.report(start: start, failure: failure)
+            throw failure
+        }
+    }
+
+    /// Convert a legacy error at a caller boundary without retaining server text, URLs or credentials.
+    public func failure(for error: Error, diagnosticID: UUID = UUID()) -> WUSTFailure {
+        if let failure = error as? WUSTFailure { return failure }
+        return ParsingDiagnostics.Trace(operation: self, id: diagnosticID, retry: 0, handler: nil).map(error)
+    }
+
+    func serviceReason(_ error: Error) -> WUSTFailureReason {
+        switch error {
+        case YuketangError.schoolLoginRequired, YuketangError.platformLoginRequired: return .business(.expired)
+        case YuketangError.invalidCallback: return .redirect
+        case YuketangError.invalidResponse: return .format
+        case YuketangError.accountMismatch: return .business(.accountMismatch)
+        case SmartLaundryError.http(let status), WeLearnLoginError.httpStatus(let status),
+             ZhihuishuLoginError.unexpectedStatusCode(let status), PersonalCenterError.unexpectedStatusCode(let status),
+             SecondClassError.unexpectedStatusCode(let status), PasskeyRegistrationError.unexpectedStatusCode(let status),
+             HTTPError.unacceptableStatus(let status), UndergraduateAuthServiceError.unexpectedStatusCode(let status),
+             SliderCaptchaError.unexpectedStatusCode(let status):
+            return (300..<400).contains(status) ? .redirect : .http(status)
+        case PasskeyRegistrationError.unexpectedRedirect, SecondClassError.unexpectedRedirect: return .redirect
+        case PasskeyRegistrationError.responseTooLarge, PersonalCenterError.responseTooLarge: return .tooLarge
+        case SmartLaundryError.verificationRequired, ZhihuishuLoginError.additionalVerificationRequired,
+             AuthServerPasswordRecoveryError.additionalIdentityVerificationRequired, SecondClassError.verificationRequired: return .gateway
+        case PasskeyRegistrationError.authenticationRequired, SmartLaundryError.loginRequired,
+             PersonalCenterError.authenticationRequired, SecondClassError.authenticationRequired, SecondClassError.loginForm,
+             WeLearnLoginError.sessionNotConfirmed, WUSTLoginClientError.notAuthenticated: return .business(.expired)
+        case PasskeyRegistrationError.operationInProgress, WeLearnLoginError.busy, ZhihuishuLoginError.operationInProgress,
+             AuthServerPasswordRecoveryError.operationInProgress, WUSTLoginClientError.operationInProgress: return .business(.busy)
+        case WUSTLoginClientError.studentIDMismatch, ZhihuishuLoginError.invalidInput: return .business(.accountMismatch)
+        case PasskeyRegistrationError.staleChallenge, PasskeyRegistrationError.verificationNotPending,
+             WeLearnLoginError.invalidStep, AuthServerPasswordRecoveryError.invalidStep: return .business(.staleStep)
+        case PasskeyRegistrationError.completionUncertain, CampusCardError.bindingUnconfirmed,
+             SmartLaundryCheckoutError.uncertain: return .business(.unconfirmed)
+        case AuthServerPasswordRecoveryError.passwordRejected: return .business(.passwordRejected)
+        case PersonalCenterError.invalidImage: return .business(.invalidImage)
+        case CampusCardError.missingRoom: return .business(.noRoom)
+        case CampusCardError.missingReading: return .business(.noReading)
+        case WeLearnTaskError.incompleteList, PasskeyRegistrationError.devicePageLimitExceeded: return .business(.partial)
+        case ZhihuishuCourseError.timedOut: return .network(.timedOut)
+        case PasskeyRegistrationError.unsupportedMethod: return .authentication(.unavailableMethod)
+        case SmartLaundryError.invalidInput, PersonalCenterError.invalidScene, AuthServerPasswordRecoveryError.invalidInput,
+             PasskeyRegistrationError.invalidInput, PasskeyRegistrationError.invalidOperation, PasskeyRegistrationError.invalidApplicationName,
+             PasskeyRegistrationError.invalidDeviceName, WeLearnLoginError.invalidInput, CampusCardError.invalidSelection,
+             CampusCardError.invalidPaymentLimits, CampusCardError.invalidFoundCardRegistration, CampusCardError.invalidCardPassword:
+            return .business(.input)
+        case SmartLaundryError.rejected, PersonalCenterError.rejected, AuthServerPasswordRecoveryError.rejected,
+             PasskeyRegistrationError.requestRejected, PasskeyRegistrationError.rejected, WeLearnLoginError.rejected,
+             WeLearnTaskError.rejected, SecondClassError.rejected, CampusCardError.passwordCheckFailed: return .business(.denied)
+        case PersonalCenterError.unavailable, ZhihuishuLoginError.schoolUnavailable, ZhihuishuCourseError.directoryUnavailable,
+             ZhihuishuCourseError.directoriesFailed, CampusCardError.serviceDisabled, SecondClassError.casServiceNotRegistered,
+             PasskeyRegistrationError.deviceNotFound, PasskeyRegistrationError.browserIdentityUnavailable: return .business(.unavailable)
+        case SmartLaundryError.invalidResponse, WeLearnTaskError.invalidResponse, WeLearnLoginError.invalidResponse,
+             AuthServerPasswordRecoveryError.invalidResponse, PersonalCenterError.invalidResponse, PasskeyRegistrationError.invalidResponse,
+             PasskeyRegistrationError.invalidChallenge, PasskeyRegistrationError.invalidRelyingParty, SecondClassError.invalidResponse,
+             ZhihuishuLoginError.invalidResponse, ZhihuishuCourseError.invalidList, HTTPError.invalidEncoding, HTTPError.invalidResponse:
+            return .format
+        default: return .unexpected
+        }
+    }
+}

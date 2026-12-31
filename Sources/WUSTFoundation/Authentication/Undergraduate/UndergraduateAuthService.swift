@@ -103,7 +103,7 @@ public struct UndergraduateAuthService {
             delegate: AuthServerRedirectPolicy(authenticationHost: "auth.wust.edu.cn", service: service))
         try AuthServerNavigation.checkGateway(data: data, url: response.url)
         guard let http = response as? HTTPURLResponse, let url = http.url else {
-            throw UndergraduateAuthServiceError.invalidResponse
+            throw ParsingDiagnostics.located(UndergraduateAuthServiceError.invalidResponse)
         }
         guard url == request.url || AuthServerNavigation.reachedService(service, at: url) else {
             throw UndergraduateAuthServiceError.sessionRedirected
@@ -113,7 +113,7 @@ public struct UndergraduateAuthService {
         }
         if url == request.url {
             guard case .form = try AuthServerNavigation.loginPage(in: data) else {
-                throw UndergraduateAuthServiceError.invalidResponse
+                throw ParsingDiagnostics.located(UndergraduateAuthServiceError.invalidResponse)
             }
             return false
         }
@@ -135,7 +135,7 @@ public struct UndergraduateAuthService {
         LoginSessionDiagnostic.record(.sessionCheckResponse, using: session, response: response, body: data, diagnostics: diagnostics)
 
         guard let httpResponse = response as? HTTPURLResponse else {
-            throw UndergraduateAuthServiceError.invalidResponse
+            throw ParsingDiagnostics.located(UndergraduateAuthServiceError.invalidResponse)
         }
         guard httpResponse.statusCode == 200 else {
             throw UndergraduateAuthServiceError.unexpectedStatusCode(httpResponse.statusCode)
@@ -160,7 +160,7 @@ public struct UndergraduateAuthService {
         if html.contains("不存在") { throw UndergraduateAuthServiceError.studentRecordNotFound }
         if html.contains("500") { throw UndergraduateAuthServiceError.remoteSystemError }
         if html.lowercased().contains("script") { throw UndergraduateAuthServiceError.invalidSession }
-        throw UndergraduateAuthServiceError.invalidResponse
+        throw ParsingDiagnostics.located(UndergraduateAuthServiceError.invalidResponse)
 
     }
 

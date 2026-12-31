@@ -26,6 +26,7 @@ extension WeLearnPendingTask {
     }
     private static func int(_ value: Any?) -> Int? {
         if let value = value as? String { return Int(value) }
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
         return value as? Int
     }
     private static func read(_ url: URL, from referer: URL, using session: URLSession) async throws -> Data {
@@ -35,17 +36,24 @@ extension WeLearnPendingTask {
         if url.path.hasPrefix("/ajax/") {
             req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         }
-        let (data, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse else { throw WeLearnTaskError.invalidResponse }
+        let (data, response) = try await HTTPTransport().bounded(req, limit: 4_000_000, using: session)
+        guard let http = response as? HTTPURLResponse else { throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse) }
         if WeLearnClient.requiresLogin(http) { throw WeLearnLoginError.sessionNotConfirmed }
         switch http.statusCode {
-        case 200: return data
+        case 200:
+            try ParsingDiagnostics.inspectPage(data)
+            if url.path.hasPrefix("/ajax/"), ParsingDiagnostics.shape(data) == .html {
+                throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse)
+            }
+            return data
         default: throw WeLearnLoginError.httpStatus(http.statusCode)
         }
     }
     private static func json(_ data: Data) throws -> Row {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? Row,
-              let code = int(obj["ret"]) else { throw WeLearnTaskError.invalidResponse }
+        let obj = try ParsingDiagnostics.object(data, fallback: WeLearnTaskError.invalidResponse)
+        guard let code = int(obj["ret"]) else {
+            throw ParsingDiagnostics.fieldFailure(obj["ret"], fallback: WeLearnTaskError.invalidResponse)
+        }
         guard code == 0 else { throw WeLearnTaskError.rejected(code) }
         return obj
     }
@@ -57,21 +65,21 @@ extension WeLearnPendingTask {
               text.substring(with: match.range(at: 1)) == String(courseID),
               let group = Int(text.substring(with: match.range(at: 2))), group > 0,
               let user = Int(text.substring(with: match.range(at: 3))), user > 0 else {
-            throw WeLearnTaskError.invalidResponse
+            throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse)
         }
         return "action=gettasklist&cid=\(courseID)&classid=\(group)&uid=\(user)"
     }
     static func fetch(using session: URLSession) async throws -> [Self] {
         let index = endpoint("/ajax/authCourse.aspx?action=gmc&nocache=\(Double.random(in: 0..<1))")
         let data = try await read(index, from: home, using: session)
-        guard let courses = try json(data)["clist"] as? [Row] else { throw WeLearnTaskError.invalidResponse }
+        guard let courses = try json(data)["clist"] as? [Row] else { throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse) }
         var active: [(Int, String)] = []
         var seen = Set<Int>()
         for course in courses {
-            guard let count = int(course["taskcount"]), count >= 0 else { throw WeLearnTaskError.invalidResponse }
+            guard let count = int(course["taskcount"]), count >= 0 else { throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse) }
             guard count > 0 else { continue }
             guard let cid = int(course["cid"]), cid > 0,
-                  let name = course["name"] as? String, !name.isEmpty else { throw WeLearnTaskError.invalidResponse }
+                  let name = course["name"] as? String, !name.isEmpty else { throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse) }
             guard seen.insert(cid).inserted else { continue }
             active.append((cid, name))
         }
@@ -104,6 +112,7 @@ extension WeLearnPendingTask {
         let params = try taskParameters(String(decoding: html, as: UTF8.self), courseID: cid)
         var offset = 0
         var previous = Set<Data>()
+        var expected: Int?
         while true {
             let url = endpoint(
                 "/ajax/task.aspx?\(params)&s=20&pi=\(offset / 20)&nocache=\(Double.random(in: 0..<1))"
@@ -111,11 +120,13 @@ extension WeLearnPendingTask {
             let response = try await read(url, from: detail, using: session)
             let page = try json(response)
             guard let rows = page["list"] as? [Row], let total = int(page["count"]), total >= 0 else {
-                throw WeLearnTaskError.invalidResponse
+                throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse)
             }
+            guard (expected ?? total) == total, rows.count <= total - offset else { throw WeLearnTaskError.incompleteList }
+            expected = total
             guard previous.insert(response).inserted else { throw WeLearnTaskError.incompleteList }
             for row in rows {
-                guard let status = row["Status"] as? String else { throw WeLearnTaskError.invalidResponse }
+                guard let status = row["Status"] as? String else { throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse) }
                 guard status.trimmingCharacters(in: .whitespacesAndNewlines) == "未完成" else { continue }
                 tasks.append(try parse(row, cid: cid, name: name))
             }
@@ -132,7 +143,7 @@ extension WeLearnPendingTask {
             .flatMap { Int(action[$0]) }
         guard let tid = int(row["TaskID"] ?? row["TaskId"]) ?? actionID, tid > 0,
               let title = row["TaskName"] as? String, !title.isEmpty,
-              let kind = row["TaskTypeName"] as? String else { throw WeLearnTaskError.invalidResponse }
+              let kind = row["TaskTypeName"] as? String else { throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse) }
         let raw = (row["EndDateStr"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

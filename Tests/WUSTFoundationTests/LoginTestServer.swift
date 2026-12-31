@@ -22,6 +22,7 @@ final class LoginTestServer: @unchecked Sendable {
         var selectedTermID: String? = "2026-2027-1"
         var avatarJSON = #"{"code":"0","datas":{"headImageIcon":null}}"#
         var avatarLoginRequired = false
+        var loginLandingBody = "<form id='pwdFromId'></form>"
         var personalEntryExpired = false
         var profileImage = ""
         var courseDirectoryStatus = 200
@@ -76,7 +77,7 @@ final class LoginTestServer: @unchecked Sendable {
             text = "<table id='xjkpTable'><tbody>" + rows.map { "<tr>" + $0.map { "<td>" + $0 + "</td>" }.joined() + "</tr>" }.joined() + "</tbody></table>"
         case ("auth.wust.edu.cn", "/personalInfo/personalMobile/index.html"):
             if scenario.avatarLoginRequired { finalURL = URL(string: "https://auth.wust.edu.cn/authserver/login")! }
-            text = scenario.personalEntryExpired ? #"{"code":"2106040302"}"# : "<html>personal center</html>"
+            text = scenario.avatarLoginRequired ? scenario.loginLandingBody : scenario.personalEntryExpired ? #"{"code":"2106040302"}"# : "<html>personal center</html>"
         case ("auth.wust.edu.cn", "/personalInfo/personalInfo/mobile/queryPersonalInfo"):
             text = #"{"code":"0","data":{"headImageIcon":"\#(scenario.profileImage)","accountSetting":{"userid":"\#(scenario.studentID)"},"nickName":"测试昵称","identityQrCodeH5Url":"/authserver/identityQrCode/getExIdentityQrCode.do?isCenter=true"}}"#
         case ("auth.wust.edu.cn", "/authserver/identityQrCode/getExIdentityQrCode.do"):

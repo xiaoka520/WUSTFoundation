@@ -59,9 +59,9 @@ public struct StudentAvatarService: Sendable {
             ) { response in
                 let http = try Self.response(response)
                 if http.url?.path == "/authserver/login" { return }
-                guard http.url?.path == request.url?.path else { throw StudentAvatarError.invalidResponse }
+                guard http.url?.path == request.url?.path else { throw ParsingDiagnostics.located(StudentAvatarError.invalidResponse) }
                 if requiresJSON, http.mimeType?.lowercased() != "application/json" {
-                    throw StudentAvatarError.invalidResponse
+                    throw ParsingDiagnostics.located(StudentAvatarError.invalidResponse)
                 }
             }
             try Task.checkCancellation()
@@ -79,7 +79,7 @@ public struct StudentAvatarService: Sendable {
         let result = try JSONDecoder().decode(AvatarResponse.self, from: response)
         if result.code == "2106040302" { throw StudentAvatarError.authenticationRequired }
         guard result.code == "0" else { throw StudentAvatarError.rejected(result.code) }
-        guard let fields = result.datas else { throw StudentAvatarError.invalidResponse }
+        guard let fields = result.datas else { throw ParsingDiagnostics.located(StudentAvatarError.invalidResponse) }
         return try decodeImage(fields.headImageIcon)
     }
 
@@ -103,9 +103,9 @@ public struct StudentAvatarService: Sendable {
 
     private static func response(_ response: URLResponse) throws -> HTTPURLResponse {
         guard let http = response as? HTTPURLResponse, let url = http.url else {
-            throw StudentAvatarError.invalidResponse
+            throw ParsingDiagnostics.located(StudentAvatarError.invalidResponse)
         }
-        guard PersonalCenterService.allowed(url) else { throw StudentAvatarError.invalidResponse }
+        guard PersonalCenterService.allowed(url) else { throw ParsingDiagnostics.located(StudentAvatarError.invalidResponse) }
         if http.statusCode == 401 {
             throw StudentAvatarError.authenticationRequired
         }

@@ -44,11 +44,12 @@ public actor ZhihuishuSchoolSession {
         var passport = URLComponents(string: "https://passport.zhihuishu.com/login")!
         passport.queryItems = [URLQueryItem(name: "pwd", value: password),
             URLQueryItem(name: "service", value: "https://cloudapi.polymas.com/oauth/login/ssoLogin?redirect=https%3A%2F%2Fwww.zhihuishu.com")]
-        guard let url = passport.url else { throw ZhihuishuLoginError.invalidResponse }
-        let (_, response) = try await session.data(for: Self.request(url), delegate: ZhihuishuRedirectPolicy())
+        guard let url = passport.url else { throw ParsingDiagnostics.located(ZhihuishuLoginError.invalidResponse) }
+        let (landing, response) = try await HTTPTransport().bounded(Self.request(url), limit: 8_000_000, using: session, delegate: ZhihuishuRedirectPolicy())
         try check(generation)
-        guard let response = response as? HTTPURLResponse else { throw ZhihuishuLoginError.invalidResponse }
+        guard let response = response as? HTTPURLResponse else { throw ParsingDiagnostics.located(ZhihuishuLoginError.invalidResponse) }
         guard response.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(response.statusCode) }
+        try ParsingDiagnostics.inspectPage(landing)
         guard try await isLoggedIn() else { throw ZhihuishuLoginError.additionalVerificationRequired }
         try check(generation)
     }
@@ -78,14 +79,12 @@ public actor ZhihuishuSchoolSession {
         guard !cookies.isEmpty else { return false }
         for cookie in cookies { candidate.configuration.httpCookieStorage?.setCookie(cookie) }
         let request = Self.request(Self.statusURL)
-        let (data, response) = try await candidate.data(for: request, delegate: ZhihuishuRedirectPolicy())
+        let (data, response) = try await HTTPTransport().bounded(request, limit: 8_000_000, using: candidate, delegate: ZhihuishuRedirectPolicy())
         try check(generation)
         guard let response = response as? HTTPURLResponse, response.url == request.url,
-              data.count < 8_000_000 else { throw ZhihuishuLoginError.invalidResponse }
+              data.count < 8_000_000 else { throw ParsingDiagnostics.located(ZhihuishuLoginError.invalidResponse) }
         guard response.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(response.statusCode) }
-        guard let result = try? JSONDecoder().decode(StatusResponse.self, from: data) else {
-            throw ZhihuishuLoginError.invalidResponse
-        }
+        let result = try ParsingDiagnostics.decode(StatusResponse.self, from: data, fallback: ZhihuishuLoginError.invalidResponse)
         guard result.rt else { return false }
         session.invalidateAndCancel()
         session = candidate
@@ -137,13 +136,12 @@ public actor ZhihuishuSchoolSession {
         guard generation == version else { throw CancellationError() }
     }
     private func decode<T: Decodable>(_ request: URLRequest) async throws -> T {
-        let (data, response) = try await session.data(for: request, delegate: ZhihuishuRedirectPolicy())
+        let (data, response) = try await HTTPTransport().bounded(request, limit: 8_000_000, using: session, delegate: ZhihuishuRedirectPolicy())
         guard let response = response as? HTTPURLResponse, response.url == request.url, data.count < 8_000_000 else {
-            throw ZhihuishuLoginError.invalidResponse
+            throw ParsingDiagnostics.located(ZhihuishuLoginError.invalidResponse)
         }
         guard response.statusCode == 200 else { throw ZhihuishuLoginError.unexpectedStatusCode(response.statusCode) }
-        do { return try JSONDecoder().decode(T.self, from: data) }
-        catch { throw ZhihuishuLoginError.invalidResponse }
+        return try ParsingDiagnostics.decode(T.self, from: data, fallback: ZhihuishuLoginError.invalidResponse)
     }
     private static func makeSession(_ source: URLSessionConfiguration) -> URLSession {
         let config = (source.copy() as? URLSessionConfiguration) ?? .ephemeral

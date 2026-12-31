@@ -47,17 +47,29 @@ struct HTTPTransport: Sendable {
     /// absent or wrong, so enforce the limit as bytes arrive as well.
     func bounded(_ request: URLRequest, limit: Int, using session: URLSession, delegate: URLSessionTaskDelegate? = nil,
                  validateResponse: (URLResponse) throws -> Void = { _ in }) async throws -> (Data, URLResponse) {
+        let start = DispatchTime.now().uptimeNanoseconds
         let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
         // Cancel the live task on every early exit, including a rejected redirect.
         defer { bytes.task.cancel() }
         try Task.checkCancellation()
-        try validateResponse(response)
+        do { try validateResponse(response) }
+        catch {
+            ParsingDiagnostics.trace?.report(start: start, status: (response as? HTTPURLResponse)?.statusCode,
+                                             mime: response.mimeType)
+            throw error
+        }
         if response.expectedContentLength > Int64(limit) { throw HTTPError.responseTooLarge }
         var data = Data()
         data.reserveCapacity(Int(min(max(response.expectedContentLength, 0), Int64(limit))))
         for try await byte in bytes {
             guard data.count < limit else { throw HTTPError.responseTooLarge }
             data.append(byte)
+        }
+        if let trace = ParsingDiagnostics.trace,
+           trace.operation.service != .campusCard, trace.operation.service != .authentication ||
+            trace.operation == .registerPasskey || trace.operation == .recoverPassword {
+            trace.report(start: start, status: (response as? HTTPURLResponse)?.statusCode,
+                         actual: ParsingDiagnostics.shape(data), mime: response.mimeType)
         }
         return (data, response)
     }

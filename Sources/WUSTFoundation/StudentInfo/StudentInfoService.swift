@@ -44,7 +44,7 @@ public struct StudentInfoService {
             switch error {
             case .unacceptableStatus(let code): throw StudentInfoServiceError.unexpectedStatusCode(code)
             case .invalidEncoding: throw StudentInfoServiceError.invalidEncoding
-            default: throw StudentInfoServiceError.invalidResponse
+            default: throw ParsingDiagnostics.located(StudentInfoServiceError.invalidResponse)
             }
         }
         LoginSessionDiagnostic.record(.studentInfoResponse, using: session, response: page.response,

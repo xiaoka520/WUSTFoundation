@@ -150,7 +150,7 @@ public struct CampusCardNativeLoginView: View {
                 try Task.checkCancellation()
                 guard let source = CGImageSourceCreateWithData(next.imageData as CFData, nil),
                       let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-                    throw CampusCardError.invalidResponse
+                    throw ParsingDiagnostics.located(CampusCardError.invalidResponse)
                 }
                 image = Image(decorative: cgImage, scale: 1)
                 challenge = next

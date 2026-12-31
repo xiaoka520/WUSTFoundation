@@ -54,7 +54,16 @@ extension WUSTLoginClient {
     /// Whether a *confirmed* OTP secret is stored for this account. This says nothing about
     /// the school's own binding state (see `pendingOTPBinding`).
     public func otpStatus() -> OTPStatus {
-        let secret = try? otp.load()
+        do { return try checkedOTPStatus() }
+        catch {
+            ParsingDiagnostics.recordFallback(error)
+            return .notConfigured
+        }
+    }
+
+    /// Prefer this method when the caller must distinguish a missing key from a failed read.
+    public func checkedOTPStatus() throws -> OTPStatus {
+        let secret = try otp.load()
         guard let secret else { return .notConfigured }
         return .configured(issuer: secret.issuer, accountLabel: secret.accountLabel)
     }

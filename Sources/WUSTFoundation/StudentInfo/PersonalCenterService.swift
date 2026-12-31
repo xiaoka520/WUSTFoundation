@@ -66,10 +66,10 @@ public struct PersonalCenterService: Sendable {
         guard let raw = fields.identityQrCodeH5Url, !raw.isEmpty else { throw PersonalCenterError.unavailable }
         guard let page = URL(string: raw, relativeTo: Self.page)?.absoluteURL,
               Self.allowed(page), page.path == "/authserver/identityQrCode/getExIdentityQrCode.do" else {
-            throw PersonalCenterError.invalidResponse
+            throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse)
         }
         let htmlData = try await load(page, referer: Self.page, using: session)
-        guard let html = String(data: htmlData, encoding: .utf8) else { throw PersonalCenterError.invalidResponse }
+        guard let html = String(data: htmlData, encoding: .utf8) else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
         let scenes = try Self.scenes(from: html)
         guard let scene = sceneID == nil ? scenes.first : scenes.first(where: { $0.wid == sceneID }) else {
             throw sceneID == nil ? PersonalCenterError.unavailable : PersonalCenterError.invalidScene
@@ -88,13 +88,14 @@ public struct PersonalCenterService: Sendable {
 
     func profile(using session: URLSession, includeAvatar: Bool = false) async throws -> Profile {
         let landing = try await load(Self.page, referer: Self.page, using: session)
-        if let result = try? JSONDecoder().decode(EntryResponse.self, from: landing) {
+        if ParsingDiagnostics.shape(landing) == .json {
+            let result = try ParsingDiagnostics.decode(EntryResponse.self, from: landing, fallback: PersonalCenterError.invalidResponse)
             try Self.check(result.code)
         }
         let data = try await load(Self.profile, referer: Self.page, using: session)
-        guard let result = try? JSONDecoder().decode(ProfileResponse.self, from: data) else { throw PersonalCenterError.invalidResponse }
+        let result = try ParsingDiagnostics.decode(ProfileResponse.self, from: data, fallback: PersonalCenterError.invalidResponse)
         try Self.check(result.code)
-        guard var fields = result.data else { throw PersonalCenterError.invalidResponse }
+        guard var fields = result.data else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
         if !includeAvatar { fields.headImageIcon = nil }
         return fields
     }
@@ -120,17 +121,18 @@ public struct PersonalCenterService: Sendable {
             let (data, response) = try await HTTPTransport().bounded(
                 request, limit: Self.maximumResponseBytes, using: session, delegate: PersonalCenterRedirectPolicy()
             ) { response in
-                guard let http = response as? HTTPURLResponse, let final = http.url else { throw PersonalCenterError.invalidResponse }
-                guard Self.allowed(final) else { throw PersonalCenterError.invalidResponse }
+                guard let http = response as? HTTPURLResponse, let final = http.url else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
+                guard Self.allowed(final) else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
                 if http.statusCode == 401 {
                     throw PersonalCenterError.authenticationRequired
                 }
                 guard http.statusCode == 200 else { throw PersonalCenterError.unexpectedStatusCode(http.statusCode) }
-                guard final.path == url.path || final.path == "/authserver/login" else { throw PersonalCenterError.invalidResponse }
+                guard final.path == url.path || final.path == "/authserver/login" else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
             }
             try Task.checkCancellation()
+            try ParsingDiagnostics.inspectPage(data)
             if response.url?.path == "/authserver/login" {
-                _ = try AuthServerNavigation.loginPage(in: data)
+                guard case .form = try AuthServerNavigation.loginPage(in: data) else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
                 throw PersonalCenterError.authenticationRequired
             }
             return data
@@ -159,24 +161,24 @@ public struct PersonalCenterService: Sendable {
             let group = match.range(at: 1).location == NSNotFound ? 2 : 1
             guard let range = Range(match.range(at: group), in: source) else { continue }
             let text = String(source[range]).replacingOccurrences(of: "&quot;", with: "\"")
-            guard let scenes = try? JSONDecoder().decode([Scene].self, from: Data(text.utf8)),
-                  scenes.allSatisfy({ !$0.wid.isEmpty }) else { throw PersonalCenterError.invalidResponse }
+            let scenes = try ParsingDiagnostics.decode([Scene].self, from: Data(text.utf8), fallback: PersonalCenterError.invalidResponse)
+            guard scenes.allSatisfy({ !$0.wid.isEmpty }) else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
             return scenes
         }
-        throw PersonalCenterError.invalidResponse
+        throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse)
     }
 
     static func qrCode(from data: Data, scene: Scene, started: Date, received: Date) throws -> IdentityQRCode {
-        guard let response = try? JSONDecoder().decode(QRResponse.self, from: data) else { throw PersonalCenterError.invalidResponse }
+        let response = try ParsingDiagnostics.decode(QRResponse.self, from: data, fallback: PersonalCenterError.invalidResponse)
         try check(response.errcode)
-        guard let lifetime = response.validTime, lifetime.isFinite, lifetime > 0 else { throw PersonalCenterError.invalidResponse }
+        guard let lifetime = response.validTime, lifetime.isFinite, lifetime > 0 else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
         guard let encoded = response.qrCodeImageBase64, encoded.utf8.count <= 12 * 1024 * 1024,
               encoded.hasPrefix("data:image/"), let comma = encoded.firstIndex(of: ","),
               encoded[..<comma].hasSuffix(";base64"), let image = Data(base64Encoded: String(encoded[encoded.index(after: comma)...])),
               image.count <= 8 * 1024 * 1024, let source = CGImageSourceCreateWithData(image as CFData, nil),
               CGImageSourceGetCount(source) > 0 else { throw PersonalCenterError.invalidImage }
         let expires = started.addingTimeInterval(lifetime)
-        guard expires > received else { throw PersonalCenterError.invalidResponse }
+        guard expires > received else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
         return IdentityQRCode(imageData: image, sceneID: scene.wid, sceneName: scene.sceneName, fetchedAt: received, expiresAt: expires)
     }
 
@@ -214,8 +216,15 @@ public struct PersonalCenterService: Sendable {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             errcode = try c.decode(String.self, forKey: .errcode)
-            if let number = try? c.decode(Double.self, forKey: .validTime) { validTime = number }
-            else { validTime = (try? c.decode(String.self, forKey: .validTime)).flatMap(Double.init) }
+            if errcode != "0" { validTime = nil; qrCodeImageBase64 = nil; return }
+            do { validTime = try c.decode(Double.self, forKey: .validTime) }
+            catch DecodingError.typeMismatch {
+                let text = try c.decode(String.self, forKey: .validTime)
+                guard let number = Double(text) else {
+                    throw DecodingError.dataCorruptedError(forKey: .validTime, in: c, debugDescription: "Invalid lifetime")
+                }
+                validTime = number
+            }
             qrCodeImageBase64 = try c.decodeIfPresent(String.self, forKey: .qrCodeImageBase64)
         }
     }

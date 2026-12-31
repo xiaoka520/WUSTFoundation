@@ -77,12 +77,12 @@ extension SmartLaundryDiscovery {
         let raw = try Self.washerQRCode(from: [qrCode])
         let scan = try await request("devices/scanWasherCode", credential: credential, body: ["qrCode": raw])
         guard let result = (scan["data"] as? Object)?["result"] as? Object,
-              let id = orderField(result["deviceId"]) else { throw SmartLaundryError.invalidResponse }
+              let id = orderField(result["deviceId"]) else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
         let response = try await request("app/washer/devices/program/info", query: ["deviceId": id], credential: credential)
         guard let data = response["data"] as? Object, orderField(data["deviceId"]) == id,
               let no = orderField(data["deviceNo"]), let storeID = orderField(data["storeId"]),
               let name = orderField(data["storeName"]), let type = integer(data["deviceTypeId"]),
-              let modes = data["deviceWashModel"] as? [Object] else { throw SmartLaundryError.invalidResponse }
+              let modes = data["deviceWashModel"] as? [Object] else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
         guard [1, 2, 8, 9, 11, 12].contains(type),
               !flag(data["isForceDetergent"]), !flag(data["isForceDisinfectant"]) else {
             throw SmartLaundryCheckoutError.unsupported
@@ -220,7 +220,7 @@ extension SmartLaundryDiscovery {
     public func isPaymentConfirmed(orderID: String, credential: SmartLaundryCredential) async throws -> Bool {
         guard !orderID.isEmpty, orderID.utf8.allSatisfy({ (48...57).contains($0) }) else { throw SmartLaundryError.invalidInput }
         let result = try await request("app/payment/\(orderID)/lastPayStatus", credential: credential)
-        guard let status = integer((result["data"] as? Object)?["status"]) else { throw SmartLaundryError.invalidResponse }
+        guard let status = integer((result["data"] as? Object)?["status"]) else { throw ParsingDiagnostics.located(SmartLaundryError.invalidResponse) }
         return status == 3
     }
 }

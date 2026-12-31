@@ -38,12 +38,19 @@ extension WUSTLoginClient {
         }
     }
 
+    /// A handle for a verification already started by a different login method.
+    public var pendingCodeChallenge: WUSTCodeChallenge? {
+        guard let pending = authentication.pendingReAuth else { return nil }
+        let methods = pending.challenge.availableMethods.filter(\.isSupported)
+        guard !methods.isEmpty else { return nil }
+        return .init(methods: methods, id: pending.id, diagnosticID: pending.diagnosticID)
+    }
+
     private func codeChallenge() throws -> WUSTLoginOutcome {
         try Task.checkCancellation()
-        guard let pending = authentication.pendingReAuth else { throw AuthServerReAuthError.challengeExpired }
-        let methods = pending.challenge.availableMethods.filter(\.isSupported)
-        guard !methods.isEmpty else { throw WUSTFailureReason.authentication(.unavailableMethod) }
-        return .codeRequired(.init(methods: methods, id: pending.id, diagnosticID: ParsingDiagnostics.trace?.id ?? UUID()))
+        guard authentication.pendingReAuth != nil else { throw AuthServerReAuthError.challengeExpired }
+        guard let challenge = pendingCodeChallenge else { throw WUSTFailureReason.authentication(.unavailableMethod) }
+        return .codeRequired(challenge)
     }
 
     /// Must be requested explicitly. Manual OTP never sends a message.

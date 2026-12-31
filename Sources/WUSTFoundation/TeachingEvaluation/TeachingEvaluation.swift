@@ -1,10 +1,21 @@
 import Foundation
 import SwiftSoup
 
-public enum TeachingEvaluationError: Error, Equatable {
+public enum TeachingEvaluationError: LocalizedError, Equatable {
     case authenticationRequired, invalidPage, unavailable, invalidAnswers, staleSession
     case httpStatus(Int)
     case writeUnconfirmed
+    public var errorDescription: String? {
+        switch self {
+        case .authenticationRequired: "请先登录教务系统。"
+        case .invalidPage: "无法识别评教页面。"
+        case .unavailable: "评教暂不可用。"
+        case .invalidAnswers: "请检查评教选项。"
+        case .staleSession: "评教会话已失效。"
+        case .httpStatus(let status): "评教请求失败（HTTP \(status)）。"
+        case .writeUnconfirmed: "提交结果未确认，请先查看评教记录。"
+        }
+    }
 }
 
 public struct TeachingEvaluationBatch: Sendable {

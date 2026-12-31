@@ -142,7 +142,7 @@ public actor AuthServerPasskeyRegistration {
         guard let fields = start["datas"] as? [String: Any], let request = fields["request"] as? [String: Any],
               let requestID = Self.identifier(request["requestId"]),
               let options = request["publicKeyCredentialCreationOptions"] as? [String: Any] else {
-            throw PasskeyRegistrationError.invalidResponse
+            throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse)
         }
         let optionsJSON = try JSONSerialization.data(withJSONObject: options)
         // Reject foreign origins/RPs before asking the host to create a hardware key.
@@ -170,7 +170,7 @@ public actor AuthServerPasskeyRegistration {
             }
             guard let data = finish["datas"] as? [String: Any],
                   let userID = Self.identifier(data["result"]), let deviceID = Self.identifier(data["anonbiometricsd"]) else {
-                throw PasskeyRegistrationError.invalidResponse
+                throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse)
             }
             let result = PasskeyRegistrationResult(binding: AuthServerPasskeyBinding(userID: userID, deviceID: deviceID),
                 credentialID: credentialID, label: deviceName)
@@ -235,7 +235,7 @@ public actor AuthServerPasskeyRegistration {
         }
         if removed { return .removed }
         if let challenge = try await prepareVerification() { return .verificationRequired(challenge) }
-        guard let owner = removalTarget?.owner else { throw PasskeyRegistrationError.invalidResponse }
+        guard let owner = removalTarget?.owner else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
         let response = try await self.json(path: "/accountSecurity/deleteDevice",
             fields: ["id": binding.deviceID, "response": owner])
         try Self.requireSuccess(response)
@@ -249,12 +249,12 @@ public actor AuthServerPasskeyRegistration {
                                         fields: ["pageNumber": page, "pageSize": 10])
             try Self.requireSuccess(result)
             guard let rows = result["datas"] as? [[String: Any]] else {
-                throw PasskeyRegistrationError.invalidResponse
+                throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse)
             }
             let matches = rows.filter { Self.identifier($0["id"]) == deviceID }
-            guard matches.count <= 1 else { throw PasskeyRegistrationError.invalidResponse }
+            guard matches.count <= 1 else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
             if let row = matches.first {
-                guard let owner = Self.identifier(row["userId"]) else { throw PasskeyRegistrationError.invalidResponse }
+                guard let owner = Self.identifier(row["userId"]) else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
                 return owner
             }
             if rows.count < 10 { throw PasskeyRegistrationError.deviceNotFound }
@@ -292,12 +292,14 @@ public actor AuthServerPasskeyRegistration {
         request.setValue("https://auth.wust.edu.cn/authserver/login", forHTTPHeaderField: "Referer")
         lastRequestPath = "/authserver/bfp/info"
         let (data, http) = try await loadResponse(request, limit: 1_000_000) { http in
-            guard http.statusCode == 200, http.url?.host == endpoint.host, http.url?.path == endpoint.path else {
-                throw PasskeyRegistrationError.authenticationRequired
-            }
+            if http.statusCode == 401 { throw PasskeyRegistrationError.authenticationRequired }
+            guard http.url?.host == endpoint.host, http.url?.path == endpoint.path, !(300..<400).contains(http.statusCode)
+            else { throw PasskeyRegistrationError.unexpectedRedirect }
+            guard http.statusCode == 200 else { throw PasskeyRegistrationError.unexpectedStatusCode(http.statusCode) }
         }
-        if !data.isEmpty, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["code"] != nil {
-            try Self.requireSuccess(object)
+        if !data.isEmpty {
+            let object = try ParsingDiagnostics.object(data, fallback: PasskeyRegistrationError.invalidResponse)
+            if object["code"] != nil { try Self.requireSuccess(object) }
         }
         // Unlike other endpoints, this handshake has an empty response body. Its output
         // is Set-Cookie, which is installed in this flow's isolated URLSession cookie jar.
@@ -330,7 +332,11 @@ public actor AuthServerPasskeyRegistration {
                 }
                 catch is CancellationError { throw CancellationError() }
                 catch PasskeyRegistrationError.authenticationRequired { throw PasskeyRegistrationError.authenticationRequired }
-                catch { return pending }
+                catch {
+                    try Task.checkCancellation()
+                    ParsingDiagnostics.recordFallback(error)
+                    return pending
+                }
                 if let code {
                     do {
                         try await verify(method: .otp, code: code, password: nil)
@@ -357,9 +363,9 @@ public actor AuthServerPasskeyRegistration {
         let response = try await json(path: "/common/recheckApproach")
         try Self.requireSuccess(response)
         guard let data = response["datas"] as? [String: Any], let raw = data["approachName"] as? String,
-              raw.utf8.count <= 512 else { throw PasskeyRegistrationError.invalidResponse }
+              raw.utf8.count <= 512 else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
         let names = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard !names.isEmpty else { throw PasskeyRegistrationError.invalidResponse }
+        guard !names.isEmpty else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
         var methods: [PasskeyRegistrationVerificationMethod] = []
         for name in names {
             if let method = PasskeyRegistrationVerificationMethod(rawValue: name), !methods.contains(method) { methods.append(method) }
@@ -390,7 +396,7 @@ public actor AuthServerPasskeyRegistration {
         guard method == .phone || method == .email else { throw PasskeyRegistrationError.unsupportedMethod }
         let signResponse = try await json(path: "/common/getSign", fields: ["type": method == .phone ? "1" : "2"])
         try Self.requireSuccess(signResponse)
-        guard let sign = Self.identifier(signResponse["datas"]) else { throw PasskeyRegistrationError.invalidResponse }
+        guard let sign = Self.identifier(signResponse["datas"]) else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
         let response = try await json(path: method == .phone ? "/common/sendReAuthPhoneDynamicCode" : "/common/sendReauthEmailCode", fields: ["sign": sign])
         try Self.requireSuccess(response)
         let raw = Self.scalarString(response["datas"])
@@ -418,14 +424,14 @@ public actor AuthServerPasskeyRegistration {
         let response = try await json(path: "/systemTime", method: "GET")
         try Self.requireSuccess(response)
         guard let date = AuthServerReAuthService.parseServerTime(response["systemTime"] as? String, now: started) else {
-            throw PasskeyRegistrationError.invalidResponse
+            throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse)
         }
         return date
     }
 
     private func json(path: String, method: String = "POST", fields: [String: Any] = [:]) async throws -> [String: Any] {
         let data = try await load(path: path, method: method, fields: fields)
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw PasskeyRegistrationError.invalidResponse }
+        let object = try ParsingDiagnostics.object(data, fallback: PasskeyRegistrationError.invalidResponse)
         lastRejectionReason = Self.safeReason(object["message"] as? String, fields: fields)
         return object
     }
@@ -476,15 +482,16 @@ public actor AuthServerPasskeyRegistration {
         // 2.23 MB. Keep ordinary device/verification responses on the smaller bound.
         let byteLimit = image ? 2_000_000 : (path == "/common/getUserConf" ? 8_000_000 : 1_000_000)
         let (data, _) = try await loadResponse(request, limit: byteLimit) { http in
-            guard let final = http.url else { throw PasskeyRegistrationError.invalidResponse }
+            guard let final = http.url else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
             guard PersonalCenterService.allowed(final), http.statusCode == 200, final.path == url.path else {
-                if http.statusCode == 401 || http.statusCode == 403 || (300..<400).contains(http.statusCode) || final.path.hasPrefix("/authserver/") {
+                if http.statusCode == 401 {
                     throw PasskeyRegistrationError.authenticationRequired
                 }
+                if (300..<400).contains(http.statusCode) { throw PasskeyRegistrationError.unexpectedRedirect }
                 guard http.statusCode == 200 else { throw PasskeyRegistrationError.unexpectedStatusCode(http.statusCode) }
                 throw PasskeyRegistrationError.unexpectedRedirect
             }
-            if image, http.mimeType?.hasPrefix("image/") != true { throw PasskeyRegistrationError.invalidResponse }
+            if image, http.mimeType?.hasPrefix("image/") != true { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
         }
         return data
     }
@@ -496,11 +503,12 @@ public actor AuthServerPasskeyRegistration {
             let (data, response) = try await HTTPTransport().bounded(
                 request, limit: limit, using: session, delegate: PasskeyRegistrationRedirectPolicy()
             ) { response in
-                guard let http = response as? HTTPURLResponse else { throw PasskeyRegistrationError.invalidResponse }
+                guard let http = response as? HTTPURLResponse else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
                 try validate(http)
             }
             try await checkActive()
-            guard let http = response as? HTTPURLResponse else { throw PasskeyRegistrationError.invalidResponse }
+            guard let http = response as? HTTPURLResponse else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
+            try ParsingDiagnostics.inspectPage(data)
             return (data, http)
         } catch HTTPError.responseTooLarge {
             throw PasskeyRegistrationError.responseTooLarge
@@ -519,7 +527,7 @@ public actor AuthServerPasskeyRegistration {
     private static func credentialID(in data: Data) throws -> Data {
         guard data.count <= 128_000, let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = object["id"] as? String, let bytes = AuthServerPasskeyService.decode(id), (1...4096).contains(bytes.count) else {
-            throw PasskeyRegistrationError.invalidResponse
+            throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse)
         }
         return bytes
     }
@@ -533,7 +541,7 @@ public actor AuthServerPasskeyRegistration {
               client["challenge"] as? String == options["challenge"] as? String,
               client["crossOrigin"] == nil || client["crossOrigin"] as? Bool == false,
               let attestation = response["attestationObject"] as? String,
-              let bytes = AuthServerPasskeyService.decode(attestation), !bytes.isEmpty else { throw PasskeyRegistrationError.invalidResponse }
+              let bytes = AuthServerPasskeyService.decode(attestation), !bytes.isEmpty else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
         return object
     }
 
@@ -550,12 +558,12 @@ public actor AuthServerPasskeyRegistration {
 
     private static func optionalIdentifier(_ value: Any?) throws -> String? {
         if value == nil || value is NSNull { return nil }
-        guard let text = identifier(value) else { throw PasskeyRegistrationError.invalidResponse }
+        guard let text = identifier(value) else { throw ParsingDiagnostics.located(PasskeyRegistrationError.invalidResponse) }
         return text
     }
 
     private static func businessCode(_ object: [String: Any]) throws -> String {
-        guard let code = scalarString(object["code"]) else { throw PasskeyRegistrationError.invalidResponse }
+        guard let code = scalarString(object["code"]) else { throw ParsingDiagnostics.fieldFailure(object["code"], fallback: PasskeyRegistrationError.invalidResponse) }
         return code
     }
 

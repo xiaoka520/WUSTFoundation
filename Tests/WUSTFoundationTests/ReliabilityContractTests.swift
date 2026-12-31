@@ -61,3 +61,56 @@ struct ReliabilityContractTests {
         #expect(!recorded.contains { $0.failure?.localizedDescription.contains(secret) == true })
     }
 }
+
+extension ReliabilityContractTests {
+    @Test func serviceFailuresKeepTheirRecoveryBoundary() async throws {
+        let cases: [(WUSTOperation, any Error, WUSTErrorCode, WUSTRecoveryAction)] = [
+            (.registerPasskey, PasskeyRegistrationError.completionUncertain, .unconfirmed, .checkResult),
+            (.registerPasskey, PasskeyRegistrationError.unexpectedStatusCode(403), .forbidden, .none),
+            (.recoverPassword, AuthServerPasswordRecoveryError.additionalIdentityVerificationRequired, .gateway, .verifyInBrowser),
+            (.weLearnTasks, WeLearnTaskError.incompleteList, .partial, .none),
+            (.personalProfile, PersonalCenterError.authenticationRequired, .expired, .authenticateService),
+            (.secondClassTranscript, SecondClassError.unexpectedRedirect, .redirect, .none),
+            (.zhihuishuLogin, ZhihuishuLoginError.unexpectedStatusCode(503), .server, .retryLater),
+            (.yuketangProfile, YuketangError.accountMismatch, .accountMismatch, .none),
+            (.laundryChange, SmartLaundryCheckoutError.uncertain, .unconfirmed, .checkResult)
+        ]
+        for (operation, source, code, recovery) in cases {
+            let id = UUID()
+            do {
+                try await operation.perform(diagnosticID: id) { throw source }
+                Issue.record("Expected rejection")
+            } catch let failure as WUSTFailure {
+                #expect(failure.diagnosticID == id)
+                #expect(failure.operation == operation && failure.code == code)
+                #expect(failure.recovery == recovery)
+            }
+        }
+        let sensitive = "sensitive-value-123456"
+        let rejection = PasskeyRegistrationError.requestRejected(endpoint: sensitive, code: sensitive, reason: sensitive)
+        #expect(!rejection.localizedDescription.contains(sensitive))
+        #expect(!String(reflecting: WUSTOperation.registerPasskey.failure(for: rejection)).contains(sensitive))
+        await #expect(throws: CancellationError.self) {
+            try await WUSTOperation.laundryDiscovery.perform { throw URLError(.cancelled) }
+        }
+    }
+
+    @Test func scopedProfileRejectsMaintenanceAndWrongAccount() async throws {
+        for (body, code) in [
+            ("<html>系统维护中</html>", WUSTErrorCode.maintenance),
+            (#"{"success":true,"login_status":true,"data":{}}"#, .missing),
+            (#"{"success":true,"login_status":true,"data":{"user_number":false}}"#, .type),
+            (#"{"success":true,"login_status":true,"data":{"user_number":"other"}}"#, .accountMismatch)
+        ] {
+            do {
+                _ = try await WUSTOperation.yuketangProfile.perform {
+                    try YuketangSession.verify(Data(body.utf8), studentID: "fixture")
+                }
+                Issue.record("Invalid profile was accepted")
+            } catch let failure as WUSTFailure {
+                #expect(failure.code == code)
+                #expect(!failure.requiresReauthentication)
+            }
+        }
+    }
+}

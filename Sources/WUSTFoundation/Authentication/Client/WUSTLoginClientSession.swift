@@ -13,6 +13,7 @@ struct SessionManager {
         let cookie: String
         let info: StudentInfo
         let verifiedAt = Date()
+        func isFresh(at now: Date) -> Bool { (0..<30).contains(now.timeIntervalSince(verifiedAt)) }
         var timetable: TimetableService.Entry?
         var exams: ExamForm?
     }
@@ -225,7 +226,7 @@ extension WUSTLoginClient {
         try checkActive(generation)
         if let pendingID, authentication.pendingReAuth?.id != pendingID { throw CancellationError() }
         guard let id = fields.accountSetting?.userid, !id.isEmpty else {
-            if checkCAS { throw PersonalCenterError.invalidResponse }
+            if checkCAS { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
             return false
         }
         guard id == username else { throw WUSTLoginClientError.studentIDMismatch }
@@ -355,7 +356,7 @@ extension WUSTLoginClient {
     // verified student ID opts in to binding all identity-bearing reads to that ID.
     nonisolated func checkStudentID(_ id: String?) throws {
         guard requireMatchingStudentID else { return }
-        guard let id, !id.isEmpty else { throw PersonalCenterError.invalidResponse }
+        guard let id, !id.isEmpty else { throw ParsingDiagnostics.located(PersonalCenterError.invalidResponse) }
         guard id == username else { throw WUSTLoginClientError.studentIDMismatch }
     }
 
@@ -393,7 +394,7 @@ extension WUSTLoginClient {
     var verifiedReads: SessionManager.VerifiedReads? {
         guard let reads = sessions.reads else { return nil }
         guard !loggingOut, sessions.signInState == .teachingReady, !sessions.teachingInvalidated,
-              (0..<30).contains(Date().timeIntervalSince(reads.verifiedAt)),
+              reads.isFresh(at: .now),
               (try? UndergraduateAuthService().readCookie(using: sessions.session)) == reads.cookie else {
             sessions.reads = nil
             return nil
@@ -516,7 +517,8 @@ extension WUSTLoginClient {
         } catch {
             try checkSessionFailure(error, generation: expectedVersion)
             // Caller-provided operations may have side effects. Repair for the next call only.
-            _ = try? repairTransport(after: error, using: transport)
+            do { _ = try repairTransport(after: error, using: transport) }
+            catch { ParsingDiagnostics.recordFallback(error) }
             if authenticationFailure(error) {
                 sessions.invalidateTeaching()
                 throw WUSTLoginClientError.notAuthenticated
@@ -560,7 +562,8 @@ extension WUSTLoginClient {
         } catch {
             try checkSessionFailure(error, generation: expectedVersion)
             // Caller-provided operations may have side effects. Repair for the next call only.
-            _ = try? repairTransport(after: error, using: transport)
+            do { _ = try repairTransport(after: error, using: transport) }
+            catch { ParsingDiagnostics.recordFallback(error) }
             throw error
         }
     }

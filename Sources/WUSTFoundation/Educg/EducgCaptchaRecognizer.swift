@@ -2,8 +2,16 @@ import Foundation
 import CoreML
 import CoreGraphics
 import ImageIO
-public enum EducgCaptchaRecognitionError: Error, Sendable, Equatable {
+public enum EducgCaptchaRecognitionError: LocalizedError, Sendable, Equatable {
     case invalidImage, modelUnavailable, invalidModel, invalidOutput
+    public var errorDescription: String? {
+        switch self {
+        case .invalidImage: "验证码图片无法读取。"
+        case .modelUnavailable: "验证码识别模型不可用。"
+        case .invalidModel: "验证码识别模型格式不兼容。"
+        case .invalidOutput: "未能识别有效的验证码。"
+        }
+    }
 }
 public struct EducgCaptchaRecognition: Sendable {
     public let code: String

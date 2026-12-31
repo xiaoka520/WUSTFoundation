@@ -10,6 +10,7 @@ struct AuthenticationCoordinator {
 
     /// Keep the originating service and challenge, never a closure that can resubmit credentials.
     struct PendingReAuth {
+        let diagnosticID = ParsingDiagnostics.trace?.id ?? UUID()
         let id: UUID
         let session: URLSession
         var challenge: AuthServerReAuthChallenge

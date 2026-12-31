@@ -120,11 +120,11 @@ public actor WeLearnClient {
         guard let endpoint = url.url else { throw WeLearnLoginError.invalidInput }
         let (data, _) = try await request(URLRequest(url: endpoint))
         struct Captcha: Decodable { let image, sign: String }
-        guard let value = try? JSONDecoder().decode(Captcha.self, from: data),
-              !value.sign.isEmpty, value.image.hasPrefix("data:image/"),
+        let value = try ParsingDiagnostics.decode(Captcha.self, from: data, fallback: WeLearnLoginError.invalidResponse)
+        guard !value.sign.isEmpty, value.image.hasPrefix("data:image/"),
               let payload = value.image.components(separatedBy: ";base64,").last,
               let bytes = Data(base64Encoded: payload), !bytes.isEmpty else {
-            throw WeLearnLoginError.invalidResponse
+            throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse)
         }
         imageSign = value.sign
         return bytes
@@ -156,7 +156,7 @@ public actor WeLearnClient {
             switch error {
             case WeLearnLoginError.sessionNotConfirmed, WeLearnTaskError.invalidResponse, WeLearnTaskError.rejected:
                 guard try await !confirmed() else {
-                    if error as? WeLearnLoginError == .sessionNotConfirmed { throw WeLearnTaskError.invalidResponse }
+                    if error as? WeLearnLoginError == .sessionNotConfirmed { throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse) }
                     throw error
                 }
             default: throw error
@@ -166,7 +166,7 @@ public actor WeLearnClient {
         do {
             return try await WeLearnPendingTask.fetch(using: session)
         } catch WeLearnLoginError.sessionNotConfirmed {
-            throw WeLearnTaskError.invalidResponse
+            throw ParsingDiagnostics.located(WeLearnTaskError.invalidResponse)
         }
     }
     public func isLoggedIn() async throws -> Bool {
@@ -180,7 +180,7 @@ public actor WeLearnClient {
         guard authenticated else { throw WeLearnLoginError.invalidStep }
         let cookies = (session.configuration.httpCookieStorage?.cookies ?? [])
             .compactMap(WeLearnSessionSnapshot.Cookie.init)
-        guard !cookies.isEmpty else { throw WeLearnLoginError.invalidResponse }
+        guard !cookies.isEmpty else { throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse) }
         return WeLearnSessionSnapshot(account: account, cookies: cookies)
     }
     public static func restoreSession(_ snapshot: WeLearnSessionSnapshot) async throws -> WeLearnClient? {
@@ -195,40 +195,41 @@ public actor WeLearnClient {
         let now = Date()
         let cookies = snapshot.cookies.compactMap { $0.makeCookie(now: now) }
         guard !cookies.isEmpty else { return false }
-        guard let storage = session.configuration.httpCookieStorage else { throw WeLearnLoginError.invalidResponse }
+        guard let storage = session.configuration.httpCookieStorage else { throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse) }
         for cookie in cookies { storage.setCookie(cookie) }
         if try await confirmed() { return true }
         return try await renewViaSSO()
     }
     private func renewViaSSO() async throws -> Bool {
         try Task.checkCancellation()
-        guard let storage = session.configuration.httpCookieStorage else { throw WeLearnLoginError.invalidResponse }
+        guard let storage = session.configuration.httpCookieStorage else { throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse) }
         let cookies = storage.cookies ?? []
         guard cookies.contains(where: WeLearnSessionSnapshot.Cookie.isSSO) else { return false }
         for cookie in cookies where !WeLearnSessionSnapshot.Cookie.isSSO(cookie) {
             storage.deleteCookie(cookie)
         }
         let (_, response) = try await request(URLRequest(url: Self.start))
-        guard let url = response.url, Self.allowed(url) else { throw WeLearnLoginError.invalidResponse }
+        guard let url = response.url, Self.allowed(url) else { throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse) }
         if url.host == Self.sso.host {
             guard ["/idsvr/transfer.html", "/idsvr/login.html"].contains(url.path.lowercased()) else {
-                throw WeLearnLoginError.invalidResponse
+                throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse)
             }
             return false
         }
         return try await confirmed()
     }
     private func confirmed() async throws -> Bool {
-        let (data, response) = try await session.data(from: Self.confirm)
+        let (data, response) = try await HTTPTransport().bounded(URLRequest(url: Self.confirm), limit: 1_000_000, using: session)
         try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse else { throw WeLearnLoginError.invalidResponse }
+        guard let http = response as? HTTPURLResponse else { throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse) }
         if Self.requiresLogin(http) {
             authenticated = false
             return false
         }
         guard http.statusCode == 200 else { throw WeLearnLoginError.httpStatus(http.statusCode) }
+        try ParsingDiagnostics.inspectPage(data)
         let body = String(decoding: data, as: UTF8.self)
-        guard body.contains(".login_success(") else { throw WeLearnLoginError.invalidResponse }
+        guard body.contains(".login_success(") else { throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse) }
         authenticated = true
         return true
     }
@@ -252,7 +253,7 @@ public actor WeLearnClient {
               items.filter({ $0.name == "client_id" }).map(\.value) == ["welearn_web"],
               items.filter({ $0.name == "redirect_uri" }).map(\.value) == ["https://welearn.sflep.com/signin-sflep"],
               items.contains(where: { $0.name == "state" && $0.value?.isEmpty == false }) else {
-            throw WeLearnLoginError.invalidResponse
+            throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse)
         }
         return target
     }
@@ -266,7 +267,7 @@ public actor WeLearnClient {
         guard states?.count == 1, let state = states?.first?.value,
               let url = URL(string: "https://sso.sflep.com/idsvr/external/challenge?" +
                             Self.form(["scheme": "Apple", "rturl": target])) else {
-            throw WeLearnLoginError.invalidResponse
+            throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse)
         }
         appleState = state
         return url
@@ -282,7 +283,7 @@ public actor WeLearnClient {
               items.filter({ $0.name == "code" }).count == 1,
               items.contains(where: { $0.name == "code" && $0.value?.isEmpty == false }),
               !items.contains(where: { $0.name == "error" }) else {
-            throw WeLearnLoginError.invalidResponse
+            throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse)
         }
         _ = try await request(URLRequest(url: url))
         guard try await confirmed() else { throw WeLearnLoginError.sessionNotConfirmed }
@@ -300,7 +301,15 @@ public actor WeLearnClient {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             code = try values.decode(Int.self, forKey: .code)
             extraCheck = try values.decodeIfPresent(Check.self, forKey: .extraCheck)
-            data = try? values.decode(String.self, forKey: .data)
+            // A successful sign-in must carry a callback unless a further challenge was issued.
+            if code == 0, extraCheck?.vcToken == nil {
+                data = try values.decode(String.self, forKey: .data)
+            } else { data = nil }
+        }
+        init(sent: Int) {
+            code = sent
+            data = nil
+            extraCheck = nil
         }
     }
     private func post(_ path: String, _ fields: [String: String]) async throws -> Reply {
@@ -312,10 +321,13 @@ public actor WeLearnClient {
         req.setValue("https://sso.sflep.com", forHTTPHeaderField: "Origin")
         req.setValue("https://sso.sflep.com/idsvr/login.html", forHTTPHeaderField: "Referer")
         let (data, _) = try await request(req)
-        guard let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
-            throw WeLearnLoginError.invalidResponse
+        if path == "LoginVerifyCode/Produce" {
+            struct Receipt: Decodable { let code: Int; let data: Bool? }
+            let receipt = try ParsingDiagnostics.decode(Receipt.self, from: data, fallback: WeLearnLoginError.invalidResponse)
+            guard receipt.code != 0 || receipt.data == true else { throw WUSTFailureReason.authentication(.sendFailed) }
+            return Reply(sent: receipt.code)
         }
-        return reply
+        return try ParsingDiagnostics.decode(Reply.self, from: data, fallback: WeLearnLoginError.invalidResponse)
     }
     private func finish(_ reply: Reply) async throws -> WeLearnLoginStep {
         if let token = reply.extraCheck?.vcToken, !token.isEmpty {
@@ -331,7 +343,7 @@ public actor WeLearnClient {
               Self.allowed(url), url.host == Self.sso.host,
               url.path == "/idsvr/connect/authorize/callback",
               let expected, URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == expected else {
-            throw WeLearnLoginError.invalidResponse
+            throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse)
         }
         _ = try await request(URLRequest(url: url))
         guard try await confirmed() else { throw WeLearnLoginError.sessionNotConfirmed }
@@ -340,16 +352,19 @@ public actor WeLearnClient {
     private func request(_ initial: URLRequest) async throws -> (Data, HTTPURLResponse) {
         var current = initial
         for _ in 0..<10 {
-            let (data, response) = try await session.data(for: current)
-            guard let http = response as? HTTPURLResponse else { throw WeLearnLoginError.invalidResponse }
-            if http.statusCode == 200 { return (data, http) }
+            let (data, response) = try await HTTPTransport().bounded(current, limit: 4_000_000, using: session)
+            guard let http = response as? HTTPURLResponse else { throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse) }
+            if http.statusCode == 200 {
+                try ParsingDiagnostics.inspectPage(data)
+                return (data, http)
+            }
             guard current.httpMethod == "GET", [301, 302, 303, 307, 308].contains(http.statusCode),
                   let location = http.value(forHTTPHeaderField: "Location"),
                   let next = URL(string: location, relativeTo: current.url)?.absoluteURL,
                   Self.allowed(next) else { throw WeLearnLoginError.httpStatus(http.statusCode) }
             current = URLRequest(url: next)
         }
-        throw WeLearnLoginError.invalidResponse
+        throw ParsingDiagnostics.located(WeLearnLoginError.invalidResponse)
     }
     static func allowed(_ url: URL) -> Bool {
         url.scheme == "https" && (url.port ?? 443) == 443 && url.user == nil && url.password == nil

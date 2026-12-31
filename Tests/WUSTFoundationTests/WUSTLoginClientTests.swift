@@ -18,6 +18,9 @@ struct WUSTLoginClientTests {
         let terms = try await client.fetchAcademicTerms()
         let term = try #require(terms.terms.first)
         _ = try await client.fetchExamQueryOptions()
+        let cached = try #require(await client.verifiedReads)
+        #expect(!cached.isFresh(at: cached.verifiedAt.addingTimeInterval(3600)))
+        #expect(!cached.isFresh(at: cached.verifiedAt.addingTimeInterval(-60)))
         #expect(await client.verifiedReads?.timetable != nil)
         #expect(await client.verifiedReads?.exams != nil)
         // The fixture only implements entry pages. Even a failed query must consume its form.
@@ -326,6 +329,26 @@ struct WUSTLoginClientTests {
         #expect(isAuthenticated(try await client.ensureSession()))
         #expect(isAuthenticated(try await client.ensureSession()))
         #expect(LoginTestServer.shared.count("/authserver/login") == 1)
+    }
+
+    @Test func ambiguousLoginLandingCannotRevokeCAS() async throws {
+        let client = try testClient()
+        let school = try #require(HTTPCookie(properties: [
+            .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
+        ]))
+        _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), school])
+        LoginTestServer.shared.update {
+            $0.blankPageRedirect = true
+            $0.avatarLoginRequired = true
+            $0.loginLandingBody = "<html>系统维护中</html>"
+        }
+        await #expect(throws: WUSTFailureReason.maintenance) { try await client.ensureSession() }
+        LoginTestServer.shared.update {
+            $0.avatarLoginRequired = false
+            $0.teachingCASStatus = 200
+        }
+        #expect(try await client.ensureSession().isTeachingReady)
+        #expect(!LoginTestServer.shared.requests().contains { $0.httpMethod == "POST" && $0.url?.path == "/authserver/login" })
     }
 
     @Test func expiredSchoolAndTeachingSessionsRequireLoginAfterOneCASAttempt() async throws {

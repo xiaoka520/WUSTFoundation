@@ -1,19 +1,29 @@
 import Foundation
 
-public enum WUSTService: Sendable { case authentication, campusCard }
+public enum WUSTService: Sendable { case authentication, campusCard, smartLaundry, weLearn, personalCenter, secondClass, zhihuishu, yuketang }
 public enum WUSTOperation: Sendable {
     case login, sendCode, submitCode, balance, transactions, pickupRecords, refresh, saveSnapshot
+    case registerPasskey, recoverPassword, laundryLogin, laundryDiscovery, laundryOrder, laundryChange
+    case weLearnLogin, weLearnTasks, personalProfile, identityCode, secondClassTranscript
+    case zhihuishuLogin, zhihuishuCourses, yuketangLogin, yuketangProfile, cardQuery, cardChange
     public var service: WUSTService {
         switch self {
         case .login, .sendCode, .submitCode: .authentication
-        default: .campusCard
+        case .registerPasskey, .recoverPassword: .authentication
+        case .laundryLogin, .laundryDiscovery, .laundryOrder, .laundryChange: .smartLaundry
+        case .weLearnLogin, .weLearnTasks: .weLearn
+        case .personalProfile, .identityCode: .personalCenter
+        case .secondClassTranscript: .secondClass
+        case .zhihuishuLogin, .zhihuishuCourses: .zhihuishu
+        case .yuketangLogin, .yuketangProfile: .yuketang
+        case .balance, .transactions, .pickupRecords, .refresh, .saveSnapshot, .cardQuery, .cardChange: .campusCard
         }
     }
 }
 public enum WUSTFailureStage: Sendable { case transport, response, decoding, business, persistence }
 public enum WUSTErrorCategory: Sendable { case network, service, authentication, data, business, storage }
 public enum WUSTRecoveryAction: Sendable {
-    case retryLater, refreshSession, authenticateService, enterCode, verifyInBrowser, retrySaving, none
+    case retryLater, refreshSession, authenticateService, enterCode, verifyInBrowser, retrySaving, checkResult, none
 }
 
 /// Wire identifiers are independent of Swift type names. Never recycle a retired value.
@@ -28,18 +38,54 @@ public enum WUSTErrorCode: String, CaseIterable, Sendable {
     case wrongCode = "auth.004", unavailableMethod = "auth.005", sendFailed = "auth.006", incomplete = "auth.007"
     case accessExpired = "card.001", noRefresh = "card.002", refreshRejected = "card.003"
     case missingBalance = "card.004", rejected = "card.005", saveFailed = "storage.001"
+    case expired = "session.001"
+    case accountMismatch = "session.002"
+    case busy = "session.003"
+    case input = "business.001"
+    case denied = "business.002"
+    case unavailable = "business.003"
+    case unconfirmed = "business.004"
+    case partial = "data.008"
+    case noRoom = "card.006"
+    case noReading = "card.007"
+    case invalidImage = "data.009"
+    case passwordRejected = "auth.009"
+    case staleStep = "auth.010"
+    case storageUnavailable = "storage.002"
     case unexpected = "sdk.001"
 }
 
 public enum WUSTFailureReason: Sendable, Equatable {
     public enum Authentication: Sendable { case sliderRejected, credentials, frozen, challengeExpired, wrongCode, unavailableMethod, sendFailed, incomplete }
     public enum CampusCard: Sendable { case accessExpired, noRefresh, refreshRejected, missingBalance, rejected }
+    public enum Business: Sendable {
+        case expired, accountMismatch, busy, input, denied, unavailable, unconfirmed
+        case partial, noRoom, noReading, invalidImage, passwordRejected, staleStep, storageUnavailable
+    }
+    case business(Business)
     case authentication(Authentication), campusCard(CampusCard)
     case network(URLError.Code), http(Int), redirect, tooLarge, maintenance, gateway, loginPage
     case empty, unexpectedContent, missing, null, type, format, inconsistent, saveFailed, unexpected
 
     public var code: WUSTErrorCode {
         switch self {
+        case .business(let reason):
+            switch reason {
+            case .expired: .expired
+            case .accountMismatch: .accountMismatch
+            case .busy: .busy
+            case .input: .input
+            case .denied: .denied
+            case .unavailable: .unavailable
+            case .unconfirmed: .unconfirmed
+            case .partial: .partial
+            case .noRoom: .noRoom
+            case .noReading: .noReading
+            case .invalidImage: .invalidImage
+            case .passwordRejected: .passwordRejected
+            case .staleStep: .staleStep
+            case .storageUnavailable: .storageUnavailable
+            }
         case .authentication(let reason):
             switch reason {
             case .sliderRejected: .sliderRejected
@@ -103,9 +149,9 @@ public struct WUSTFailure: WUSTError {
     public var stage: WUSTFailureStage {
         switch reason {
         case .network: .transport
-        case .saveFailed: .persistence
+        case .saveFailed, .business(.storageUnavailable): .persistence
         case .missing, .null, .type, .format: .decoding
-        case .authentication, .campusCard, .inconsistent: .business
+        case .authentication, .campusCard, .business, .inconsistent: .business
         default: .response
         }
     }
@@ -113,16 +159,29 @@ public struct WUSTFailure: WUSTError {
         switch reason {
         case .network: .network
         case .authentication, .gateway, .loginPage, .campusCard(.accessExpired), .campusCard(.refreshRejected), .campusCard(.noRefresh): .authentication
-        case .saveFailed: .storage
+        case .saveFailed, .business(.storageUnavailable): .storage
+        case .business(.expired), .business(.accountMismatch), .business(.staleStep): .authentication
+        case .business(.partial), .business(.invalidImage): .data
+        case .business: .business
         case .missing, .null, .type, .format, .inconsistent, .empty, .unexpectedContent, .campusCard(.missingBalance): .data
         case .campusCard: .business
         default: .service
         }
     }
     public var recovery: WUSTRecoveryAction {
-        switch reason {
+        // A lost response to a write must never be treated as permission to submit again.
+        if operation == .cardChange || operation == .laundryChange || operation == .registerPasskey || operation == .recoverPassword {
+            switch reason {
+            case .network, .http(500...599), .empty, .unexpectedContent, .format, .missing, .null, .type:
+                return .checkResult
+            default: break
+            }
+        }
+        return switch reason {
         case .network(.timedOut), .network(.networkConnectionLost), .network(.notConnectedToInternet),
              .maintenance, .http(429), .http(500), .http(502), .http(503), .http(504): .retryLater
+        case .business(.expired): .authenticateService
+        case .business(.unconfirmed): .checkResult
         case .campusCard(.accessExpired): .refreshSession
         case .campusCard(.noRefresh), .campusCard(.refreshRejected), .authentication(.challengeExpired),
              .authentication(.credentials): .authenticateService
@@ -132,8 +191,20 @@ public struct WUSTFailure: WUSTError {
         default: .none
         }
     }
-    public var errorDescription: String? {
-        switch code {
+    public var errorDescription: String? { code.message }
+    public var isRetryable: Bool { recovery == .retryLater || recovery == .refreshSession }
+    public var requiresReauthentication: Bool { recovery == .authenticateService }
+    public var requiresUserInteraction: Bool {
+        switch recovery {
+        case .enterCode, .verifyInBrowser, .authenticateService: true
+        default: code == .frozen || code == .input || code == .passwordRejected
+        }
+    }
+}
+
+extension WUSTErrorCode {
+    var message: String {
+        switch self {
         case .network: "网络连接失败。"
         case .timeout: "请求超时。"
         case .redirect: "服务返回了非预期跳转。"
@@ -167,6 +238,20 @@ public struct WUSTFailure: WUSTError {
         case .missingBalance: "未获取到有效的校园卡余额。"
         case .rejected: "一卡通拒绝了请求。"
         case .saveFailed: "新凭证仅在本次会话中可用，保存失败。"
+        case .expired: "子系统会话已失效。"
+        case .accountMismatch: "会话与当前账号不匹配。"
+        case .busy: "前一次操作尚未完成。"
+        case .input: "请检查输入参数。"
+        case .denied: "服务拒绝了本次操作。"
+        case .unavailable: "当前服务或功能不可用。"
+        case .unconfirmed: "未确认操作结果，请先查询状态，勿重复提交。"
+        case .partial: "列表数据不完整。"
+        case .noRoom: "未绑定宿舍房间。"
+        case .noReading: "未获取到有效读数。"
+        case .invalidImage: "图片数据无效。"
+        case .passwordRejected: "新密码未通过学校校验。"
+        case .staleStep: "当前验证步骤已失效。"
+        case .storageUnavailable: "无法访问已保存的凭证。"
         case .unexpected: "操作未完成，请提供诊断编号。"
         }
     }

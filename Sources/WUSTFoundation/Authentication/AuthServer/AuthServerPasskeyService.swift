@@ -139,7 +139,7 @@ struct AuthServerPasskeyService {
 
     static func parseRequest(_ data: Data) throws -> Context {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw AuthServerPasskeyError.invalidResponse
+            throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse)
         }
         guard let result = root["result"] as? [String: Any], let request = result["request"] as? [String: Any] else {
             throw AuthServerPasskeyError.unavailable
@@ -171,12 +171,12 @@ struct AuthServerPasskeyService {
         if let value = options["timeout"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
                   number.doubleValue.isFinite, number.doubleValue.rounded() == number.doubleValue,
-                  (1...300_000).contains(number.doubleValue) else { throw AuthServerPasskeyError.invalidResponse }
+                  (1...300_000).contains(number.doubleValue) else { throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse) }
             timeout = number.intValue
         } else { timeout = nil }
         let token: String?
         if let value = request["sessionToken"], !(value is NSNull) {
-            guard let string = value as? String, string.utf8.count < 16_384 else { throw AuthServerPasskeyError.invalidResponse }
+            guard let string = value as? String, string.utf8.count < 16_384 else { throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse) }
             token = string
         } else { token = nil }
         return Context(options: AuthServerPasskeyRequest(challenge: challenge, relyingPartyID: rp,
@@ -194,7 +194,7 @@ struct AuthServerPasskeyService {
         var fields: [String: String] = [:]
         for input in try form.select("input[type=hidden][name]") {
             let name = try input.attr("name")
-            guard fields[name] == nil else { throw AuthServerPasskeyError.invalidResponse }
+            guard fields[name] == nil else { throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse) }
             fields[name] = try input.attr("value")
         }
         guard fields["cllt"] == "fidoLogin", fields["_eventId"] == "submit",
@@ -218,7 +218,7 @@ struct AuthServerPasskeyService {
         fields["responseJson"] = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
         var form = URLComponents()
         form.queryItems = fields.keys.sorted().map { URLQueryItem(name: $0, value: fields[$0]) }
-        guard let encoded = form.percentEncodedQuery else { throw AuthServerPasskeyError.invalidResponse }
+        guard let encoded = form.percentEncodedQuery else { throw ParsingDiagnostics.located(AuthServerPasskeyError.invalidResponse) }
         var request = URLRequest(url: loginURL)
         request.httpMethod = "POST"
         request.timeoutInterval = 30
