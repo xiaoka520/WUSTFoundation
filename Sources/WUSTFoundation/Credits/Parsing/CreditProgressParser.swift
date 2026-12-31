@@ -5,6 +5,11 @@ public struct CreditProgressParser: Sendable {
     public init() {}
 
     public func parse(from html: String, includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) throws -> CreditProgress {
+        do { return try parseCore(from: html, includeAllGeneralElectives: includeAllGeneralElectives, includeAllCourseCategories: includeAllCourseCategories) }
+        catch { throw WUSTOperation.credits.outward(error) }
+    }
+
+    func parseCore(from html: String, includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) throws -> CreditProgress {
         let document = try SwiftSoup.parse(html)
         let categoryRows = try rows(in: document, tableID: "byxf1", requiredColumns: [
             "课程性质", "课程属性", "要求学分", "已获得学分"

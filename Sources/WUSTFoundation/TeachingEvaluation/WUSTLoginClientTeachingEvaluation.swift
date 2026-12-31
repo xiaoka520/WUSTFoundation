@@ -2,12 +2,22 @@ import Foundation
 
 extension WUSTLoginClient {
     public func fetchTeachingEvaluationBatches() async throws -> [TeachingEvaluationBatch] {
+        do { return try await fetchTeachingEvaluationBatchesCore() }
+        catch { throw WUSTOperation.evaluation.outward(error) }
+    }
+
+    func fetchTeachingEvaluationBatchesCore() async throws -> [TeachingEvaluationBatch] {
         try await evaluationRequest(EvaluationPage.entry) { html, _ in
             try EvaluationPage.batches(html)
         }
     }
 
     public func fetchTeachingEvaluationCourses(in batch: TeachingEvaluationBatch) async throws -> [TeachingEvaluationCourse] {
+        do { return try await fetchTeachingEvaluationCoursesCore(in: batch) }
+        catch { throw WUSTOperation.evaluation.outward(error) }
+    }
+
+    func fetchTeachingEvaluationCoursesCore(in batch: TeachingEvaluationBatch) async throws -> [TeachingEvaluationCourse] {
         guard let url = batch.listURL else { throw TeachingEvaluationError.unavailable }
         return try await evaluationRequest(url, referer: EvaluationPage.entry) { html, session in
             try EvaluationPage.courses(html, scope: EvaluationSession(session))
@@ -15,6 +25,11 @@ extension WUSTLoginClient {
     }
 
     public func fetchTeachingEvaluationForm(for course: TeachingEvaluationCourse) async throws -> TeachingEvaluationForm {
+        do { return try await fetchTeachingEvaluationFormCore(for: course) }
+        catch { throw WUSTOperation.evaluation.outward(error) }
+    }
+
+    func fetchTeachingEvaluationFormCore(for course: TeachingEvaluationCourse) async throws -> TeachingEvaluationForm {
         guard let url = course.editURL else { throw TeachingEvaluationError.unavailable }
         return try await evaluationRequest(url, scope: course.scope) { html, _ in
             try EvaluationPage.form(html, course: course)
@@ -23,11 +38,23 @@ extension WUSTLoginClient {
 
     public func saveTeachingEvaluationDraft(_ form: TeachingEvaluationForm, scores: [String: Decimal],
                                              comment: String) async throws {
+        do { return try await saveTeachingEvaluationDraftCore(form, scores: scores, comment: comment) }
+        catch { throw WUSTOperation.evaluationChange.outward(error) }
+    }
+
+    func saveTeachingEvaluationDraftCore(_ form: TeachingEvaluationForm, scores: [String: Decimal],
+                                             comment: String) async throws {
         try await writeEvaluation(form, scores: scores, comment: comment, submit: false)
     }
 
     /// 正式提交后学校不允许修改。调用前应让学生确认本次评分和意见。
     public func submitTeachingEvaluation(_ form: TeachingEvaluationForm, scores: [String: Decimal],
+                                          comment: String) async throws {
+        do { return try await submitTeachingEvaluationCore(form, scores: scores, comment: comment) }
+        catch { throw WUSTOperation.evaluationChange.outward(error) }
+    }
+
+    func submitTeachingEvaluationCore(_ form: TeachingEvaluationForm, scores: [String: Decimal],
                                           comment: String) async throws {
         try await writeEvaluation(form, scores: scores, comment: comment, submit: true)
     }
@@ -44,7 +71,7 @@ extension WUSTLoginClient {
     private func evaluationRequest<T: Sendable>(_ url: URL, referer: URL? = nil, body: Data? = nil,
                                                 scope: EvaluationSession? = nil,
                                                 parse: @Sendable (String, URLSession) throws -> T) async throws -> T {
-        try await withUndergraduateSession(authenticationFailure: {
+        try await withUndergraduateSessionCore(authenticationFailure: {
             ($0 as? TeachingEvaluationError) == .authenticationRequired
         }) { cookie, session in
             if let scope, !scope.matches(session) { throw TeachingEvaluationError.staleSession }

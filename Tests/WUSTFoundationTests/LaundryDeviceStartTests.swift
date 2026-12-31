@@ -32,9 +32,9 @@ struct LaundryDeviceStartTests {
         CGImageDestinationAddImage(destination, cgImage, nil)
         #expect(CGImageDestinationFinalize(destination))
         #expect(try LaundryQRCodeReader().read(imageData: data as Data).nqt == "vision+code")
-        #expect(throws: LaundryDeviceStartError.invalidImage) {
+        #expect {
             try LaundryQRCodeReader().read(imageData: Data("invalid image".utf8))
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .invalidImage }
     }
     @Test func imageReaderRejectsOversizedDimensionsAndKeepsAllDistinctCodes() throws {
         func png(_ image: CIImage) throws -> Data {
@@ -54,10 +54,10 @@ struct LaundryDeviceStartTests {
         let right = try code("second", offset: 480)
         let both = try png(left.composited(over: right.composited(over: canvas)))
         #expect(try Set(reader.payloads(imageData: both)).count == 2)
-        #expect(throws: LaundryDeviceStartError.ambiguousQRCodes) { try reader.read(imageData: both) }
+        #expect { try reader.read(imageData: both) } throws: { ($0 as? WUSTFailure)?.code == .ambiguous }
         #expect(throws: OTPQRCodeError.ambiguousQRCodes) { try OTPQRCodeImporter.decodePayload(fromImageData: both) }
         let wide = try png(white.cropped(to: CGRect(x: 0, y: 0, width: 16_385, height: 1)))
-        #expect(throws: LaundryDeviceStartError.invalidImage) { try reader.read(imageData: wide) }
+        #expect { try reader.read(imageData: wide) } throws: { ($0 as? WUSTFailure)?.code == .invalidImage }
         #expect(throws: OTPQRCodeError.invalidImage) { try OTPQRCodeImporter.decodePayload(fromImageData: wide) }
     }
     @Test func signatureMatchesIndependentGoldenVector() {
@@ -110,9 +110,9 @@ struct LaundryDeviceStartTests {
             let fixture = LaundryStartFixture(scenario: scenario)
             let service = fixture.service()
             let options = try await service.fetchOptions(qrCode: LaundryQRCode(nqt: "code"), credential: credential)
-            await #expect(throws: LaundryDeviceStartError.invalidSelection) {
+            await #expect {
                 try await service.prepareStart(options: options, modeID: "999", credential: credential)
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .input }
             #expect(fixture.records.count == 3)
         }
     }
@@ -123,11 +123,13 @@ struct LaundryDeviceStartTests {
         do {
             _ = try await service.prepareStart(options: options, modeID: "789", credential: credential)
             Issue.record("Expected prepayment failure")
-        } catch let error as LaundryPaymentPreparationError {
-            #expect(error.trade.orderID == "order-fixture")
-            #expect(error.underlyingError as? LaundryQueryError == .rejected(42))
-            #expect(String(reflecting: error) == "LaundryPaymentPreparationError")
-            _ = try await service.preparePayment(binding: error.binding, credential: credential)
+        } catch let failure as WUSTFailure {
+            let binding = try #require(failure.pendingPayment)
+            #expect(binding.orderID == "order-fixture")
+            #expect(failure.recovery == .checkResult)
+            #expect(failure.diagnosticCopy.pendingPayment == nil)
+            #expect(!String(reflecting: failure).contains("order-fixture"))
+            _ = try await service.preparePayment(binding: binding, credential: credential)
         }
         #expect(fixture.records.filter { $0.path == "/trade/create" }.count == 1)
         #expect(fixture.records.filter { $0.path == "/pay/unify/prePay" }.count == 2)
@@ -140,9 +142,8 @@ struct LaundryDeviceStartTests {
                 _ = try await service.fetchOptions(qrCode: LaundryQRCode(nqt: "code"), credential: credential)
                 Issue.record("Expected rejection for \(scenario)")
             } catch {
-                if scenario == .expired { #expect(error as? LaundryAuthError == .loginRequired) }
-                else if scenario == .mismatchedDevice { #expect(error as? LaundryQueryError == .responseFailure(.invalidDevice)) }
-                else { #expect(error as? LaundryQueryError == .responseFailure(.invalidModes)) }
+                let failure = try #require(error as? WUSTFailure)
+                #expect(failure.code == (scenario == .expired ? .expired : .format))
             }
             #expect(!fixture.records.contains { $0.path == "/trade/create" })
         }
@@ -154,10 +155,11 @@ struct LaundryDeviceStartTests {
         do {
             _ = try await service.prepareStart(options: options, modeID: "789", credential: credential)
             Issue.record("Expected first prepayment rejection")
-        } catch let error as LaundryPaymentPreparationError {
-            #expect(error.binding.method.rawValue == 1501)
-            #expect(error.binding.orderID == error.trade.orderID)
-            let restored = try JSONDecoder().decode(LaundryPaymentBinding.self, from: JSONEncoder().encode(error.binding))
+        } catch let failure as WUSTFailure {
+            let binding = try #require(failure.pendingPayment)
+            #expect(binding.method.rawValue == 1501)
+            #expect(binding.orderID == "order-fixture")
+            let restored = try JSONDecoder().decode(LaundryPaymentBinding.self, from: JSONEncoder().encode(binding))
             _ = try await service.preparePayment(binding: restored, credential: credential)
         }
         let payments = fixture.records.filter { $0.path == "/pay/unify/prePay" }

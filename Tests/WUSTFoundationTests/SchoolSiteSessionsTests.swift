@@ -4,12 +4,44 @@ import Testing
 
 @MainActor
 struct SchoolSiteSessionsTests {
+    @Test func resumeAfterLongSuspensionAndNetworkChange() async throws {
+        let sessions = SchoolSiteSessions(username: "student")
+        defer { sessions.close() }
+        let client = try WUSTLoginClient(username: "student", allowsIPv6: true)
+        func cookie(_ seconds: TimeInterval) throws -> HTTPCookie {
+            try #require(HTTPCookie(properties: [.name: "fixture", .value: "fixture", .path: "/",
+                .domain: "xg.wust.edu.cn", .secure: "TRUE", .expires: Date().addingTimeInterval(seconds)]))
+        }
+        #expect(try await !client.restoreServiceCookies([cookie(-86400)], for: .secondClass))
+        #expect(try await client.restoreServiceCookies([cookie(3600)], for: .secondClass))
+        try sessions.install(client, for: .secondClass)
+        var exchanges = 0
+        for code in [URLError.Code.networkConnectionLost, .notConnectedToInternet] {
+            await #expect {
+                try await sessions.read(.secondClass, using: client, authenticate: { _ in
+                    exchanges += 1
+                    return client
+                }) { _ -> Bool in throw URLError(code) }
+            } throws: { ($0 as? WUSTFailure)?.reason == .network(code) }
+        }
+        let restored = try await sessions.read(.secondClass, using: client, authenticate: { _ in
+            exchanges += 1
+            return client
+        }) { owner in await owner.serviceCookies(for: .secondClass).count }
+        #expect(restored == 1)
+        #expect(exchanges == 0)
+        for reason in [WUSTFailureReason.maintenance, .loginPage, .http(401), .http(403), .redirect, .format] {
+            let failure = WUSTOperation.secondClassTranscript.failure(for: reason)
+            #expect(!SchoolLoginDestination.secondClass.requiresRenewal(failure))
+        }
+    }
+
     @Test func inconclusiveExchangeCanRetryButClosedSessionCannotPublish() async throws {
         let sessions = SchoolSiteSessions(username: "student")
         let first = try WUSTLoginClient(username: "student", allowsIPv6: true)
-        await #expect(throws: URLError.self) {
+        await #expect {
             try await sessions.renew(.library, replacing: first) { throw URLError(.timedOut) }
-        }
+        } throws: { ($0 as? WUSTFailure)?.reason == .network(.timedOut) }
         var started = false
         await #expect(throws: CancellationError.self) {
             try await sessions.renew(.library, replacing: first) {
@@ -34,9 +66,9 @@ struct SchoolSiteSessionsTests {
         #expect(try await client.restoreServiceCookies([cookie("libsys.wust.edu.cn", value: "older")], for: .library))
         #expect(await client.serviceCookies(for: .library).map(\.value) == ["saved"])
         #expect(await client.serviceCookies(for: .secondClass).isEmpty)
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             try await client.withSchoolSession { _ in true }
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         try await client.logout()
         #expect(await client.serviceCookies(for: .library).isEmpty)
     }
@@ -92,7 +124,7 @@ struct SchoolSiteSessionsTests {
         sessions.confirm(.chaoxing, using: renewed)
         let next = try await sessions.renew(.chaoxing, replacing: renewed) { first }
         #expect(next === first)
-        #expect(throws: WUSTLoginClientError.studentIDMismatch) { try sessions.install(other, for: .library) }
+        #expect { try sessions.install(other, for: .library) } throws: { ($0 as? WUSTFailure)?.code == .accountMismatch }
         sessions.close()
         #expect(sessions.client(for: .chaoxing) == nil)
         await #expect(throws: CancellationError.self) { try await read() }

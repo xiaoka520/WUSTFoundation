@@ -4,9 +4,9 @@ import Testing
 struct ZhihuishuSchoolSSOTests {
     @Test func restoreRejectsWrongProfileAndNeverFallsBackToLogin() async throws {
         let snapshot = ZhihuishuSessionSnapshot(studentID: "student", cookies: [])
-        await #expect(throws: ZhihuishuLoginError.invalidInput) {
+        await #expect {
             try await WUSTLoginClient.restoreZhihuishuSession(snapshot, studentID: "other")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .accountMismatch }
         let expired = try await WUSTLoginClient.restoreZhihuishuSession(snapshot, studentID: "student")
         #expect(expired == nil)
     }
@@ -45,7 +45,7 @@ struct ZhihuishuSchoolSSOTests {
         do {
             _ = try await client.prepareZhihuishuSession()
             Issue.record("Expected an authenticated school session")
-        } catch WUSTLoginClientError.notAuthenticated {}
+        } catch let failure as WUSTFailure { #expect(failure.code == .expired) }
     }
     @Test func lockedOrMalformedTransitCannotExchangeCredential() throws {
         let key = UUID().uuidString

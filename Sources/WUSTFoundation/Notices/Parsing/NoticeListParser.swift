@@ -10,6 +10,16 @@ public struct NoticeListParser {
         sourceURL: URL,
         datePolicy: NoticeDatePolicy = NoticeDatePolicy()
     ) throws -> NoticePage {
+        do { return try parseCore(from: html, source: source, sourceURL: sourceURL, datePolicy: datePolicy) }
+        catch { throw WUSTOperation.notice.outward(error) }
+    }
+
+    func parseCore(
+        from html: String,
+        source: NoticeSource,
+        sourceURL: URL,
+        datePolicy: NoticeDatePolicy = NoticeDatePolicy()
+    ) throws -> NoticePage {
         guard NoticeURL.isList(sourceURL, source: source) else { throw NoticeError.unsupportedURL }
         let range = try datePolicy.resolve()
         let document = try SwiftSoup.parse(html)

@@ -7,6 +7,11 @@ extension WUSTLoginClient {
     /// Pass refreshing only after the business session was rejected. Concurrent refreshes
     /// still share one exchange. A previously consumed ticket is never stored.
     public func prepareSchoolService(_ site: SchoolLoginDestination, refreshing: Bool = false) async throws -> Bool {
+        do { return try await prepareSchoolServiceCore(site, refreshing: refreshing) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func prepareSchoolServiceCore(_ site: SchoolLoginDestination, refreshing: Bool = false) async throws -> Bool {
         let generation = version
         try checkActive(generation)
         guard site != .personalCenter, sessions.signInState != .signedOut,

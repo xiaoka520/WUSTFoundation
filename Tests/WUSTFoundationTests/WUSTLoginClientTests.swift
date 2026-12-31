@@ -52,7 +52,7 @@ struct WUSTLoginClientTests {
         #expect(LoginTestServer.shared.count("/authserver/login") == 0)
         LoginTestServer.shared.update { $0.refusedConnections = 3 }
         let count = LoginTestServer.shared.requests().count
-        await #expect(throws: URLError.self) { try await client.ensureSession() }
+        await #expect { try await client.ensureSession() } throws: { ($0 as? WUSTFailure)?.reason == .network(.cannotConnectToHost) }
         #expect(LoginTestServer.shared.requests().count == count + 2)
     }
 
@@ -63,11 +63,11 @@ struct WUSTLoginClientTests {
         let failed = try await client.withSchoolSession { $0 }
         LoginTestServer.shared.update { $0.refusedConnections = 1 }
         let count = LoginTestServer.shared.requests().count
-        await #expect(throws: URLError.self) {
+        await #expect {
             try await client.withSchoolSession {
                 try await $0.data(from: URL(string: "https://bkjx.wust.edu.cn/jsxsd/framework/blankPage.jsp")!)
             }
-        }
+        } throws: { ($0 as? WUSTFailure)?.reason == .network(.cannotConnectToHost) }
         #expect(LoginTestServer.shared.requests().count == count + 1)
         let replacement = try #require(await client.ipv4Tunnel)
         #expect(original !== replacement)
@@ -103,9 +103,9 @@ struct WUSTLoginClientTests {
         #expect(LoginTestServer.shared.count("/jsxsd/framework/blankPage.jsp") == checks)
         #expect(LoginTestServer.shared.count("/authserver/login") == 0)
         try await client.logout()
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             try await client.withSchoolSession { _ in true }
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
     }
 
     @Test func injectedConfigurationKeepsCredentialsAndCookiesIsolated() async throws {
@@ -121,12 +121,12 @@ struct WUSTLoginClientTests {
 
     @Test func signedOutClientCannotUseSchoolServicesOrCreateRegistration() async throws {
         let client = try testClient()
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             try await client.withSchoolSession { _ in true }
-        }
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
+        await #expect {
             try await client.makePasskeyRegistration()
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         #expect(LoginTestServer.shared.requests().isEmpty)
     }
 
@@ -238,14 +238,14 @@ struct WUSTLoginClientTests {
         let wrongPathCookie = try #require(HTTPCookie(properties: [
             .domain: "bkjx.wust.edu.cn", .path: "/unrelated/", .name: "JSESSIONID", .value: "synthetic"
         ]))
-        await #expect(throws: UndergraduateAuthServiceError.teachingCookieScopeMismatch) {
+        await #expect {
             try await client.adoptUndergraduateWebSession([wrongPathCookie])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
         #expect(recorder.snapshot().last?.stage == .cookieReadBeforeValidation)
         #expect(recorder.snapshot().last?.hasStudentInfoCookie == false)
-        await #expect(throws: UndergraduateAuthServiceError.teachingCookieNotReceived) {
+        await #expect {
             try await client.adoptUndergraduateWebSession([])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .incomplete }
         #expect(recorder.snapshot().last?.stage == .cookieReadBeforeValidation)
         #expect(recorder.snapshot().last?.hasStudentInfoCookie == false)
         let response = HTTPURLResponse(url: URL(string: "https://bkjx.wust.edu.cn/jsxsd/?ticket=secret")!,
@@ -264,9 +264,9 @@ struct WUSTLoginClientTests {
             $0.blankPageBody = "<script>var locationUrl='https://atrust.wust.edu.cn/controller/v1/public/verify?ticket=synthetic';window.location.href=locationUrl;</script>"
         }
         let client = try testClient()
-        await #expect(throws: AuthServerLoginError.gatewayVerificationRequired) {
+        await #expect {
             try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .gateway }
         #expect(LoginTestServer.shared.count("/jsxsd/grxx/xsxx") == 0)
         #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.host == "bkjx.wust.edu.cn" })
     }
@@ -274,9 +274,9 @@ struct WUSTLoginClientTests {
     @Test func redirectedSessionValidationHasItsOwnFailure() async throws {
         LoginTestServer.shared.update { $0.blankPageRedirect = true }
         let client = try testClient()
-        await #expect(throws: UndergraduateAuthServiceError.sessionRedirected) {
+        await #expect {
             try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .redirect }
         #expect(LoginTestServer.shared.count("/jsxsd/grxx/xsxx") == 0)
     }
 
@@ -301,18 +301,18 @@ struct WUSTLoginClientTests {
             .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
         ]))
         LoginTestServer.shared.update { $0.avatarLoginRequired = true }
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             try await client.exchangeSchoolCookiesForTeachingSession([school])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         #expect(LoginTestServer.shared.count("/authserver/login") == 1)
         #expect(isAuthenticated(try await client.ensureSession()))
     }
 
     @Test func teachingCookieAloneCannotStartSchoolExchange() async throws {
         let client = try testClient()
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             try await client.exchangeSchoolCookiesForTeachingSession([testUndergraduateCookie()])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         #expect(LoginTestServer.shared.count("/authserver/login") == 0)
     }
 
@@ -342,7 +342,7 @@ struct WUSTLoginClientTests {
             $0.avatarLoginRequired = true
             $0.loginLandingBody = "<html>系统维护中</html>"
         }
-        await #expect(throws: WUSTFailureReason.maintenance) { try await client.ensureSession() }
+        await #expect { try await client.ensureSession() } throws: { ($0 as? WUSTFailure)?.code == .maintenance }
         LoginTestServer.shared.update {
             $0.avatarLoginRequired = false
             $0.teachingCASStatus = 200
@@ -380,9 +380,9 @@ struct WUSTLoginClientTests {
             $0.teachingCASStatus = 503
             $0.avatarLoginRequired = true
         }
-        await #expect(throws: UndergraduateAuthServiceError.unexpectedStatusCode(503)) {
+        await #expect {
             try await client.ensureSession()
-        }
+        } throws: { ($0 as? WUSTFailure)?.reason == .http(503) }
         #expect(await client.schoolLoginUserAgent == "Restored")
         LoginTestServer.shared.update { $0.teachingCASStatus = 200 }
         let result = try await client.run(kind: .credential) {
@@ -415,11 +415,11 @@ struct WUSTLoginClientTests {
             .domain: "auth.wust.edu.cn", .path: "/", .name: "synthetic-sso", .value: "fixture"
         ]))
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), schoolCookie])
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             try await client.withUndergraduateSession(authenticationFailure: { $0 is TimetableError }) { _, _ -> String in
                 throw TimetableError.authenticationRequired
             }
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         LoginTestServer.shared.update { $0.teachingCASStatus = 503 }
         guard case .schoolAuthenticated = try await client.ensureSession() else {
             Issue.record("Expected school sign-in to survive the teaching CAS outage")
@@ -440,9 +440,9 @@ struct WUSTLoginClientTests {
             return
         }
         #expect(try await client.fetchStudentNickname() == "测试昵称")
-        await #expect(throws: WUSTLoginClientError.teachingSessionUnavailable) {
+        await #expect {
             try await client.fetchAcademicTerms()
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .teachingUnavailable }
 
         LoginTestServer.shared.update { $0.blankPageStatus = 200 }
         #expect(isAuthenticated(try await client.ensureSession()))
@@ -482,9 +482,9 @@ struct WUSTLoginClientTests {
             $0.blankPageStatus = 503
             $0.avatarLoginRequired = true
         }
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), schoolCookie])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         guard case .loginRequired = try await client.ensureSession() else {
             Issue.record("An unverified school session was retained")
             return
@@ -591,13 +591,13 @@ struct WUSTLoginClientTests {
         #expect(server.requests().isEmpty)
         #expect(try await !client.restoreSchoolSSOSession([stale]))
         server.update { $0.serviceLanding = SchoolLoginDestination.personalCenter.serviceURL; $0.personalEntryExpired = true }
-        await #expect(throws: PersonalCenterError.authenticationRequired) {
+        await #expect {
             try await client.restoreSchoolSSOSession([stale])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         server.update { $0.personalEntryExpired = false; $0.studentID = "different" }
-        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+        await #expect {
             try await client.restoreSchoolSSOSession([stale])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .accountMismatch }
         #expect(await client.verifiedSiteStudentID == nil)
         server.update { $0.studentID = "test-account" }
         #expect(try await client.restoreSchoolSSOSession([stale], loginUserAgent: "SavedAgent"))
@@ -640,9 +640,9 @@ struct WUSTLoginClientTests {
         source.configuration.httpCookieStorage?.setCookie(ticket)
         _ = try await client.completeSchoolLogin(using: source, destination: .personalCenter)
         let other = try testClient(username: "other-account")
-        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+        await #expect {
             try await other.tryChaoxingSSO(from: client)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .accountMismatch }
         let target = try testClient()
         let rejected = try await target.tryChaoxingSSO(from: client) { _ in throw ChaoxingInboxError.loginForm }
         #expect(!rejected)
@@ -713,7 +713,7 @@ struct WUSTLoginClientTests {
         server.update { $0.profileImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" }
         _ = try await client.completeSchoolLogin(using: source, destination: .personalCenter)
         try await client.logout()
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) { try await client.fetchStudentAvatar() }
+        await #expect { try await client.fetchStudentAvatar() } throws: { ($0 as? WUSTFailure)?.code == .expired }
     }
 
     @Test func personalRestoreRequiresMatchingProfileAndIsolatesTeachingCookies() async throws {
@@ -727,9 +727,9 @@ struct WUSTLoginClientTests {
         server.update { $0.personalEntryExpired = true }
         #expect(try await !client.restorePersonalCenterSession([personal]))
         server.update { $0.personalEntryExpired = false; $0.studentID = "other" }
-        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+        await #expect {
             try await client.restorePersonalCenterSession([personal])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .accountMismatch }
         #expect(await client.verifiedSiteStudentID == nil)
         server.update { $0.studentID = "test-account" }
         #expect(try await client.restorePersonalCenterSession([personal, teaching]))
@@ -814,7 +814,7 @@ struct WUSTLoginClientTests {
         #expect(photo.httpMethod == "POST")
         #expect(photo.url?.query == nil)
         LoginTestServer.shared.update { $0.avatarLoginRequired = true }
-        await #expect(throws: PersonalCenterError.authenticationRequired) { try await client.fetchStudentNickname() }
+        await #expect { try await client.fetchStudentNickname() } throws: { ($0 as? WUSTFailure)?.code == .expired }
     }
 
     @Test func personalRenewalStopsBeforeRepeatingCodeIssuance() async throws {
@@ -822,14 +822,14 @@ struct WUSTLoginClientTests {
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
         let server = LoginTestServer.shared
         server.update { $0.personalEntryExpired = true; $0.codeIssueExpired = true }
-        await #expect(throws: PersonalCenterError.authenticationRequired) {
+        await #expect {
             try await client.fetchIdentityQRCode { destination in
                 #expect(destination == .personalCenter)
                 #expect(server.count("/personalInfo/personalInfo/mobile/queryPersonalInfo") == 0)
                 server.update { $0.personalEntryExpired = false }
                 return client
             }
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         let entries = server.requests().filter { $0.url?.path == "/personalInfo/personalMobile/index.html" }
         #expect(entries.count == 2)
         #expect(entries.allSatisfy { $0.value(forHTTPHeaderField: "X-Requested-With") == nil })
@@ -855,7 +855,7 @@ struct WUSTLoginClientTests {
         #expect(request.value(forHTTPHeaderField: "refererToken") == "synthetic-token")
         #expect(request.url?.host == "auth.wust.edu.cn")
         try await client.logout()
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) { try await client.fetchStudentAvatar() }
+        await #expect { try await client.fetchStudentAvatar() } throws: { ($0 as? WUSTFailure)?.code == .expired }
     }
 
     @Test func avatarAbsenceAndExpiredAuthSessionAreDistinct() async throws {
@@ -863,7 +863,7 @@ struct WUSTLoginClientTests {
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
         #expect(try await client.fetchStudentAvatar() == nil)
         LoginTestServer.shared.update { $0.avatarLoginRequired = true }
-        await #expect(throws: StudentAvatarError.authenticationRequired) { try await client.fetchStudentAvatar() }
+        await #expect { try await client.fetchStudentAvatar() } throws: { ($0 as? WUSTFailure)?.code == .expired }
         #expect(isAuthenticated(try await client.ensureSession()))
     }
 
@@ -906,7 +906,7 @@ struct WUSTLoginClientTests {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
         LoginTestServer.shared.update { $0.offline = true }
-        await #expect(throws: URLError.self) { try await client.ensureSession() }
+        await #expect { try await client.ensureSession() } throws: { ($0 as? WUSTFailure)?.reason == .network(.notConnectedToInternet) }
         LoginTestServer.shared.update { $0.offline = false }
         #expect(isAuthenticated(try await client.ensureSession()))
     }
@@ -994,7 +994,7 @@ struct WUSTLoginClientTests {
         do {
             _ = try await client.fetchAcademicTerms()
             Issue.record("Expected student info to require authentication")
-        } catch StudentInfoServiceError.authenticationRequired {}
+        } catch let failure as WUSTFailure { #expect(failure.code == .expired) }
         #expect(LoginTestServer.shared.count("/jsxsd/xskb/xskb_list.do") == 0)
         guard case .loginRequired = try await client.ensureSession() else {
             Issue.record("A successful blank page check must not revive an expired session")
@@ -1043,9 +1043,9 @@ struct WUSTLoginClientTests {
         ]))
         let server = LoginTestServer.shared
         server.update { $0.blankPageStatus = 503; $0.studentID = "other" }
-        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+        await #expect {
             try await client.adoptUndergraduateWebSession([testUndergraduateCookie(), cookie])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .accountMismatch }
         server.update { $0.blankPageStatus = 200; $0.studentID = "test-account" }
         #expect(try await client.ensureSession().isTeachingReady)
     }
@@ -1061,11 +1061,11 @@ struct WUSTLoginClientTests {
     @Test func authenticationFailureRequiresInteractionWithoutRetryingOldEndpoints() async throws {
         let client = try testClient()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             try await client.withUndergraduateSession(authenticationFailure: { $0 is TimetableError }) { _, _ -> String in
                 throw TimetableError.authenticationRequired
             }
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         guard case .loginRequired = try await client.ensureSession() else { Issue.record("Known-invalid session reused"); return }
         #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.host == "bkjx.wust.edu.cn" })
     }
@@ -1079,7 +1079,7 @@ struct WUSTLoginClientTests {
             return
         }
         let teachingChecks = LoginTestServer.shared.count("/jsxsd/framework/blankPage.jsp")
-        await #expect(throws: LibraryError.ssoFailed(.loginForm)) { try await client.fetchLibraryDashboard() }
+        await #expect { try await client.fetchLibraryDashboard() } throws: { ($0 as? WUSTFailure)?.code == .siteLogin }
         #expect(LoginTestServer.shared.count("/jsxsd/framework/blankPage.jsp") == teachingChecks)
         #expect(LoginTestServer.shared.count("/authserver/login") == 1)
         #expect(LoginTestServer.shared.requests().allSatisfy { $0.url?.path.contains("/v1/tickets") != true })
@@ -1115,6 +1115,6 @@ extension WUSTLoginClientTests {
         #expect(server.count("/personalInfo/personalInfo/mobile/queryPersonalInfo") == 1)
         #expect(server.count("/personalInfo/UserData/user/queryUserData") == 0)
         server.update { $0.studentID = "another-student" }
-        await #expect(throws: WUSTLoginClientError.studentIDMismatch) { try await client.fetchStudentDisplayProfile() }
+        await #expect { try await client.fetchStudentDisplayProfile() } throws: { ($0 as? WUSTFailure)?.code == .accountMismatch }
     }
 }

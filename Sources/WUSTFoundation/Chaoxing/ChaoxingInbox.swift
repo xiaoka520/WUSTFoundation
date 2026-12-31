@@ -35,6 +35,11 @@ public struct ChaoxingAssignmentResult: Sendable, Equatable {
 }
 extension WUSTLoginClient {
     public func prepareChaoxingSession() async throws {
+        do { return try await prepareChaoxingSessionCore() }
+        catch { throw WUSTOperation.inbox.outward(error) }
+    }
+
+    func prepareChaoxingSessionCore() async throws {
         try await withSiteSession { session in
             _ = try await ChaoxingInbox().send(URLRequest(url: ChaoxingInbox.entry), using: session)
         }
@@ -42,14 +47,31 @@ extension WUSTLoginClient {
     public func fetchChaoxingAssignmentNotices(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> [ChaoxingAssignmentNotice] {
+        do { return try await fetchChaoxingAssignmentNoticesCore(renewSession: renewSession) }
+        catch { throw WUSTOperation.inbox.outward(error) }
+    }
+
+    func fetchChaoxingAssignmentNoticesCore(
+        renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
+    ) async throws -> [ChaoxingAssignmentNotice] {
         try await siteRead(.chaoxing, renew: renewSession) { try await $0.fetchChaoxingAssignmentNotices() }
     }
     public func fetchChaoxingAssignmentNotices() async throws -> [ChaoxingAssignmentNotice] {
+        do { return try await fetchChaoxingAssignmentNoticesCore() }
+        catch { throw WUSTOperation.inbox.outward(error) }
+    }
+
+    func fetchChaoxingAssignmentNoticesCore() async throws -> [ChaoxingAssignmentNotice] {
         let result = try await fetchChaoxingAssignmentResult()
         if let issue = result.incompleteReason { throw ChaoxingInboxError.response(issue) }
         return result.notices
     }
     public func fetchChaoxingAssignmentResult() async throws -> ChaoxingAssignmentResult {
+        do { return try await fetchChaoxingAssignmentResultCore() }
+        catch { throw WUSTOperation.inbox.outward(error) }
+    }
+
+    func fetchChaoxingAssignmentResultCore() async throws -> ChaoxingAssignmentResult {
         try await withSiteSession { session in
             try await ChaoxingInbox().fetch(using: session)
         }

@@ -1,6 +1,11 @@
 import Foundation
 extension ZhihuishuSchoolSession {
     public func fetchCourseTasks() async throws -> ZhihuishuCourseTasks {
+        do { return try await fetchCourseTasksCore() }
+        catch { throw WUSTOperation.zhihuishuCourses.outward(error) }
+    }
+
+    func fetchCourseTasksCore() async throws -> ZhihuishuCourseTasks {
         try await withCourseSession { session in
             let reader = ZHSCourseReader(
                 native: .client(session: session, encoder: ZHSListEncoder()),

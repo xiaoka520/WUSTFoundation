@@ -28,7 +28,7 @@ extension WUSTLoginClient {
     private func loginOutcome(password: String, attempts: Int, destination: SchoolLoginDestination,
                               slider: (@Sendable (SliderCaptchaDiagnostic) -> Void)?) async throws -> WUSTLoginOutcome {
         do {
-            let result = try await loginWithAuthServer(password: password, maxSliderAttempts: attempts, destination: destination, diagnostics: slider)
+            let result = try await loginWithAuthServerCore(password: password, maxSliderAttempts: attempts, destination: destination, diagnostics: slider)
             guard result.isSignedIn else { throw WUSTFailureReason.authentication(.incomplete) }
             return .authenticated(result)
         } catch AuthServerLoginError.reAuthRequired {
@@ -80,10 +80,10 @@ extension WUSTLoginClient {
     private func submitSelectedCode(_ code: String, method: AuthServerReAuthMethod, for challenge: WUSTCodeChallenge) async throws -> WUSTLoginResult {
         guard let pending = authentication.pendingReAuth, pending.id == challenge.id else { throw AuthServerReAuthError.challengeExpired }
         guard challenge.methods.contains(method) else { throw AuthServerReAuthError.methodUnavailable(method) }
-        if method == .otp && pending.challenge.currentMethod != .otp { _ = try await selectOTPMethod() }
+        if method == .otp && pending.challenge.currentMethod != .otp { _ = try await selectOTPMethodCore() }
         guard authentication.pendingReAuth?.id == challenge.id else { throw AuthServerReAuthError.challengeExpired }
         guard pendingReAuthChallenge?.currentMethod == method else { throw AuthServerReAuthError.unexpectedMethod(method) }
-        let result = try await submitReAuthCode(code)
+        let result = try await submitReAuthCodeCore(code)
         guard result.isSignedIn else { throw WUSTFailureReason.authentication(.incomplete) }
         return result
     }

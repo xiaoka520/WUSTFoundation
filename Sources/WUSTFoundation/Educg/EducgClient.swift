@@ -70,6 +70,11 @@ public final class EducgClient: Sendable {
         return EducgSessionSnapshot(account: account, cookies: cookies.compactMap(EducgSessionSnapshot.Cookie.init))
     }
     public static func restoreSession(_ snapshot: EducgSessionSnapshot) async throws -> EducgClient? {
+        do { return try await restoreSessionCore(snapshot) }
+        catch { throw WUSTOperation.educgLogin.outward(error) }
+    }
+
+    static func restoreSessionCore(_ snapshot: EducgSessionSnapshot) async throws -> EducgClient? {
         let cookies = snapshot.cookies.compactMap(\.restored)
         guard !cookies.isEmpty else { return nil }
         let client = EducgClient(cookies: cookies, account: snapshot.account)
@@ -108,6 +113,11 @@ public final class EducgClient: Sendable {
         return doc
     }
     public func fetchCourseTasks() async throws -> [EducgTask] {
+        do { return try await fetchCourseTasksCore() }
+        catch { throw WUSTOperation.educgTasks.outward(error) }
+    }
+
+    func fetchCourseTasksCore() async throws -> [EducgTask] {
         let doc = try await home()
         return try await EducgHome.tasks(in: doc, now: Date()) { [self] path, now in
             let fragment = try await page(Self.homeURL.deletingLastPathComponent().appendingPathComponent(path))

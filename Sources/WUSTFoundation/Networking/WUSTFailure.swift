@@ -1,7 +1,8 @@
 import Foundation
 
-public enum WUSTService: Sendable { case authentication, campusCard, smartLaundry, weLearn, personalCenter, secondClass, zhihuishu, yuketang, teaching, campusShuttle, chaoxing, library, notices, pta, laundry, network }
+public enum WUSTService: Sendable { case authentication, campusCard, smartLaundry, weLearn, personalCenter, secondClass, zhihuishu, yuketang, teaching, campusShuttle, chaoxing, library, notices, pta, laundry, utility, educg, network }
 public enum WUSTOperation: Sendable {
+    case educgTasks, educgLogin, utilityRead, utilityChange, deviceRead, deviceChange, evaluation, evaluationChange
     case teaching, cardLogin, shuttle, inbox, credits, exam, grade, timetable, trainingPlan, libraryPage, notice, ptaTasks, ptaLogin, showerPayment, deviceLogin, transport
     case login, sendCode, submitCode, balance, transactions, pickupRecords, refresh, saveSnapshot
     case registerPasskey, recoverPassword, laundryLogin, laundryDiscovery, laundryOrder, laundryChange
@@ -9,7 +10,10 @@ public enum WUSTOperation: Sendable {
     case zhihuishuLogin, zhihuishuCourses, yuketangLogin, yuketangProfile, cardQuery, cardChange
     public var service: WUSTService {
         switch self {
-        case .teaching, .credits, .exam, .grade, .timetable, .trainingPlan: .teaching
+        case .educgTasks, .educgLogin: .educg
+        case .utilityRead, .utilityChange: .utility
+        case .deviceRead, .deviceChange: .laundry
+        case .evaluation, .evaluationChange, .teaching, .credits, .exam, .grade, .timetable, .trainingPlan: .teaching
         case .cardLogin: .campusCard
         case .shuttle: .campusShuttle
         case .inbox: .chaoxing
@@ -38,6 +42,9 @@ public enum WUSTRecoveryAction: Sendable {
 
 /// Wire identifiers are independent of Swift type names. Never recycle a retired value.
 public enum WUSTErrorCode: String, CaseIterable, Sendable {
+    case captchaRequired = "auth.013", ambiguous = "data.010", staleSession = "session.006"
+    case siteLogin = "session.004", teachingUnavailable = "session.005"
+    case codeRequired = "auth.011", otpLimit = "auth.012", cardPassword = "card.008"
     case sliderRejected = "auth.008"
     case network = "net.001", timeout = "net.002", redirect = "net.003", tooLarge = "net.004"
     case http = "http.001", unauthorized = "http.401", forbidden = "http.403", limited = "http.429"
@@ -70,6 +77,8 @@ public enum WUSTFailureReason: Sendable, Equatable {
     public enum CampusCard: Sendable { case accessExpired, noRefresh, refreshRejected, missingBalance, rejected }
     public enum Business: Sendable {
         case expired, accountMismatch, busy, input, denied, unavailable, unconfirmed
+        case captchaRequired, ambiguous, staleSession
+        case siteLogin, teachingUnavailable, codeRequired, otpLimit, cardPassword
         case partial, noRoom, noReading, invalidImage, passwordRejected, staleStep, storageUnavailable
     }
     case business(Business)
@@ -81,6 +90,14 @@ public enum WUSTFailureReason: Sendable, Equatable {
         switch self {
         case .business(let reason):
             switch reason {
+            case .captchaRequired: .captchaRequired
+            case .ambiguous: .ambiguous
+            case .staleSession: .staleSession
+            case .siteLogin: .siteLogin
+            case .teachingUnavailable: .teachingUnavailable
+            case .codeRequired: .codeRequired
+            case .otpLimit: .otpLimit
+            case .cardPassword: .cardPassword
             case .expired: .expired
             case .accountMismatch: .accountMismatch
             case .busy: .busy
@@ -154,6 +171,21 @@ public struct WUSTFailure: WUSTError, Equatable {
     public let reason: WUSTFailureReason
     public let diagnosticID: UUID
     public let fieldPath: [String]
+    /// Only returned to the caller after order creation. Never included in diagnostics.
+    public let pendingPayment: LaundryPaymentBinding?
+
+    init(operation: WUSTOperation, reason: WUSTFailureReason, diagnosticID: UUID,
+         fieldPath: [String], pendingPayment: LaundryPaymentBinding? = nil) {
+        self.operation = operation
+        self.reason = reason
+        self.diagnosticID = diagnosticID
+        self.fieldPath = fieldPath
+        self.pendingPayment = pendingPayment
+    }
+
+    var diagnosticCopy: Self {
+        Self(operation: operation, reason: reason, diagnosticID: diagnosticID, fieldPath: fieldPath)
+    }
     public var service: WUSTService { operation.service }
     public var code: WUSTErrorCode { reason.code }
     public var stage: WUSTFailureStage {
@@ -170,8 +202,9 @@ public struct WUSTFailure: WUSTError, Equatable {
         case .network: .network
         case .authentication, .gateway, .loginPage, .campusCard(.accessExpired), .campusCard(.refreshRejected), .campusCard(.noRefresh): .authentication
         case .saveFailed, .business(.storageUnavailable): .storage
-        case .business(.expired), .business(.accountMismatch), .business(.staleStep): .authentication
-        case .business(.partial), .business(.invalidImage): .data
+        case .business(.captchaRequired), .business(.staleSession), .business(.siteLogin), .business(.teachingUnavailable), .business(.codeRequired), .business(.otpLimit), .business(.cardPassword),
+             .business(.expired), .business(.accountMismatch), .business(.staleStep): .authentication
+        case .business(.ambiguous), .business(.partial), .business(.invalidImage): .data
         case .business: .business
         case .missing, .null, .type, .format, .inconsistent, .empty, .unexpectedContent, .campusCard(.missingBalance): .data
         case .campusCard: .business
@@ -180,7 +213,7 @@ public struct WUSTFailure: WUSTError, Equatable {
     }
     public var recovery: WUSTRecoveryAction {
         // A lost response to a write must never be treated as permission to submit again.
-        if operation == .showerPayment || operation == .cardChange || operation == .laundryChange || operation == .registerPasskey || operation == .recoverPassword {
+        if operation == .deviceChange || operation == .utilityChange || operation == .evaluationChange || operation == .showerPayment || operation == .cardChange || operation == .laundryChange || operation == .registerPasskey || operation == .recoverPassword {
             switch reason {
             case .network, .http(500...599), .empty, .unexpectedContent, .format, .missing, .null, .type:
                 return .checkResult
@@ -190,7 +223,8 @@ public struct WUSTFailure: WUSTError, Equatable {
         return switch reason {
         case .network(.timedOut), .network(.networkConnectionLost), .network(.notConnectedToInternet),
              .maintenance, .http(429), .http(500), .http(502), .http(503), .http(504): .retryLater
-        case .business(.expired): .authenticateService
+        case .business(.captchaRequired), .business(.codeRequired): .enterCode
+        case .business(.expired), .business(.siteLogin): .authenticateService
         case .business(.unconfirmed): .checkResult
         case .campusCard(.accessExpired): .refreshSession
         case .campusCard(.noRefresh), .campusCard(.refreshRejected), .authentication(.challengeExpired),
@@ -215,6 +249,14 @@ public struct WUSTFailure: WUSTError, Equatable {
 extension WUSTErrorCode {
     var message: String {
         switch self {
+        case .captchaRequired: "需要完成图形验证。"
+        case .ambiguous: "存在多个匹配项，请重新选择。"
+        case .staleSession: "本次会话已被替换，请重新加载。"
+        case .siteLogin: "子系统返回了登录表单，请恢复该服务的会话。"
+        case .teachingUnavailable: "尚未建立教务系统会话。"
+        case .codeRequired: "需要输入验证码才能继续登录。"
+        case .otpLimit: "动态码验证次数已达上限，请改用其他可用方式。"
+        case .cardPassword: "一卡通密码验证失败。"
         case .network: "网络连接失败。"
         case .timeout: "请求超时。"
         case .redirect: "服务返回了非预期跳转。"

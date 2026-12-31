@@ -5,6 +5,12 @@ public struct CreditProgressService: Sendable {
 
     public func fetchCreditProgress(cookie: String, using session: URLSession,
                                     includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) async throws -> CreditProgress {
+        do { return try await fetchCreditProgressCore(cookie: cookie, using: session, includeAllGeneralElectives: includeAllGeneralElectives, includeAllCourseCategories: includeAllCourseCategories) }
+        catch { throw WUSTOperation.credits.outward(error) }
+    }
+
+    func fetchCreditProgressCore(cookie: String, using session: URLSession,
+                                    includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) async throws -> CreditProgress {
         guard !cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw CreditProgressError.authenticationRequired
         }

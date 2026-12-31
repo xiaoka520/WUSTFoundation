@@ -54,6 +54,11 @@ public actor ZhihuishuSchoolSession {
         try check(generation)
     }
     public func sessionSnapshot() async throws -> ZhihuishuSessionSnapshot {
+        do { return try await sessionSnapshotCore() }
+        catch { throw WUSTOperation.zhihuishuLogin.outward(error) }
+    }
+
+    func sessionSnapshotCore() async throws -> ZhihuishuSessionSnapshot {
         guard !busy else { throw ZhihuishuLoginError.operationInProgress }
         busy = true
         defer { busy = false }

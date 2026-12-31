@@ -4,6 +4,11 @@ public struct LaundryOrderService: Sendable {
     public init() { api = LaundryAPI(profile: .safari) }
     public init(session: URLSession) { api = LaundryAPI(profile: .safari, session: session) }
     public func fetchOrders(credential: LaundryCredential, page: Int = 1) async throws -> LaundryOrderPage {
+        do { return try await fetchOrdersCore(credential: credential, page: page) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchOrdersCore(credential: LaundryCredential, page: Int = 1) async throws -> LaundryOrderPage {
         guard page > 0, page <= Int.max / 10 else { throw LaundryQueryError.invalidQuery }
         let response: LaundryAPI.Response<OrderPagePayload> = try await authenticatedRequest(
             "order/list", method: "GET",
@@ -14,6 +19,13 @@ public struct LaundryOrderService: Sendable {
         return LaundryOrderPage(total: payload.total, items: payload.items, nextPage: nextPage)
     }
     public func fetchOrderDetail(
+        orderID: String, credential: LaundryCredential
+    ) async throws -> LaundryOrderSnapshot {
+        do { return try await fetchOrderDetailCore(orderID: orderID, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchOrderDetailCore(
         orderID: String, credential: LaundryCredential
     ) async throws -> LaundryOrderSnapshot {
         guard !orderID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -40,18 +52,23 @@ public struct LaundryOrderService: Sendable {
         )
     }
     public func fetchRunningWashers(credential: LaundryCredential) async throws -> [LaundryOrderSnapshot] {
+        do { return try await fetchRunningWashersCore(credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchRunningWashersCore(credential: LaundryCredential) async throws -> [LaundryOrderSnapshot] {
         var page: Int? = 1
         var seenIDs = Set<String>()
         var orders: [LaundryOrder] = []
         while let current = page {
-            let result = try await fetchOrders(credential: credential, page: current)
+            let result = try await fetchOrdersCore(credential: credential, page: current)
             let newOrders = result.items.filter { seenIDs.insert($0.id).inserted }
             orders += newOrders.filter(\.isRunningWasher)
             page = newOrders.isEmpty ? nil : result.nextPage
         }
         var snapshots: [LaundryOrderSnapshot] = []
         for order in orders {
-            let snapshot = try await fetchOrderDetail(orderID: order.id, credential: credential)
+            let snapshot = try await fetchOrderDetailCore(orderID: order.id, credential: credential)
             if snapshot.order.isRunningWasher { snapshots.append(snapshot) }
         }
         return snapshots

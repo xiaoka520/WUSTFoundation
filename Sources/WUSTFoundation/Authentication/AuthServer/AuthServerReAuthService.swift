@@ -184,6 +184,11 @@ public struct AuthServerReAuthService: Sendable {
     /// Parses the reAuth page. Fails closed: a page without `reAuthParams`, a usable service or a
     /// user id is `invalidForm`, never a half-usable challenge.
     public static func challenge(from data: Data, url: URL) throws -> AuthServerReAuthChallenge {
+        do { return try challengeCore(from: data, url: url) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    static func challengeCore(from data: Data, url: URL) throws -> AuthServerReAuthChallenge {
         let html = try AuthServerLoginService.decodePage(data)
         let page = try AuthServerReAuthPageParser.parse(html: html)
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -214,12 +219,24 @@ public struct AuthServerReAuthService: Sendable {
     /// No CAPTCHA is involved on this page (the password login already passed one).
     public func sendSMS(for challenge: AuthServerReAuthChallenge, using session: URLSession,
                         sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthSMSSending {
+        do { return try await sendSMSCore(for: challenge, using: session, sessionDiagnostics: sessionDiagnostics) }
+        catch { throw WUSTOperation.sendCode.outward(error) }
+    }
+
+    func sendSMSCore(for challenge: AuthServerReAuthChallenge, using session: URLSession,
+                        sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthSMSSending {
         try await send(.sms, for: challenge, using: session, sessionDiagnostics: sessionDiagnostics)
     }
 
     /// Requests one Enterprise WeChat code (`reAuthType=4`, `reAuthWChatDynamicCodeType`) for the
     /// challenge. This is code-based secondary verification only, not WeCom QR login.
     public func sendWeComCode(for challenge: AuthServerReAuthChallenge, using session: URLSession,
+                              sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthSMSSending {
+        do { return try await sendWeComCodeCore(for: challenge, using: session, sessionDiagnostics: sessionDiagnostics) }
+        catch { throw WUSTOperation.sendCode.outward(error) }
+    }
+
+    func sendWeComCodeCore(for challenge: AuthServerReAuthChallenge, using session: URLSession,
                               sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthSMSSending {
         try await send(.weCom, for: challenge, using: session, sessionDiagnostics: sessionDiagnostics)
     }
@@ -297,6 +314,11 @@ public struct AuthServerReAuthService: Sendable {
     /// `data.systemTime`). Uses the same session as the challenge. The offset is estimated from the
     /// request's start/end midpoint so network latency is centred out.
     public func fetchServerTime(for challenge: AuthServerReAuthChallenge, using session: URLSession) async throws -> (serverTime: Date, receivedAt: Date) {
+        do { return try await fetchServerTimeCore(for: challenge, using: session) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func fetchServerTimeCore(for challenge: AuthServerReAuthChallenge, using session: URLSession) async throws -> (serverTime: Date, receivedAt: Date) {
         let request = try Self.formRequest(path: "/authserver/systemTime", fields: [:], referer: Self.viewURL(challenge), ajax: true)
         let started = Date()
         let (data, response) = try await AuthServerLoginService.load(request, using: session, limit: 99_999,
@@ -327,11 +349,26 @@ public struct AuthServerReAuthService: Sendable {
     public func switchMethod(_ method: AuthServerReAuthMethod, for challenge: AuthServerReAuthChallenge,
                              using session: URLSession,
                              sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthMethod {
+        do { return try await switchMethodCore(method, for: challenge, using: session, sessionDiagnostics: sessionDiagnostics) }
+        catch { throw WUSTOperation.submitCode.outward(error) }
+    }
+
+    @discardableResult
+    func switchMethodCore(_ method: AuthServerReAuthMethod, for challenge: AuthServerReAuthChallenge,
+                             using session: URLSession,
+                             sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthMethod {
         try await switchMethodDetailed(method, for: challenge, using: session, sessionDiagnostics: sessionDiagnostics).method
     }
 
     /// Same as `switchMethod` but also returns the OTP binding state when switching to OTP.
     public func switchMethodDetailed(_ method: AuthServerReAuthMethod, for challenge: AuthServerReAuthChallenge,
+                                     using session: URLSession,
+                                     sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> (method: AuthServerReAuthMethod, otpBinding: OTPBindingState?) {
+        do { return try await switchMethodDetailedCore(method, for: challenge, using: session, sessionDiagnostics: sessionDiagnostics) }
+        catch { throw WUSTOperation.submitCode.outward(error) }
+    }
+
+    func switchMethodDetailedCore(_ method: AuthServerReAuthMethod, for challenge: AuthServerReAuthChallenge,
                                      using session: URLSession,
                                      sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> (method: AuthServerReAuthMethod, otpBinding: OTPBindingState?) {
         guard method.isSupported else { throw AuthServerReAuthError.methodNotSupported(method) }
@@ -346,22 +383,20 @@ public struct AuthServerReAuthService: Sendable {
         guard http.url?.host == Self.host, http.url?.path == Self.switchPath else {
             throw AuthServerLoginError.responseFailure(.invalidMethodResponse)
         }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let code = object["code"] else {
-            throw AuthServerLoginError.responseFailure(.invalidMethodResponse)
+        let object = try WUSTOperation.submitCode.object(data)
+        guard let status = Self.otpBindingStatusCode(object["code"]) else {
+            throw WUSTOperation.submitCode.badField(object["code"], "code", expected: String.self)
         }
-        let codeText = (code as? NSNumber).map { "\($0)" } ?? (code as? String)
-        guard codeText == "1" else {
+        guard status == 1 else {
             let message = (object["message"] as? String) ?? ""
             if message.contains("过期") || message.contains("失效") || message.contains("超时") {
                 throw AuthServerReAuthError.challengeExpired
             }
             throw AuthServerLoginError.loginNotCompleted
         }
-        let inner = object["data"] as? [String: Any]
-        guard let inner,
-              let selected = (inner["reAuthType"] as? String) ?? (inner["reAuthType"] as? NSNumber).map({ "\($0)" }),
-              !selected.isEmpty else {
-            throw AuthServerLoginError.loginNotCompleted
+        let inner = try WUSTOperation.submitCode.required(object, "data", as: [String: Any].self)
+        guard let selected = Self.otpBindingStatusCode(inner["reAuthType"]).map(String.init) else {
+            throw WUSTOperation.submitCode.badField(inner["reAuthType"], "data.reAuthType", expected: String.self)
         }
         let actual = AuthServerReAuthMethod(rawValue: selected)
         guard actual == method else { throw AuthServerReAuthError.unexpectedMethod(actual) }
@@ -416,6 +451,13 @@ public struct AuthServerReAuthService: Sendable {
     public func sendOTPBindingCode(channel: OTPVerificationChannel, for challenge: AuthServerReAuthChallenge,
                                    using session: URLSession,
                                    sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> OTPBindingCodeReceipt {
+        do { return try await sendOTPBindingCodeCore(channel: channel, for: challenge, using: session, sessionDiagnostics: sessionDiagnostics) }
+        catch { throw WUSTOperation.sendCode.outward(error) }
+    }
+
+    func sendOTPBindingCodeCore(channel: OTPVerificationChannel, for challenge: AuthServerReAuthChallenge,
+                                   using session: URLSession,
+                                   sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> OTPBindingCodeReceipt {
         try Task.checkCancellation()
         let request = try Self.formRequest(path: Self.otpSendPath, fields: ["showPhoneOrEmail": channel.rawValue],
                                            referer: Self.viewURL(challenge), ajax: true)
@@ -440,8 +482,10 @@ public struct AuthServerReAuthService: Sendable {
     }
 
     static func parseOTPBindingSendResponse(_ data: Data, httpStatus: Int = 200) throws -> OTPBindingCodeReceipt {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let code = otpBindingStatusCode(object["errCode"]) else { throw OTPBindingError.malformedResponse(httpStatus: httpStatus) }
+        let object = try WUSTOperation.sendCode.object(data)
+        guard let code = otpBindingStatusCode(object["errCode"]) else {
+            throw WUSTOperation.sendCode.badField(object["errCode"], "errCode", expected: String.self)
+        }
         guard code == 1 else { throw OTPBindingError.sendFailed(String(code)) }
         return OTPBindingCodeReceipt(resendAfterSeconds: Self.nonNegativeInt(object["data"]))
     }
@@ -450,6 +494,14 @@ public struct AuthServerReAuthService: Sendable {
     /// `errCode==1`, `getOtpToken.do` (`otpSign=data`). Returns the raw QR image bytes of
     /// `data.otpUrl` (base64 JPEG). The seed inside is never logged; decode only via `OTPQRCodeImporter`.
     public func fetchOTPBindingQRCode(code: String, channel: OTPVerificationChannel, for challenge: AuthServerReAuthChallenge,
+                                      using session: URLSession,
+                                      sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
+                                      stillValid: @Sendable () throws -> Void = {}) async throws -> Data {
+        do { return try await fetchOTPBindingQRCodeCore(code: code, channel: channel, for: challenge, using: session, sessionDiagnostics: sessionDiagnostics, stillValid: stillValid) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func fetchOTPBindingQRCodeCore(code: String, channel: OTPVerificationChannel, for challenge: AuthServerReAuthChallenge,
                                       using session: URLSession,
                                       sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
                                       stillValid: @Sendable () throws -> Void = {}) async throws -> Data {
@@ -504,6 +556,13 @@ public struct AuthServerReAuthService: Sendable {
     public func submit(_ code: String, for challenge: AuthServerReAuthChallenge, using session: URLSession,
                        trustDevice: Bool = false,
                        sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthOutcome {
+        do { return try await submitCore(code, for: challenge, using: session, trustDevice: trustDevice, sessionDiagnostics: sessionDiagnostics) }
+        catch { throw WUSTOperation.submitCode.outward(error) }
+    }
+
+    func submitCore(_ code: String, for challenge: AuthServerReAuthChallenge, using session: URLSession,
+                       trustDevice: Bool = false,
+                       sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> AuthServerReAuthOutcome {
         guard !code.isEmpty, code.utf8.count <= 20, code.utf8.allSatisfy({ (48...57).contains($0) }) else {
             throw AuthServerLoginError.invalidInput
         }
@@ -532,7 +591,7 @@ public struct AuthServerReAuthService: Sendable {
             delegate: AuthServerRedirectPolicy(authenticationHost: Self.host, followsRedirects: false, diagnostics: sessionDiagnostics))
         LoginSessionDiagnostic.record(.authenticationResponse, using: session, response: response, body: data, diagnostics: sessionDiagnostics)
         if try Self.isSubmitContinuation(response, for: challenge) {
-            try await continueLogin(challenge: challenge, using: session, sessionDiagnostics: sessionDiagnostics)
+            try await continueLoginCore(challenge: challenge, using: session, sessionDiagnostics: sessionDiagnostics)
             return .verified
         }
         let http = try AuthServerLoginService.http(response)
@@ -554,7 +613,7 @@ public struct AuthServerReAuthService: Sendable {
             try Task.checkCancellation()
             let rejection = AuthServerReAuthRejection.other(code: AuthServerReAuthRejection.safeCode(code))
             do {
-                try await continueLogin(challenge: challenge, using: session, sessionDiagnostics: sessionDiagnostics)
+                try await continueLoginCore(challenge: challenge, using: session, sessionDiagnostics: sessionDiagnostics)
             } catch AuthServerReAuthError.challengeExpired {
                 throw AuthServerReAuthError.rejected(rejection)
             } catch AuthServerLoginError.loginNotCompleted {
@@ -613,6 +672,12 @@ public struct AuthServerReAuthService: Sendable {
     /// The official page navigates to `/authserver/login?service=<service>` after acceptance.
     /// CAS then redirects to the service with a ticket; only landing on the service counts.
     public func continueLogin(challenge: AuthServerReAuthChallenge, using session: URLSession,
+                              sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws {
+        do { return try await continueLoginCore(challenge: challenge, using: session, sessionDiagnostics: sessionDiagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func continueLoginCore(challenge: AuthServerReAuthChallenge, using session: URLSession,
                               sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws {
         var components = URLComponents(string: "https://auth.wust.edu.cn/authserver/login")!
         components.queryItems = [URLQueryItem(name: "service", value: AuthServerNavigation.serviceIdentifier(for: challenge.service))]

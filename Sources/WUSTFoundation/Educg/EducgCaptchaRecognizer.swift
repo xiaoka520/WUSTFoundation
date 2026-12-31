@@ -20,6 +20,11 @@ public struct EducgCaptchaRecognizer: Sendable {
     private static let store = EducgCaptchaModelStore()
     public init() {}
     public func recognize(imageData: Data) throws -> EducgCaptchaRecognition {
+        do { return try recognizeCore(imageData: imageData) }
+        catch { throw WUSTOperation.educgLogin.outward(error) }
+    }
+
+    func recognizeCore(imageData: Data) throws -> EducgCaptchaRecognition {
         try Task.checkCancellation()
         guard !imageData.isEmpty, imageData.count <= 1_000_000,
               let source = CGImageSourceCreateWithData(imageData as CFData, nil),

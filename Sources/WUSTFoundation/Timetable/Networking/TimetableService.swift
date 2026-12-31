@@ -21,6 +21,15 @@ public struct TimetableService: Sendable {
         studentID: String? = nil,
         using session: URLSession
     ) async throws -> AcademicTermList {
+        do { return try await fetchAcademicTermsCore(cookie: cookie, studentID: studentID, using: session) }
+        catch { throw WUSTOperation.timetable.outward(error) }
+    }
+
+    func fetchAcademicTermsCore(
+        cookie: String,
+        studentID: String? = nil,
+        using session: URLSession
+    ) async throws -> AcademicTermList {
         let entry = try await fetchEntry(cookie: cookie, using: session)
         return academicTerms(entry: entry, studentID: studentID)
     }
@@ -35,6 +44,15 @@ public struct TimetableService: Sendable {
     }
 
     public func fetchTimetable(
+        term: AcademicTerm,
+        cookie: String,
+        using session: URLSession
+    ) async throws -> Timetable {
+        do { return try await fetchTimetableCore(term: term, cookie: cookie, using: session) }
+        catch { throw WUSTOperation.timetable.outward(error) }
+    }
+
+    func fetchTimetableCore(
         term: AcademicTerm,
         cookie: String,
         using session: URLSession

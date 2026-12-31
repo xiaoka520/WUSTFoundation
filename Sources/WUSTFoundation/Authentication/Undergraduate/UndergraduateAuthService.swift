@@ -185,6 +185,14 @@ public struct UndergraduateAuthService {
         using session: URLSession,
         diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil
     ) async throws -> String {
+        do { return try await currentSessionCookieCore(using: session, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func currentSessionCookieCore(
+        using session: URLSession,
+        diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil
+    ) async throws -> String {
         LoginSessionDiagnostic.record(.cookieReadBeforeValidation, using: session, diagnostics: diagnostics)
         _ = try readCookie(using: session)
         try await validateSession(using: session, diagnostics: diagnostics)

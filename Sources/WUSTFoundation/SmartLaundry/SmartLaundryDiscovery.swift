@@ -83,10 +83,20 @@ public struct SmartLaundryDiscovery: Sendable {
         self.session = session
     }
     public func sendSMSCode(to mobile: String) async throws {
+        do { return try await sendSMSCodeCore(to: mobile) }
+        catch { throw WUSTOperation.laundryLogin.outward(error) }
+    }
+
+    func sendSMSCodeCore(to mobile: String) async throws {
         guard Self.validPhone(mobile) else { throw SmartLaundryError.invalidInput }
         _ = try await request("captcha", query: ["mobile": mobile, "type": "1"])
     }
     public func login(mobile: String, code: String) async throws -> SmartLaundryCredential {
+        do { return try await loginCore(mobile: mobile, code: code) }
+        catch { throw WUSTOperation.laundryLogin.outward(error) }
+    }
+
+    func loginCore(mobile: String, code: String) async throws -> SmartLaundryCredential {
         guard Self.validPhone(mobile), (4...8).contains(code.count),
               code.utf8.allSatisfy({ (48...57).contains($0) }) else { throw SmartLaundryError.invalidInput }
         let data = try await request("login", body: ["mobile": mobile, "captcha": code])
@@ -104,10 +114,26 @@ public struct SmartLaundryDiscovery: Sendable {
         credential: SmartLaundryCredential, latitude: Double = 30.439405, longitude: Double = 114.268024,
         radiusMeters: Int = 2000, page: Int = 1, keyword: String = ""
     ) async throws -> [SmartLaundryStore] {
+        do { return try await fetchNearbyStoresCore(credential: credential, latitude: latitude, longitude: longitude, radiusMeters: radiusMeters, page: page, keyword: keyword) }
+        catch { throw WUSTOperation.laundryDiscovery.outward(error) }
+    }
+
+    func fetchNearbyStoresCore(
+        credential: SmartLaundryCredential, latitude: Double = 30.439405, longitude: Double = 114.268024,
+        radiusMeters: Int = 2000, page: Int = 1, keyword: String = ""
+    ) async throws -> [SmartLaundryStore] {
         try await nearbyPage(credential: credential, latitude: latitude, longitude: longitude,
                              radiusMeters: radiusMeters, page: page, keyword: keyword).stores
     }
     public func fetchNearbyStorePage(
+        credential: SmartLaundryCredential, latitude: Double = 30.439405, longitude: Double = 114.268024,
+        radiusMeters: Int = 2000, page: Int = 1, keyword: String = "", excludingStoreIDs: Set<String> = []
+    ) async throws -> SmartLaundryStorePage {
+        do { return try await fetchNearbyStorePageCore(credential: credential, latitude: latitude, longitude: longitude, radiusMeters: radiusMeters, page: page, keyword: keyword, excludingStoreIDs: excludingStoreIDs) }
+        catch { throw WUSTOperation.laundryDiscovery.outward(error) }
+    }
+
+    func fetchNearbyStorePageCore(
         credential: SmartLaundryCredential, latitude: Double = 30.439405, longitude: Double = 114.268024,
         radiusMeters: Int = 2000, page: Int = 1, keyword: String = "", excludingStoreIDs: Set<String> = []
     ) async throws -> SmartLaundryStorePage {
@@ -181,8 +207,11 @@ public struct SmartLaundryDiscovery: Sendable {
             guard let items = store["storeInfo"] as? [Object] else { throw WUSTOperation.laundryDiscovery.badField(store["storeInfo"], "storeInfo", expected: [Object].self) }
             let rows: [SmartLaundryStoreInfo] = try items.compactMap { item in
                 guard let category = integer(item["category"]) else { throw WUSTOperation.laundryDiscovery.badField(item["category"], "storeInfo.category", expected: Int.self) }
-                guard let values = try? counts(item["access"], item["num"]) else {
-                    if category == 1 { throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "storeInfo.access") }
+                let values: (idle: Int, total: Int)
+                do { values = try counts(item["access"], item["num"], "storeInfo.access", "storeInfo.num") }
+                catch {
+                    if category == 1 { throw error }
+                    ParsingDiagnostics.recordFallback(error)
                     return nil
                 }
                 let name = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -209,6 +238,11 @@ public struct SmartLaundryDiscovery: Sendable {
         return RawPage(count: stores.count, ids: Set(stores.compactMap(storeID)), stores: visible)
     }
     public func fetchMachineGroups(storeID: String, credential: SmartLaundryCredential) async throws -> [SmartLaundryMachineGroup] {
+        do { return try await fetchMachineGroupsCore(storeID: storeID, credential: credential) }
+        catch { throw WUSTOperation.laundryDiscovery.outward(error) }
+    }
+
+    func fetchMachineGroupsCore(storeID: String, credential: SmartLaundryCredential) async throws -> [SmartLaundryMachineGroup] {
         guard !storeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SmartLaundryError.invalidInput }
         let query = ["storeId": storeID]
         let response = try await request("devices/reserve", query: query, credential: credential)
@@ -216,19 +250,23 @@ public struct SmartLaundryDiscovery: Sendable {
             return try reserveGroups(response)
         } catch let issue as WUSTFailure where issue.category == .data {
             try Task.checkCancellation()
+            ParsingDiagnostics.recordFallback(issue)
             return try await fetchStoreMachineGroups(storeID: storeID, credential: credential)
         }
     }
     public func fetchStoreMachineGroups(storeID: String, credential: SmartLaundryCredential) async throws -> [SmartLaundryMachineGroup] {
+        do { return try await fetchStoreMachineGroupsCore(storeID: storeID, credential: credential) }
+        catch { throw WUSTOperation.laundryDiscovery.outward(error) }
+    }
+
+    func fetchStoreMachineGroupsCore(storeID: String, credential: SmartLaundryCredential) async throws -> [SmartLaundryMachineGroup] {
         guard !storeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SmartLaundryError.invalidInput }
         let query = ["storeId": storeID]
         let info = try await request("app/washer/store/info", query: query, credential: credential)
         let tags = try WUSTOperation.laundryDiscovery.required(info, "data.deviceTags", as: [Object].self)
         guard !tags.isEmpty else { throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "data.deviceTags") }
         return try tags.map { tag in
-            guard let values = try? counts(tag["idleNum"], tag["totalNum"]) else {
-                throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "data.deviceTags.idleNum")
-            }
+            let values = try counts(tag["idleNum"], tag["totalNum"], "data.deviceTags.idleNum", "data.deviceTags.totalNum")
             return SmartLaundryMachineGroup(name: tag["deviceTypeName"] as? String ?? "未命名机型",
                                      idle: values.idle, total: values.total, waitMinutes: nil)
         }
@@ -239,9 +277,7 @@ public struct SmartLaundryDiscovery: Sendable {
             guard let device = group["device"] as? Object else {
                 throw WUSTOperation.laundryDiscovery.badField(group["device"], "data.devices.device", expected: Object.self)
             }
-            guard let values = try? counts(device["free"], device["total"]) else {
-                throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "data.devices.device.free")
-            }
+            let values = try counts(device["free"], device["total"], "data.devices.device.free", "data.devices.device.total")
             return SmartLaundryMachineGroup(name: device["deviceTypeName"] as? String ?? "未命名机型",
                                      idle: values.idle, total: values.total,
                                      waitMinutes: integer(device["waitTime"]).flatMap { $0 > 0 ? $0 : nil })
@@ -256,10 +292,12 @@ public struct SmartLaundryDiscovery: Sendable {
     func integer(_ value: Any?) -> Int? {
         number(value).flatMap(Int.init(exactly:))
     }
-    private func counts(_ available: Any?, _ capacity: Any?) throws -> (idle: Int, total: Int) {
-        guard let idle = integer(available), let total = integer(capacity), idle >= 0, idle <= total else {
-            throw WUSTOperation.laundryDiscovery.issue(.inconsistent, "counts")
-        }
+    private func counts(_ available: Any?, _ capacity: Any?, _ idleKey: StaticString,
+                        _ totalKey: StaticString) throws -> (idle: Int, total: Int) {
+        let operation = WUSTOperation.laundryDiscovery
+        guard let idle = integer(available) else { throw operation.badField(available, idleKey, expected: String.self) }
+        guard let total = integer(capacity) else { throw operation.badField(capacity, totalKey, expected: String.self) }
+        guard idle >= 0, idle <= total else { throw operation.issue(.inconsistent, idleKey) }
         return (idle, total)
     }
     func request(_ path: String, query: [String: String] = [:], credential: SmartLaundryCredential? = nil,
@@ -343,6 +381,11 @@ public struct SmartLaundryOrder: Identifiable, Sendable, Equatable, CustomString
 }
 extension SmartLaundryDiscovery {
     public func fetchRunningOrders(credential: SmartLaundryCredential) async throws -> [SmartLaundryOrder] {
+        do { return try await fetchRunningOrdersCore(credential: credential) }
+        catch { throw WUSTOperation.laundryOrder.outward(error) }
+    }
+
+    func fetchRunningOrdersCore(credential: SmartLaundryCredential) async throws -> [SmartLaundryOrder] {
         let response = try await request("orders/running", credential: credential)
         guard let rows = response["data"] as? [Object] else { throw WUSTOperation.laundryOrder.badField(response["data"], "data", expected: [Object].self) }
         var orders: [SmartLaundryOrder] = []
@@ -357,6 +400,11 @@ extension SmartLaundryDiscovery {
         return orders
     }
     public func fetchHistoryOrders(credential: SmartLaundryCredential, page: Int = 1, size: Int = 10) async throws -> [SmartLaundryOrder] {
+        do { return try await fetchHistoryOrdersCore(credential: credential, page: page, size: size) }
+        catch { throw WUSTOperation.laundryOrder.outward(error) }
+    }
+
+    func fetchHistoryOrdersCore(credential: SmartLaundryCredential, page: Int = 1, size: Int = 10) async throws -> [SmartLaundryOrder] {
         guard page > 0, size > 0 else { throw SmartLaundryError.invalidInput }
         let response = try await request("orders/history", query: ["page": String(page), "size": String(size)],
                                          credential: credential)
@@ -364,6 +412,11 @@ extension SmartLaundryDiscovery {
         return try rows.map { try orderSnapshot($0) }
     }
     public func fetchOrderDetail(orderID: String, credential: SmartLaundryCredential) async throws -> SmartLaundryOrder {
+        do { return try await fetchOrderDetailCore(orderID: orderID, credential: credential) }
+        catch { throw WUSTOperation.laundryOrder.outward(error) }
+    }
+
+    func fetchOrderDetailCore(orderID: String, credential: SmartLaundryCredential) async throws -> SmartLaundryOrder {
         let detail = try await orderDetail(id: orderID, credential: credential)
         return try orderSnapshot(detail)
     }
@@ -389,9 +442,10 @@ extension SmartLaundryDiscovery {
     private func orderSnapshot(_ row: Object, summary: Object = [:]) throws -> SmartLaundryOrder {
         guard let id = orderField(row["orderId"]) else { throw WUSTOperation.laundryOrder.issue(.missing, "orderId") }
         func field(_ key: String) -> String? { orderField(row[key]) ?? orderField(summary[key]) }
-        let created = field("createAt").flatMap { text in
-            (try? Date(text, strategy: .iso8601)) ??
-                (try? Date(text, strategy: .iso8601.time(includingFractionalSeconds: true)))
+        let created = try field("createAt").map { text in
+            if let date = try? Date(text, strategy: .iso8601) { return date }
+            do { return try Date(text, strategy: .iso8601.time(includingFractionalSeconds: true)) }
+            catch { throw WUSTOperation.laundryOrder.issue(.format, "createAt") }
         }
         var paused: Bool?
         if let flag = row["isPauseStatus"] ?? summary["isPauseStatus"], !(flag is NSNull) {

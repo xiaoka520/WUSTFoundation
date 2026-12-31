@@ -35,9 +35,9 @@ struct UtilityTests {
         let device = try #require(UtilityDevice("https://\(DeviceHosts.utilityLink)/q/1/001234567890123"))
         let token = try UtilityCredential(token: "fixtureUtility")
         try await client.startDispensing(device, payment: .wallet, credential: token)
-        await #expect(throws: UtilityClient.Failure.self) {
+        await #expect {
             try await client.startDispensing(device, payment: .paymentAgreement, credential: token)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .denied }
         try await client.endDispensing(device, credential: token)
     }
     @Test func authenticationFailureDetails() async throws {
@@ -46,14 +46,14 @@ struct UtilityTests {
         config.httpAdditionalHeaders = ["X-Fixture": "failure"]
         let client = UtilityClient(session: URLSession(configuration: config))
         do {
-            _ = try await client.login(phone: "fixture", sms: "012345")
+            _ = try await client.loginCore(phone: "fixture", sms: "012345")
             Issue.record("Expected login rejection")
         } catch UtilityClient.Failure.authentication(let code, let sendingSMS, let reason) {
             #expect(code == -1 && !sendingSMS)
             #expect(reason == "请升级最新版应用")
         }
         do {
-            try await client.sendSMS(phone: "fixture", answer: "12345", key: "key")
+            try await client.sendSMSCore(phone: "fixture", answer: "12345", key: "key")
             Issue.record("Expected SMS rejection")
         } catch UtilityClient.Failure.authentication(_, let sendingSMS, let reason) {
             #expect(sendingSMS && reason == nil)

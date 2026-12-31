@@ -53,7 +53,7 @@ struct CampusNoticeLoginTests {
         let value = try challenge(NoticeURL.campusServiceID)
         #expect(value.service == NoticeURL.campusCallback)
         #expect(AuthServerReAuthService.submitFields(for: value)["service"] == NoticeURL.campusServiceID)
-        #expect(throws: AuthServerLoginError.invalidForm) { try challenge("http://other.invalid/") }
+        #expect { try challenge("http://other.invalid/") } throws: { ($0 as? WUSTFailure)?.code == .format }
     }
 
     @Test func onlyCampusSiteCookiesTransfer() throws {

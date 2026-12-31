@@ -16,14 +16,14 @@ struct SliderCaptchaTests {
 
     @Test func invalidBase64IsRejected() {
         let challenge = SliderCaptcha(bigImage: "!", smallImage: "!", tagWidth: 40, yHeight: 0)
-        #expect(throws: SliderCaptchaError.invalidImage) { try SliderCaptchaSolver().solve(challenge) }
+        #expect { try SliderCaptchaSolver().solve(challenge) } throws: { ($0 as? WUSTFailure)?.code == .sliderRejected }
     }
 
     @Test func inconsistentGeometryIsRejected() throws {
         let original = try Self.challenge()
         let invalid = SliderCaptcha(bigImage: original.bigImage, smallImage: original.smallImage,
                                     tagWidth: 400, yHeight: 0)
-        #expect(throws: SliderCaptchaError.invalidGeometry) { try SliderCaptchaSolver().solve(invalid) }
+        #expect { try SliderCaptchaSolver().solve(invalid) } throws: { ($0 as? WUSTFailure)?.code == .sliderRejected }
     }
 
     @Test func encryptionPreservesPayloadAfterOfficialRandomPrefix() throws {
@@ -59,9 +59,9 @@ struct SliderCaptchaTests {
         let challenge = try Self.challenge()
         let solution = try SliderCaptchaSolver().solve(challenge)
         let service = AuthServerCaptchaService(baseURL: URL(string: "https://slider.test/rejected/")!)
-        await #expect(throws: SliderCaptchaError.rejected(0)) {
+        await #expect {
             try await service.verify(challenge, solution: solution, using: session)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .sliderRejected }
         let invalid = AuthServerCaptchaService(baseURL: URL(string: "https://slider.test/boolean/")!)
         await #expect {
             try await invalid.verify(challenge, solution: solution, using: session)
@@ -96,9 +96,9 @@ struct SliderCaptchaTests {
     @Test func ambiguousMatchReportsTheFailedReliabilityRule() throws {
         let challenge = try Self.challenge(duplicateTarget: true)
         let recorder = SliderDiagnosticRecorder()
-        #expect(throws: SliderCaptchaError.noReliableMatch) {
+        #expect {
             try SliderCaptchaSolver().solve(challenge, diagnostics: { recorder.record($0) })
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .sliderRejected }
         let events = recorder.snapshot()
         #expect(events.contains {
             if case .candidates(_, let best, let alternative) = $0 {
@@ -123,20 +123,20 @@ struct SliderCaptchaTests {
     @Test func unreliableImageRefreshesHaveAnIndependentStopLimit() async throws {
         let fixture = try Self.retryFixture(rejected: false, alwaysAmbiguous: true)
         defer { fixture.session.invalidateAndCancel(); SliderRefreshProtocol.remove(fixture.host) }
-        await #expect(throws: SliderCaptchaError.challengeRefreshLimitExceeded(10)) {
+        await #expect {
             try await AuthServerCaptchaService(baseURL: fixture.url)
                 .solveAndVerify(using: fixture.session, maxAttempts: 3)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .sliderRejected }
         #expect(SliderRefreshProtocol.counts(fixture.host) == [10, 0])
     }
 
     @Test func serverRejectionStillConsumesOneVerification() async throws {
         let fixture = try Self.retryFixture(rejected: true)
         defer { fixture.session.invalidateAndCancel(); SliderRefreshProtocol.remove(fixture.host) }
-        await #expect(throws: SliderCaptchaError.rejected(0)) {
+        await #expect {
             try await AuthServerCaptchaService(baseURL: fixture.url)
                 .solveAndVerify(using: fixture.session, maxAttempts: 1)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .sliderRejected }
         #expect(SliderRefreshProtocol.counts(fixture.host) == [3, 1])
     }
 

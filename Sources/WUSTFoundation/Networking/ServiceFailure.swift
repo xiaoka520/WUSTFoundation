@@ -33,6 +33,49 @@ extension WUSTOperation {
 
     func serviceReason(_ error: Error) -> WUSTFailureReason {
         switch error {
+        case AuthServerReAuthService.OTPBindingError.noVerificationChannel: return .authentication(.unavailableMethod)
+        case AuthServerReAuthService.OTPBindingError.codeRejected: return .authentication(.wrongCode)
+        case AuthServerReAuthService.OTPBindingError.sendFailed: return .authentication(.sendFailed)
+        case AuthServerReAuthService.OTPBindingError.malformedResponse(let status):
+            return (200..<300).contains(status) ? .format : .http(status)
+        case AuthServerReAuthService.OTPBindingError.tokenFailed: return .authentication(.incomplete)
+        case UndergraduateAuthServiceError.teachingCookieScopeMismatch: return .inconsistent
+        case UndergraduateAuthServiceError.sessionRedirected: return .redirect
+        case UndergraduateAuthServiceError.cookieCopyFailed: return .business(.storageUnavailable)
+        case UndergraduateAuthServiceError.cookieLostDuringValidation, UndergraduateAuthServiceError.invalidSession:
+            return .authentication(.incomplete)
+        case UndergraduateAuthServiceError.invalidURL, UndergraduateAuthServiceError.invalidEncoding: return .format
+        case UndergraduateAuthServiceError.systemUnavailable: return .maintenance
+        case UndergraduateAuthServiceError.remoteSystemError: return .http(500)
+        case UndergraduateAuthServiceError.studentRecordNotFound: return .business(.unavailable)
+        case WUSTLoginClientError.teachingSessionUnavailable: return .business(.teachingUnavailable)
+        case WUSTLoginClientError.invalidConfiguration, SliderCaptchaError.invalidAttempts,
+             AuthServerPasskeyError.invalidBinding, SmartLaundryCheckoutError.invalidCode: return .business(.input)
+        case AuthServerLoginError.reAuthRequired, is WUSTLoginClient.OTPNotConfiguredError: return .business(.codeRequired)
+        case WUSTLoginClient.OTPVerificationError.attemptsExhausted: return .business(.otpLimit)
+        case WUSTLoginClient.OTPVerificationError.rejectedByServer,
+             WUSTLoginClient.OTPConfirmationError.localMismatch: return .authentication(.wrongCode)
+        case WUSTLoginClientError.verificationMethodMismatch, WUSTLoginClient.OTPConfirmationError.unsupportedDigits:
+            return .authentication(.unavailableMethod)
+        case SecondClassError.loginForm: return .business(.siteLogin)
+        case CampusCardError.passwordCheckFailed: return .business(.cardPassword)
+        case CampusCardError.loginFailed: return .authentication(.credentials)
+        case CampusCardCaptchaRecognitionError.invalidImage: return .business(.invalidImage)
+        case AuthServerPasskeyError.unexpectedRedirect: return .redirect
+        case AuthServerPasskeyError.responseTooLarge: return .tooLarge
+        case AuthServerPasskeyError.invalidAssertion, AuthServerPasskeyError.invalidChallenge,
+             AuthServerPasskeyError.invalidRelyingParty, AuthServerPasskeyError.invalidCredentialList,
+             AuthServerLoginError.responseFailure, CampusCardCaptchaRecognitionError.invalidOutput: return .format
+        case SliderCaptchaError.noReliableMatch, SliderCaptchaError.challengeRefreshLimitExceeded: return .authentication(.sliderRejected)
+        case SmartLaundryCheckoutError.mismatch, SmartLaundryBluetoothError.notReady, SmartLaundryBluetoothError.ambiguous: return .inconsistent
+        case SmartLaundryBluetoothError.busy: return .business(.busy)
+        case SmartLaundryBluetoothError.uncertain: return .business(.unconfirmed)
+        case SmartLaundryBluetoothError.rejected: return .business(.denied)
+        case SmartLaundryBluetoothError.unsupported, SmartLaundryBluetoothError.connection, SmartLaundryBluetoothError.notFound,
+             SmartLaundryBluetoothError.unavailable, SmartLaundryCheckoutError.unsupported, SmartLaundryCheckoutError.unavailable,
+             CampusCardCaptchaRecognitionError.modelUnavailable, CampusCardCaptchaRecognitionError.invalidModel,
+             AuthServerPasskeyError.unavailable, ZhihuishuLoginError.encryptionFailed, SliderCaptchaError.encryptionFailed,
+             UndergraduateAuthServiceError.cookieStorageUnavailable: return .business(.unavailable)
         case YuketangError.schoolLoginRequired, YuketangError.platformLoginRequired: return .business(.expired)
         case YuketangError.invalidCallback: return .redirect
         case YuketangError.accountMismatch: return .business(.accountMismatch)
@@ -47,7 +90,7 @@ extension WUSTOperation {
         case SmartLaundryError.verificationRequired, ZhihuishuLoginError.additionalVerificationRequired,
              AuthServerPasswordRecoveryError.additionalIdentityVerificationRequired, SecondClassError.verificationRequired: return .gateway
         case PasskeyRegistrationError.authenticationRequired, SmartLaundryError.loginRequired,
-             PersonalCenterError.authenticationRequired, SecondClassError.authenticationRequired, SecondClassError.loginForm,
+             PersonalCenterError.authenticationRequired, SecondClassError.authenticationRequired,
              WeLearnLoginError.sessionNotConfirmed, WUSTLoginClientError.notAuthenticated: return .business(.expired)
         case PasskeyRegistrationError.operationInProgress, WeLearnLoginError.busy, ZhihuishuLoginError.operationInProgress,
              AuthServerPasswordRecoveryError.operationInProgress, WUSTLoginClientError.operationInProgress: return .business(.busy)
@@ -70,7 +113,7 @@ extension WUSTOperation {
             return .business(.input)
         case SmartLaundryError.rejected, PersonalCenterError.rejected, AuthServerPasswordRecoveryError.rejected,
              PasskeyRegistrationError.requestRejected, PasskeyRegistrationError.rejected, WeLearnLoginError.rejected,
-             WeLearnTaskError.rejected, SecondClassError.rejected, CampusCardError.passwordCheckFailed: return .business(.denied)
+             WeLearnTaskError.rejected, SecondClassError.rejected: return .business(.denied)
         case PersonalCenterError.unavailable, ZhihuishuLoginError.schoolUnavailable, ZhihuishuCourseError.directoryUnavailable,
              ZhihuishuCourseError.directoriesFailed, CampusCardError.serviceDisabled, SecondClassError.casServiceNotRegistered,
              PasskeyRegistrationError.deviceNotFound, PasskeyRegistrationError.browserIdentityUnavailable: return .business(.unavailable)
@@ -78,7 +121,24 @@ extension WUSTOperation {
         case PasskeyRegistrationError.invalidChallenge, PasskeyRegistrationError.invalidRelyingParty,
              ZhihuishuCourseError.invalidList, HTTPError.invalidEncoding:
             return .format
-        default: return .unexpected
+        default: return additionalReason(error)
         }
+    }
+}
+
+extension WUSTOperation {
+    /// Convert only after the service has finished local recovery. Cancellation is control flow.
+    func outward(_ error: Error) -> any Error {
+        if let pending = error as? LaundryPaymentPreparationError {
+            return WUSTFailure(operation: self, reason: .business(.unconfirmed),
+                               diagnosticID: ParsingDiagnostics.trace?.id ?? UUID(), fieldPath: [],
+                               pendingPayment: pending.binding)
+        }
+        if case LocalPasskeyAuthenticator.Failure.cancelled = error { return CancellationError() }
+        if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+            return CancellationError()
+        }
+        if let failure = error as? WUSTFailure { return failure }
+        return failure(for: error, diagnosticID: ParsingDiagnostics.trace?.id ?? UUID())
     }
 }

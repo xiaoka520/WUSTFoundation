@@ -5,6 +5,11 @@ public struct ExamParser: Sendable {
     public init() {}
 
     public func parse(from html: String, query: ExamQuery) throws -> ExamSchedule {
+        do { return try parseCore(from: html, query: query) }
+        catch { throw WUSTOperation.exam.outward(error) }
+    }
+
+    func parseCore(from html: String, query: ExamQuery) throws -> ExamSchedule {
         guard !query.termID.isEmpty else { throw ParsingDiagnostics.failure(ExamError.invalidQuery, "empty term") }
         let document = try SwiftSoup.parse(html)
         let tables = try document.select("table[id=dataList]").array()

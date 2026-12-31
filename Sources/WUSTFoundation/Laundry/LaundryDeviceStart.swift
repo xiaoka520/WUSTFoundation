@@ -114,7 +114,8 @@ public struct LaundryPaymentMethod: RawRepresentable, Codable, Hashable, Sendabl
     }
     public static let walletApp = LaundryPaymentMethod(rawValue: 13)!
 }
-public struct LaundryPaymentBinding: Codable, Sendable {
+public struct LaundryPaymentBinding: Codable, Sendable, Equatable, CustomDebugStringConvertible {
+    public var debugDescription: String { "LaundryPaymentBinding(<redacted>)" }
     public let orderID: String
     public let method: LaundryPaymentMethod
 }

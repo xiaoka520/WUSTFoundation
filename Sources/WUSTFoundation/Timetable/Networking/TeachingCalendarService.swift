@@ -8,6 +8,15 @@ public struct TeachingCalendarService: Sendable {
         cookie: String,
         using session: URLSession
     ) async throws -> TeachingCalendar {
+        do { return try await fetchTeachingCalendarCore(on: date, cookie: cookie, using: session) }
+        catch { throw WUSTOperation.timetable.outward(error) }
+    }
+
+    func fetchTeachingCalendarCore(
+        on date: AcademicDate,
+        cookie: String,
+        using session: URLSession
+    ) async throws -> TeachingCalendar {
         guard !cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TimetableError.authenticationRequired
         }

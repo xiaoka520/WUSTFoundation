@@ -66,11 +66,16 @@ public final class PTAClient: Sendable {
         return PTASessionSnapshot(account: account, cookies: cookies.compactMap(PTASessionSnapshot.Cookie.init))
     }
     public static func restoreSession(_ snapshot: PTASessionSnapshot) async throws -> PTAClient? {
+        do { return try await restoreSessionCore(snapshot) }
+        catch { throw WUSTOperation.ptaLogin.outward(error) }
+    }
+
+    static func restoreSessionCore(_ snapshot: PTASessionSnapshot) async throws -> PTAClient? {
         let cookies = snapshot.cookies.compactMap(\.restored)
         guard !cookies.isEmpty else { return nil }
         let client = PTAClient(account: snapshot.account, cookies: cookies)
         do {
-            try await client.validateSession()
+            try await client.validateSessionCore()
             return client
         } catch PTAError.loginRequired { return nil }
     }
@@ -98,11 +103,17 @@ public final class PTAClient: Sendable {
     }
     public static func login(account: String, password: String, rememberMe: Bool = true,
                              automaticallyVerifyCaptcha: Bool = false) async throws -> PTAClient {
+        do { return try await loginCore(account: account, password: password, rememberMe: rememberMe, automaticallyVerifyCaptcha: automaticallyVerifyCaptcha) }
+        catch { throw WUSTOperation.ptaLogin.outward(error) }
+    }
+
+    static func loginCore(account: String, password: String, rememberMe: Bool = true,
+                             automaticallyVerifyCaptcha: Bool = false) async throws -> PTAClient {
         struct Reply: Decodable { let requireMfa: Bool? }
         let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
         var body = try Login(account: account, password: password, rememberMe: rememberMe)
         let client = PTAClient(account: account)
-        do { try await client.validateSession() }
+        do { try await client.validateSessionCore() }
         catch PTAError.loginRequired {}
         try Task.checkCancellation()
         let loginURL = URL(string: "https://passport.pintia.cn/api/users/sessions")!
@@ -124,10 +135,15 @@ public final class PTAClient: Sendable {
             #endif
         }
         guard reply.requireMfa != true else { throw PTAError.mfaRequired }
-        try await client.validateSession()
+        try await client.validateSessionCore()
         return client
     }
     public func validateSession() async throws {
+        do { return try await validateSessionCore() }
+        catch { throw WUSTOperation.ptaLogin.outward(error) }
+    }
+
+    func validateSessionCore() async throws {
         struct Current: Decodable {
             struct User: Decodable { let id: String }
             let user: User?
@@ -139,6 +155,11 @@ public final class PTAClient: Sendable {
         throw PTAError.loginRequired
     }
     public func fetchBoundStudents() async throws -> [PTAStudent] {
+        do { return try await fetchBoundStudentsCore() }
+        catch { throw WUSTOperation.ptaTasks.outward(error) }
+    }
+
+    func fetchBoundStudentsCore() async throws -> [PTAStudent] {
         struct Bindings: Decodable {
             struct Binding: Decodable {
                 struct Organization: Decodable { let name: String? }
@@ -155,6 +176,11 @@ public final class PTAClient: Sendable {
         }
     }
     public func fetchCourseTasks(includeClosed: Bool = false) async throws -> [PTATask] {
+        do { return try await fetchCourseTasksCore(includeClosed: includeClosed) }
+        catch { throw WUSTOperation.ptaTasks.outward(error) }
+    }
+
+    func fetchCourseTasksCore(includeClosed: Bool = false) async throws -> [PTATask] {
         var page = 0
         var total: Int?
         var seen = Set<String>()

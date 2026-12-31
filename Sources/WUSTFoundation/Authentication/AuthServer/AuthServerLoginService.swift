@@ -71,6 +71,14 @@ public struct AuthServerLoginService: Sendable {
                       service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
                       using session: URLSession, maxSliderAttempts: Int = 3,
                       diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws {
+        do { return try await loginCore(username: username, password: password, service: service, using: session, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func loginCore(username: String, password: String,
+                      service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
+                      using session: URLSession, maxSliderAttempts: Int = 3,
+                      diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws {
         guard (1...5).contains(maxSliderAttempts) else { throw SliderCaptchaError.invalidAttempts }
         guard !username.isEmpty, !password.isEmpty,
               service.scheme == "https", service.host != nil else { throw AuthServerLoginError.invalidInput }
@@ -109,7 +117,7 @@ public struct AuthServerLoginService: Sendable {
                                                html: nil, captcha: nil, createdAt: createdAt)
         }
         guard initial.url?.host == loginURL.host else { throw AuthServerLoginError.responseFailure(.unexpectedHost) }
-        if ParsingDiagnostics.trace != nil { try ParsingDiagnostics.validate(data, expecting: .html) }
+        try ParsingDiagnostics.validate(data, expecting: .html)
         let html = try Self.decodePage(data)
         _ = try Self.passwordForm(html: html, loginURL: loginURL)
         let captcha = prepareAutomaticCaptcha
@@ -167,7 +175,7 @@ public struct AuthServerLoginService: Sendable {
                                                html: nil)
         }
         guard initial.url?.host == loginURL.host else { throw AuthServerLoginError.responseFailure(.unexpectedHost) }
-        if ParsingDiagnostics.trace != nil { try ParsingDiagnostics.validate(data, expecting: .html) }
+        try ParsingDiagnostics.validate(data, expecting: .html)
         let html = try Self.decodePage(data)
         _ = try Self.passwordForm(html: html, loginURL: loginURL)
         return ManualAuthServerLoginPreparation(loginURL: loginURL, service: service, html: html)

@@ -88,14 +88,14 @@ struct WeLearnClientTests {
     }
     @Test func verificationSteps() async throws {
         let client = try WeLearnClient(account: "example@example.invalid", protocols: [WeLearnFixture.self])
-        await #expect(throws: WeLearnLoginError.invalidStep) { try await client.sendSMS() }
+        await #expect { try await client.sendSMS() } throws: { ($0 as? WUSTFailure)?.code == .staleStep }
         #expect(try await client.login(password: "sample") == .imageRequired)
         #expect(try await client.loadCaptcha() == Data([1, 2, 3]))
         #expect(try await client.login(password: "sample", imageCode: "Ab12") == .smsRequired)
         try await client.sendSMS()
         #expect(try await client.verifySMS(code: "123456") == .authenticated)
         try await client.clearSession()
-        await #expect(throws: WeLearnLoginError.invalidStep) { try await client.verifySMS(code: "123456") }
+        await #expect { try await client.verifySMS(code: "123456") } throws: { ($0 as? WUSTFailure)?.code == .staleStep }
     }
 }
 private final class WeLearnFixture: URLProtocol {

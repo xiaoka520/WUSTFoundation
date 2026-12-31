@@ -66,7 +66,7 @@ extension ParsingDiagnostics {
                 handler(.init(id: id, operation: operation,
                            elapsedMilliseconds: Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000),
                            status: status, expected: expected, actual: actual, declared: declared,
-                           retryCount: retry + retries, failure: failure, source: source))
+                           retryCount: retry + retries, failure: failure?.diagnosticCopy, source: source))
             }
         }
 

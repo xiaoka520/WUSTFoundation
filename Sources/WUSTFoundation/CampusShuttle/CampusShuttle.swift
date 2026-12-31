@@ -6,6 +6,11 @@ public enum CampusShuttle {
 
     /// Reads the timetable already displayed by the official portal in a browser.
     public static func parseRenderedSchedule(_ html: String) throws -> CampusShuttleSchedule {
+        do { return try parseRenderedScheduleCore(html) }
+        catch { throw WUSTOperation.shuttle.outward(error) }
+    }
+
+    static func parseRenderedScheduleCore(_ html: String) throws -> CampusShuttleSchedule {
         guard html.utf8.count <= 256_000 else { throw CampusShuttleError.invalidSchedule }
         return try CampusShuttleParser().parse(html)
     }

@@ -51,9 +51,9 @@ struct AuthServerLoginTests {
         configuration.protocolClasses = [AuthServerFailureProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        await #expect(throws: AuthServerLoginError.unexpectedStatusCode(503)) {
+        await #expect {
             try await AuthServerLoginService().login(username: "test", password: "test", using: session)
-        }
+        } throws: { ($0 as? WUSTFailure)?.reason == .http(503) }
     }
 
     @Test func redirectsStayWithinTheSelectedServiceAndNeverReplayCredentials() throws {

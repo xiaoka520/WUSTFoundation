@@ -179,9 +179,9 @@ struct PasskeyRegistrationTests {
         let server = RegistrationServer.shared
         server.reset { $0.configurationPaddingBytes = 8_000_001 }
         let flow = try registration(allowsRegistration: false)
-        await #expect(throws: PasskeyRegistrationError.responseTooLarge) {
+        await #expect {
             try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .tooLarge }
         #expect(server.requests("queryAllDevices").isEmpty)
         #expect(server.requests("deleteDevice").isEmpty)
         #expect(server.requests("startRegister").isEmpty)
@@ -214,7 +214,7 @@ struct PasskeyRegistrationTests {
         }
         let flow = try registration(allowsRegistration: false)
         do {
-            _ = try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
+            _ = try await flow.removeCore(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
             Issue.record("Expected query rejection")
         } catch PasskeyRegistrationError.requestRejected(let endpoint, let code, let reason) {
             #expect(endpoint == "/accountSecurity/queryAllDevices")
@@ -245,9 +245,9 @@ struct PasskeyRegistrationTests {
         let server = RegistrationServer.shared
         server.reset { $0.issuesFingerprintCookie = false }
         let flow = try registration(allowsRegistration: false)
-        await #expect(throws: PasskeyRegistrationError.browserIdentityUnavailable) {
+        await #expect {
             try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .unavailable }
         #expect(server.requests("queryAllDevices").isEmpty)
         #expect(server.requests("deleteDevice").isEmpty)
         #expect(server.requests("startRegister").isEmpty)
@@ -288,12 +288,12 @@ struct PasskeyRegistrationTests {
         let server = RegistrationServer.shared
         server.reset { $0.needsVerification = false }
         let flow = try registration(allowsRegistration: false)
-        await #expect(throws: PasskeyRegistrationError.invalidOperation) {
+        await #expect {
             try await flow.register(createCredential: { _ in
                 Issue.record("Removal must never invoke credential creation")
                 return try RegistrationServer.credential()
             })
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .input }
         #expect(server.requests("index.html").isEmpty)
         #expect(server.requests("startRegister").isEmpty)
         #expect(server.requests("finishRegister").isEmpty)
@@ -308,9 +308,9 @@ struct PasskeyRegistrationTests {
         let server = RegistrationServer.shared
         server.reset { $0.fullDevicePagesWithoutTarget = true; $0.listedDevice = "another-device" }
         let flow = try registration(allowsRegistration: false)
-        await #expect(throws: PasskeyRegistrationError.devicePageLimitExceeded) {
+        await #expect {
             try await flow.remove(binding: AuthServerPasskeyBinding(userID: "handle", deviceID: "saved-device"))
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .partial }
         #expect(server.requests("queryAllDevices").count == 20)
         #expect(server.requests("deleteDevice").isEmpty)
         #expect(server.requests("startRegister").isEmpty)
@@ -340,15 +340,15 @@ struct PasskeyRegistrationTests {
         guard case .verificationRequired(let challenge) = try await flow.remove(binding: binding) else {
             Issue.record("Expected verification"); return
         }
-        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/common/recheckUserInfo", code: "-1")) {
+        await #expect {
             try await flow.submitVerification(method: .email, code: "123456", challengeID: challenge.id)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .denied }
         #expect(server.requests("deleteDevice").isEmpty)
         server.reset { $0.needsVerification = false; $0.deleteCode = "-1" }
         let deletion = try registration(allowsRegistration: false)
-        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/accountSecurity/deleteDevice", code: "-1")) {
+        await #expect {
             try await deletion.remove(binding: binding)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .denied }
         #expect(server.requests("deleteDevice").count == 1)
         #expect(server.requests("finishRegister").isEmpty)
     }
@@ -359,9 +359,9 @@ struct PasskeyRegistrationTests {
         let record = RegistrationRecord()
         let flow = try registration(record: record)
         let binding = AuthServerPasskeyBinding(userID: "saved-user", deviceID: "saved-device")
-        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/accountSecurity/deleteDevice", code: "DENIED")) {
+        await #expect {
             try await flow.remove(binding: binding)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .denied }
         await record.deactivate()
         await #expect(throws: CancellationError.self) { try await flow.remove(binding: binding) }
         #expect(server.requests("deleteDevice").count == 1)
@@ -455,9 +455,9 @@ struct PasskeyRegistrationTests {
         server.reset { $0.needsVerification = false; $0.foreignRP = true }
         let record = RegistrationRecord()
         let foreign = try registration(record: record)
-        await #expect(throws: PasskeyRegistrationError.invalidRelyingParty) {
+        await #expect {
             try await foreign.register(createCredential: { _ in try await record.create() })
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .format }
         #expect(await record.created == 0)
         server.reset { $0.needsVerification = false }
         let invalid = try registration(record: record)
@@ -491,10 +491,10 @@ struct PasskeyRegistrationTests {
         let record = RegistrationRecord()
         let flow = try registration(record: record)
         for _ in 0..<2 {
-            await #expect(throws: PasskeyRegistrationError.completionUncertain) {
+            await #expect {
                 try await flow.register(createCredential: { _ in try await record.create() },
                     discardCredential: { _ in await record.discard() })
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .unconfirmed }
         }
         #expect(await record.created == 1)
         #expect(await record.discarded == 0)
@@ -506,18 +506,18 @@ struct PasskeyRegistrationTests {
         server.reset()
         let flow = try registration()
         guard case .verificationRequired(let challenge) = try await flow.register(createCredential: { _ in Data() }) else { return }
-        await #expect(throws: PasskeyRegistrationError.staleChallenge) {
+        await #expect {
             try await flow.sendVerificationCode(method: .phone, challengeID: UUID())
-        }
-        await #expect(throws: PasskeyRegistrationError.unsupportedMethod) {
+        } throws: { ($0 as? WUSTFailure)?.code == .staleStep }
+        await #expect {
             try await flow.submitVerification(method: .otp, code: "123456", challengeID: challenge.id)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .unavailableMethod }
         #expect(server.requests("getSign").isEmpty)
         server.reset { $0.expired = true }
         let expired = try registration()
-        await #expect(throws: PasskeyRegistrationError.authenticationRequired) {
+        await #expect {
             try await expired.register(createCredential: { _ in Issue.record("Expired session must not create a key"); return Data() })
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
     }
 
     @Test func passwordVerificationEncryptsPasswordAndReturnsCaptchaImage() async throws {
@@ -548,12 +548,12 @@ struct PasskeyRegistrationTests {
             .name: "JSESSIONID", .value: "synthetic-teaching", .secure: "TRUE"]))
         _ = try await client.adoptUndergraduateWebSession([cookie])
         let removal = try await client.makePasskeyRemoval(applicationName: "FiveEggs")
-        await #expect(throws: PasskeyRegistrationError.invalidOperation) {
+        await #expect {
             try await removal.register(createCredential: { _ in
                 Issue.record("The public removal factory must forbid registration")
                 return Data()
             })
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .input }
         #expect(server.requests("startRegister").isEmpty)
         #expect(server.requests("finishRegister").isEmpty)
         let flow = try await client.makePasskeyRegistration()
@@ -578,24 +578,24 @@ struct PasskeyRegistrationTests {
         server.reset { $0.needsVerification = false; $0.finishCode = "DEVICE_REJECTED" }
         let record = RegistrationRecord()
         let rejected = try registration(record: record)
-        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/accountSecurity/finishRegister", code: "DEVICE_REJECTED")) {
+        await #expect {
             try await rejected.register(createCredential: { _ in try await record.create() }, discardCredential: { _ in await record.discard() })
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .denied }
         #expect(await record.discarded == 1)
 
         server.reset { $0.needsVerification = false; $0.finishStatus = 401 }
         let expired = try registration(record: record)
-        await #expect(throws: PasskeyRegistrationError.authenticationRequired) {
+        await #expect {
             try await expired.register(createCredential: { _ in try await record.create() }, discardCredential: { _ in await record.discard() })
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         #expect(await record.discarded == 2)
 
         server.reset { $0.verifyCode = "BAD_CODE" }
         let flow = try registration()
         guard case .verificationRequired(let challenge) = try await flow.register(createCredential: { _ in Data() }) else { return }
-        await #expect(throws: PasskeyRegistrationError.requestRejected(endpoint: "/common/recheckUserInfo", code: "BAD_CODE")) {
+        await #expect {
             try await flow.submitVerification(method: .phone, code: "000000", challengeID: challenge.id)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .denied }
         #expect(await flow.pendingChallenge?.id == challenge.id)
         #expect(server.requests("startRegister").isEmpty)
     }

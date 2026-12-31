@@ -25,7 +25,7 @@ enum AuthServerPasswordResponse {
               url.scheme == "https", url.host == service.host, (url.port ?? 443) == 443,
               url.path == "/jsxsd" || url.path.hasPrefix("/jsxsd/") else { return false }
         try AuthServerNavigation.checkGateway(data: data, url: url)
-        do { _ = try await PersonalCenterService().fetchNickname(using: session) }
+        do { _ = try await PersonalCenterService().fetchNicknameCore(using: session) }
         catch PersonalCenterError.authenticationRequired { return false }
         return true
     }

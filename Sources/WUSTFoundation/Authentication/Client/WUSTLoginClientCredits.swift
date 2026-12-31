@@ -2,8 +2,13 @@ import Foundation
 
 extension WUSTLoginClient {
     public func fetchCreditProgress(includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) async throws -> CreditProgress {
-        try await withUndergraduateSession(authenticationFailure: Self.isCreditProgressAuthenticationFailure) { cookie, session in
-            try await CreditProgressService().fetchCreditProgress(cookie: cookie, using: session,
+        do { return try await fetchCreditProgressCore(includeAllGeneralElectives: includeAllGeneralElectives, includeAllCourseCategories: includeAllCourseCategories) }
+        catch { throw WUSTOperation.credits.outward(error) }
+    }
+
+    func fetchCreditProgressCore(includeAllGeneralElectives: Bool = false, includeAllCourseCategories: Bool = false) async throws -> CreditProgress {
+        try await withUndergraduateSessionCore(authenticationFailure: Self.isCreditProgressAuthenticationFailure) { cookie, session in
+            try await CreditProgressService().fetchCreditProgressCore(cookie: cookie, using: session,
                                                                   includeAllGeneralElectives: includeAllGeneralElectives, includeAllCourseCategories: includeAllCourseCategories)
         }
     }

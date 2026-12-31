@@ -137,6 +137,13 @@ extension WUSTLoginClient {
     public func prepareAuthServerLogin(
         diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
     ) async throws {
+        do { return try await prepareAuthServerLoginCore(diagnostics: diagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func prepareAuthServerLoginCore(
+        diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
+    ) async throws {
         try requireIdleOperation()
         try Task.checkCancellation()
         authentication.clearPendingManualLogin()
@@ -172,6 +179,11 @@ extension WUSTLoginClient {
 
     /// Creates a user-operated CAPTCHA session. Its view loads the form/challenge without a password.
     public func prepareManualAuthServerLogin() throws -> ManualSliderCaptchaSession {
+        do { return try prepareManualAuthServerLoginCore() }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func prepareManualAuthServerLoginCore() throws -> ManualSliderCaptchaSession {
         try requireIdleOperation()
         try Task.checkCancellation()
         authentication.clearPendingPasswordPreparation()
@@ -187,6 +199,11 @@ extension WUSTLoginClient {
 
     /// Continues the same session after ManualSliderCaptchaView reports server-confirmed success.
     public func loginWithManualAuthServer(password: String, verification: ManualSliderCaptchaSession) async throws -> WUSTLoginResult {
+        do { return try await loginWithManualAuthServerCore(password: password, verification: verification) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func loginWithManualAuthServerCore(password: String, verification: ManualSliderCaptchaSession) async throws -> WUSTLoginResult {
         try await withTaskCancellationHandler {
             try await run(kind: .login, cancelOnCallerCancellation: true) {
                 try await self.performManualAuthServerLogin(password: password, verification: verification)
@@ -222,11 +239,18 @@ extension WUSTLoginClient {
         return try await validateUndergraduateWebSession(completion.cookies)
     }
 
-    /// Password login. Throws `AuthServerLoginError.reAuthRequired(challenge)` when the server
+    /// Password login. Throws a `WUSTFailure` with code `.codeRequired` when the server
     /// demands secondary verification; the client keeps that session so the App can call
     /// `sendReAuthSMSCode()` / `submitReAuthCode(_:)` on the same client. This is a distinct,
     /// expected step, not a password error.
     public func loginWithAuthServer(password: String, maxSliderAttempts: Int = 3,
+                                    destination: SchoolLoginDestination = .teaching,
+                                    diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> WUSTLoginResult {
+        do { return try await loginWithAuthServerCore(password: password, maxSliderAttempts: maxSliderAttempts, destination: destination, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func loginWithAuthServerCore(password: String, maxSliderAttempts: Int = 3,
                                     destination: SchoolLoginDestination = .teaching,
                                     diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> WUSTLoginResult {
         try await run(kind: .credential) {
@@ -238,6 +262,15 @@ extension WUSTLoginClient {
     /// The authenticator owns the private key and obtains user verification; WF only exchanges
     /// the one-time assertion. Apple's associated-domain requirements still apply to the caller.
     public func loginWithPasskey(
+        binding: AuthServerPasskeyBinding, applicationName: String? = nil,
+        destination: SchoolLoginDestination = .teaching,
+        authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
+    ) async throws -> WUSTLoginResult {
+        do { return try await loginWithPasskeyCore(binding: binding, applicationName: applicationName, destination: destination, authenticate: authenticate) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func loginWithPasskeyCore(
         binding: AuthServerPasskeyBinding, applicationName: String? = nil,
         destination: SchoolLoginDestination = .teaching,
         authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
@@ -383,6 +416,11 @@ extension WUSTLoginClient {
     /// Requests one SMS for the pending challenge. Switches the server-side method to SMS first
     /// if the page opened on another method. A cooldown is reported, not treated as success.
     public func sendReAuthSMSCode() async throws -> AuthServerReAuthSMSSending {
+        do { return try await sendReAuthSMSCodeCore() }
+        catch { throw WUSTOperation.sendCode.outward(error) }
+    }
+
+    func sendReAuthSMSCodeCore() async throws -> AuthServerReAuthSMSSending {
         try await sendReAuthCode(method: .sms)
     }
 
@@ -390,6 +428,11 @@ extension WUSTLoginClient {
     /// switches the server-side method to it first when needed. Secondary verification only;
     /// the code still arrives in the WeCom app and is entered with `submitReAuthCode`.
     public func sendReAuthWeComCode() async throws -> AuthServerReAuthSMSSending {
+        do { return try await sendReAuthWeComCodeCore() }
+        catch { throw WUSTOperation.sendCode.outward(error) }
+    }
+
+    func sendReAuthWeComCodeCore() async throws -> AuthServerReAuthSMSSending {
         try await sendReAuthCode(method: .weCom)
     }
 
@@ -430,6 +473,11 @@ extension WUSTLoginClient {
     /// the challenge stays pending for a retry; success continues the original login (CAS
     /// follow-up, business session, account check) and returns `.authenticated`.
     public func submitReAuthCode(_ code: String, trustDevice: Bool = false) async throws -> WUSTLoginResult {
+        do { return try await submitReAuthCodeCore(code, trustDevice: trustDevice) }
+        catch { throw WUSTOperation.submitCode.outward(error) }
+    }
+
+    func submitReAuthCodeCore(_ code: String, trustDevice: Bool = false) async throws -> WUSTLoginResult {
         try await run(kind: .login, cancelOnCallerCancellation: true) { try await self.performSubmitReAuth(code: code, trustDevice: trustDevice) }
     }
 
@@ -439,7 +487,7 @@ extension WUSTLoginClient {
         let expectedVersion = version
         let outcome: AuthServerReAuthOutcome
         do {
-            outcome = try await AuthServerReAuthService().submit(code, for: pending.challenge, using: pending.session, trustDevice: trustDevice, sessionDiagnostics: sessionDiagnostics)
+            outcome = try await AuthServerReAuthService().submitCore(code, for: pending.challenge, using: pending.session, trustDevice: trustDevice, sessionDiagnostics: sessionDiagnostics)
         } catch AuthServerReAuthError.rejected(.invalidCode) {
             try checkActive(expectedVersion)
             // Wrong code: same challenge stays pending so the App can retry.
@@ -477,6 +525,14 @@ extension WUSTLoginClient {
         to account: String, maxSliderAttempts: Int = 3,
         diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
     ) async throws -> Int? {
+        do { return try await sendLoginSMSCodeCore(to: account, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.sendCode.outward(error) }
+    }
+
+    func sendLoginSMSCodeCore(
+        to account: String, maxSliderAttempts: Int = 3,
+        diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
+    ) async throws -> Int? {
         _ = try await run(kind: .login) {
             try await self.performSendLoginSMS(account: account, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics)
         }
@@ -484,6 +540,11 @@ extension WUSTLoginClient {
     }
 
     public func loginWithSMSCode(_ code: String) async throws -> WUSTLoginResult {
+        do { return try await loginWithSMSCodeCore(code) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func loginWithSMSCodeCore(_ code: String) async throws -> WUSTLoginResult {
         try await run(kind: .login) {
             try await self.performSMSLogin(code: code)
         }

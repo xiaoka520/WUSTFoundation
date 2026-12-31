@@ -40,6 +40,11 @@ public struct CampusCardPickupRecord: Decodable, Sendable, Equatable {
 extension CampusCardClient {
     /// Uses only the current session's student or staff ID. Does not report a card lost.
     public func lostCardNotices() async throws -> [CampusCardRecoveryNotice] {
+        do { return try await lostCardNoticesCore() }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func lostCardNoticesCore() async throws -> [CampusCardRecoveryNotice] {
         struct Profile: Decodable {
             struct User: Decodable { let idSerial: CampusCardScalar }
             let user: User
@@ -53,6 +58,13 @@ extension CampusCardClient {
 
     /// Publishes pickup contact details to the card owner. Submit once after confirmation.
     public func registerFoundCard(
+        ownerName: String, ownerID: String, address: String, phone: String
+    ) async throws {
+        do { return try await registerFoundCardCore(ownerName: ownerName, ownerID: ownerID, address: address, phone: phone) }
+        catch { throw WUSTOperation.cardChange.outward(error) }
+    }
+
+    func registerFoundCardCore(
         ownerName: String, ownerID: String, address: String, phone: String
     ) async throws {
         func field(_ value: String, maxLength: Int) throws -> String {

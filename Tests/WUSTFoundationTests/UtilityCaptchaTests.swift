@@ -12,9 +12,9 @@ struct UtilityCaptchaTests {
             #expect(processed.width == 480 && processed.height == 160)
             #expect(try await recognizer.recognize(imageData: data) == code)
         }
-        await #expect(throws: UtilityCaptchaRecognitionError.self) {
+        await #expect {
             try await recognizer.recognize(imageData: Data())
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .invalidImage }
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await recognizer.recognize(imageData: Data())

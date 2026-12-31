@@ -52,6 +52,14 @@ public actor AuthServerPasskeyRegistration {
         createCredential: @escaping @Sendable (Data) async throws -> Data,
         discardCredential: @escaping @Sendable (Data) async -> Void = { _ in }
     ) async throws -> PasskeyRegistrationOutcome {
+        do { return try await registerCore(createCredential: createCredential, discardCredential: discardCredential) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func registerCore(
+        createCredential: @escaping @Sendable (Data) async throws -> Data,
+        discardCredential: @escaping @Sendable (Data) async -> Void = { _ in }
+    ) async throws -> PasskeyRegistrationOutcome {
         try await perform {
             try await self.performRegistration(createCredential: createCredential, discardCredential: discardCredential)
         }
@@ -61,15 +69,27 @@ public actor AuthServerPasskeyRegistration {
     /// Keeps system user verification as the authenticator's default, and removes a local
     /// candidate only when it is certain the school has not accepted it.
     public func register(using authenticator: LocalPasskeyAuthenticator) async throws -> PasskeyRegistrationOutcome {
+        do { return try await registerCore(using: authenticator) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func registerCore(using authenticator: LocalPasskeyAuthenticator) async throws -> PasskeyRegistrationOutcome {
         try await register(createCredential: { options in
             try await authenticator.create(optionsJSON: options)
         }, discardCredential: { id in
-            try? await authenticator.removeCredential(id: id)
+            do { try await authenticator.removeCredential(id: id) } catch { ParsingDiagnostics.recordFallback(WUSTFailureReason.saveFailed) }
         })
     }
     #endif
 
     public func sendVerificationCode(
+        method: PasskeyRegistrationVerificationMethod, challengeID: UUID
+    ) async throws -> PasskeyRegistrationCodeReceipt {
+        do { return try await sendVerificationCodeCore(method: method, challengeID: challengeID) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func sendVerificationCodeCore(
         method: PasskeyRegistrationVerificationMethod, challengeID: UUID
     ) async throws -> PasskeyRegistrationCodeReceipt {
         try await perform { try await self.performSendCode(method: method, challengeID: challengeID) }
@@ -78,6 +98,13 @@ public actor AuthServerPasskeyRegistration {
     /// Completes this object's personal-center challenge. Call register() again afterward;
     /// it fetches a fresh registration challenge and completes the remaining steps.
     public func submitVerification(
+        method: PasskeyRegistrationVerificationMethod, code: String, password: String? = nil, challengeID: UUID
+    ) async throws {
+        do { return try await submitVerificationCore(method: method, code: code, password: password, challengeID: challengeID) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func submitVerificationCore(
         method: PasskeyRegistrationVerificationMethod, code: String, password: String? = nil, challengeID: UUID
     ) async throws {
         try await perform {
@@ -89,6 +116,11 @@ public actor AuthServerPasskeyRegistration {
 
     /// Password verification requires the school's image CAPTCHA. No CAPTCHA is solved here.
     public func fetchPasswordCaptcha(challengeID: UUID) async throws -> Data {
+        do { return try await fetchPasswordCaptchaCore(challengeID: challengeID) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func fetchPasswordCaptchaCore(challengeID: UUID) async throws -> Data {
         try await perform {
             try await self.requireChallenge(challengeID, method: .password)
             return try await self.load(path: "/captcha/checkCode", method: "GET", image: true)
@@ -192,6 +224,11 @@ public actor AuthServerPasskeyRegistration {
     /// Read-only check of a saved binding. Does not recheck identity, send a code, enroll,
     /// or delete a device. Useful for confirming the personal-center session before removal.
     public func isRegistered(binding: AuthServerPasskeyBinding) async throws -> Bool {
+        do { return try await isRegisteredCore(binding: binding) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func isRegisteredCore(binding: AuthServerPasskeyBinding) async throws -> Bool {
         try await perform { try await self.inspectBinding(binding) }
     }
 
@@ -207,6 +244,11 @@ public actor AuthServerPasskeyRegistration {
     /// Deletes exactly the saved school binding. No UA-based matching or bulk deletion.
     /// Keep local keys until this returns removed; an interrupted response is not success.
     public func remove(binding: AuthServerPasskeyBinding) async throws -> PasskeyRemovalOutcome {
+        do { return try await removeCore(binding: binding) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func removeCore(binding: AuthServerPasskeyBinding) async throws -> PasskeyRemovalOutcome {
         try await perform { try await self.performRemoval(binding: binding) }
     }
 

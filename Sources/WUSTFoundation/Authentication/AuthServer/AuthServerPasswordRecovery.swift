@@ -67,6 +67,11 @@ public actor AuthServerPasswordRecovery {
 
     /// The account step and the SMS step each require their own image.
     public func loadCaptcha() async throws -> Captcha {
+        do { return try await loadCaptchaCore() }
+        catch { throw WUSTOperation.recoverPassword.outward(error) }
+    }
+
+    func loadCaptchaCore() async throws -> Captcha {
         guard step == .account || (step == .verification && methods.contains(.sms)) else {
             throw AuthServerPasswordRecoveryError.invalidStep
         }
@@ -85,6 +90,13 @@ public actor AuthServerPasswordRecovery {
     }
 
     public func identifyAccount(
+        _ account: String, captcha: Captcha, answer: String
+    ) async throws -> [AuthServerPasswordRecoveryMethod] {
+        do { return try await identifyAccountCore(account, captcha: captcha, answer: answer) }
+        catch { throw WUSTOperation.recoverPassword.outward(error) }
+    }
+
+    func identifyAccountCore(
         _ account: String, captcha: Captcha, answer: String
     ) async throws -> [AuthServerPasswordRecoveryMethod] {
         guard step == .account else { throw AuthServerPasswordRecoveryError.invalidStep }
@@ -122,6 +134,14 @@ public actor AuthServerPasswordRecovery {
     public func sendSMS(
         to phoneNumber: String, countryCode: String = "+86", captcha: Captcha, answer: String
     ) async throws -> Int {
+        do { return try await sendSMSCore(to: phoneNumber, countryCode: countryCode, captcha: captcha, answer: answer) }
+        catch { throw WUSTOperation.recoverPassword.outward(error) }
+    }
+
+    @discardableResult
+    func sendSMSCore(
+        to phoneNumber: String, countryCode: String = "+86", captcha: Captcha, answer: String
+    ) async throws -> Int {
         let country = countryCode.first == "+" ? String(countryCode.dropFirst()) : countryCode
         guard Self.isASCIIDigits(country, max: 3), Self.isASCIIDigits(phoneNumber, max: 15) else {
             throw AuthServerPasswordRecoveryError.invalidInput
@@ -132,6 +152,12 @@ public actor AuthServerPasswordRecovery {
     /// The recipient can open the school's link in a browser or pass it to a new recovery transaction.
     @discardableResult
     public func sendEmail(to address: String) async throws -> Int {
+        do { return try await sendEmailCore(to: address) }
+        catch { throw WUSTOperation.recoverPassword.outward(error) }
+    }
+
+    @discardableResult
+    func sendEmailCore(to address: String) async throws -> Int {
         let parts = address.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }), address.utf8.count <= 245,
               address.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else {
@@ -143,6 +169,11 @@ public actor AuthServerPasswordRecovery {
     /// Verifies the link from the school email and returns the account confirmed by the school.
     /// Call on a new transaction, which lets the link be opened after restarting the app.
     public func verifyEmailLink(_ link: URL) async throws -> String {
+        do { return try await verifyEmailLinkCore(link) }
+        catch { throw WUSTOperation.recoverPassword.outward(error) }
+    }
+
+    func verifyEmailLinkCore(_ link: URL) async throws -> String {
         guard step == .account else { throw AuthServerPasswordRecoveryError.invalidStep }
         let parameters = try Self.emailLinkParameters(link)
         try beginOperation()
@@ -166,10 +197,21 @@ public actor AuthServerPasswordRecovery {
 
     @discardableResult
     public func sendEnterpriseWeChatCode() async throws -> Int {
+        do { return try await sendEnterpriseWeChatCodeCore() }
+        catch { throw WUSTOperation.recoverPassword.outward(error) }
+    }
+
+    @discardableResult
+    func sendEnterpriseWeChatCodeCore() async throws -> Int {
         try await sendCode(.enterpriseWeChat)
     }
 
     public func verifyCode(_ code: String, via method: AuthServerPasswordRecoveryMethod) async throws {
+        do { return try await verifyCodeCore(code, via: method) }
+        catch { throw WUSTOperation.recoverPassword.outward(error) }
+    }
+
+    func verifyCodeCore(_ code: String, via method: AuthServerPasswordRecoveryMethod) async throws {
         guard step == .verification, method != .email, method == pendingMethod else {
             throw AuthServerPasswordRecoveryError.invalidStep
         }
@@ -190,6 +232,11 @@ public actor AuthServerPasswordRecovery {
 
     /// Current school-supplied password requirements, after code verification.
     public func passwordRequirements() async throws -> [String] {
+        do { return try await passwordRequirementsCore() }
+        catch { throw WUSTOperation.recoverPassword.outward(error) }
+    }
+
+    func passwordRequirementsCore() async throws -> [String] {
         guard step == .password else { throw AuthServerPasswordRecoveryError.invalidStep }
         try beginOperation()
         defer { busy = false }
@@ -200,6 +247,11 @@ public actor AuthServerPasswordRecovery {
     }
 
     public func resetPassword(to password: String, confirmation: String) async throws {
+        do { return try await resetPasswordCore(to: password, confirmation: confirmation) }
+        catch { throw WUSTOperation.recoverPassword.outward(error) }
+    }
+
+    func resetPasswordCore(to password: String, confirmation: String) async throws {
         guard step == .password else { throw AuthServerPasswordRecoveryError.invalidStep }
         guard !password.isEmpty, password == confirmation, password.utf16.count <= 32,
               password.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else {
@@ -408,7 +460,10 @@ private extension AuthServerPasswordRecovery {
         }
 
         func requiredFields() throws -> [String: Any] {
-            guard !fields.isEmpty else { throw WUSTOperation.recoverPassword.issue(.missing, "datas") }
+            guard !fields.isEmpty else {
+                if payload is String { throw WUSTOperation.recoverPassword.issue(.format, "datas") }
+                throw WUSTOperation.recoverPassword.badField(payload, "datas", expected: [String: Any].self)
+            }
             return fields
         }
 

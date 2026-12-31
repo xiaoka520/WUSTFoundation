@@ -23,6 +23,11 @@ public actor EducgLogin {
         captchaImage = image
     }
     public static func prepare(account: String) async throws -> EducgLogin {
+        do { return try await prepareCore(account: account) }
+        catch { throw WUSTOperation.educgLogin.outward(error) }
+    }
+
+    static func prepareCore(account: String) async throws -> EducgLogin {
         let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !account.isEmpty else { throw EducgLoginError.incomplete }
         let client = EducgClient(cookies: [], account: account)
@@ -42,6 +47,11 @@ public actor EducgLogin {
         return EducgLogin(client: client, form: form, image: image)
     }
     public func login(password: String, captchaCode: String) async throws -> EducgClient {
+        do { return try await loginCore(password: password, captchaCode: captchaCode) }
+        catch { throw WUSTOperation.educgLogin.outward(error) }
+    }
+
+    func loginCore(password: String, captchaCode: String) async throws -> EducgClient {
         let code = captchaCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !password.isEmpty, !requiresCaptcha || !code.isEmpty else { throw EducgLoginError.incomplete }
         guard let form, let account = client.account else { throw EducgLoginError.expired }

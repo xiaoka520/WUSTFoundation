@@ -4,6 +4,11 @@ public struct GradeService: Sendable {
     public init() {}
 
     public func fetchQueryOptions(cookie: String, studentID: String? = nil, using session: URLSession) async throws -> GradeQueryOptions {
+        do { return try await fetchQueryOptionsCore(cookie: cookie, studentID: studentID, using: session) }
+        catch { throw WUSTOperation.grade.outward(error) }
+    }
+
+    func fetchQueryOptionsCore(cookie: String, studentID: String? = nil, using session: URLSession) async throws -> GradeQueryOptions {
         let options = try await fetchForm(cookie: cookie, using: session).options
         let filter = AdmissionTermFilter(studentID: studentID)
         let terms = options.terms.filter { filter.includes($0.id) }
@@ -11,6 +16,15 @@ public struct GradeService: Sendable {
     }
 
     public func fetchGrades(
+        query: GradeQuery = GradeQuery(),
+        cookie: String,
+        using session: URLSession
+    ) async throws -> GradeReport {
+        do { return try await fetchGradesCore(query: query, cookie: cookie, using: session) }
+        catch { throw WUSTOperation.grade.outward(error) }
+    }
+
+    func fetchGradesCore(
         query: GradeQuery = GradeQuery(),
         cookie: String,
         using session: URLSession

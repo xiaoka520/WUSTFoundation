@@ -15,9 +15,9 @@ import Testing
     #expect(throws: AuthServerReAuthService.OTPBindingError.sendFailed("206302")) {
         try AuthServerReAuthService.parseOTPBindingSendResponse(Data(#"{"data":"https://auth.wust.edu.cn/authserver/login","errCode":"206302","success":false}"#.utf8))
     }
-    #expect(throws: AuthServerReAuthService.OTPBindingError.malformedResponse(httpStatus: 200)) {
+    #expect {
         try AuthServerReAuthService.parseOTPBindingSendResponse(Data(#"{"errCode":true}"#.utf8))
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .type }
 }
 
 /// Compact synthetic chain for password → reAuth → SMS → CAS follow-up. Nothing contacts the
@@ -193,7 +193,9 @@ private func reAuthClient() throws -> WUSTLoginClient {
 private func reachChallenge(_ client: WUSTLoginClient) async throws -> AuthServerReAuthChallenge {
     do {
         _ = try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
-    } catch AuthServerLoginError.reAuthRequired(let challenge) { return challenge }
+    } catch let failure as WUSTFailure where failure.code == .codeRequired {
+        return try #require(await client.pendingReAuthChallenge)
+    }
     throw URLError(.badServerResponse)
 }
 
@@ -241,7 +243,7 @@ struct AuthServerReAuthTests {
         do {
             _ = try await client.submitReAuthCode("123456")
             Issue.record("Synthetic fixture cannot store teaching cookies; expected the cookie check")
-        } catch UndergraduateAuthServiceError.teachingCookieNotReceived {}
+        } catch let failure as WUSTFailure { #expect(failure.code == .incomplete) }
         let after = ReAuthServer.shared.requests()
         #expect(after.contains("POST /authserver/reAuthCheck/reAuthSubmit.do"))
         let submitIndex = after.firstIndex(of: "POST /authserver/reAuthCheck/reAuthSubmit.do")!
@@ -258,7 +260,7 @@ struct AuthServerReAuthTests {
             _ = try await reachChallenge(client)
             ReAuthServer.shared.setSubmitCode("reAuth_failed")
             do { _ = try await client.submitReAuthCode("123456", trustDevice: trust) }
-            catch AuthServerReAuthError.rejected(.invalidCode) {}
+            catch let failure as WUSTFailure { #expect(failure.code == .wrongCode) }
             #expect(ReAuthServer.shared.body("/authserver/reAuthCheck/reAuthSubmit.do")?["skipTmpReAuth"] == (trust ? "true" : "false"))
         }
     }
@@ -291,9 +293,9 @@ struct AuthServerReAuthTests {
         configuration.protocolClasses = [ReAuthProtocol.self]
         let client = try WUSTLoginClient(username: "100000000000", sessionConfiguration: configuration,
                                          allowsIPv6: true, otpSecretStore: LockedStore())
-        await #expect(throws: OTPSecretStoreError.keychain(-25308)) {
+        await #expect {
             _ = try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .storageUnavailable }
         #expect(await client.automaticReAuthFailure?.stage == .secretRead)
         #expect(await client.automaticReAuthFailure?.errorCode == -25308)
         #expect(await client.pendingReAuthChallenge != nil)
@@ -330,7 +332,7 @@ struct AuthServerReAuthTests {
         do {
             _ = try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
             Issue.record("Synthetic fixture cannot store teaching cookies; expected the cookie check")
-        } catch UndergraduateAuthServiceError.teachingCookieNotReceived {}
+        } catch let failure as WUSTFailure { #expect(failure.code == .incomplete) }
         // An accepted third code continued the original login (CAS follow-up) without a new password post.
         let paths = ReAuthServer.shared.requests()
         #expect(paths.filter { $0 == "POST /authserver/login" }.count == 1)
@@ -353,9 +355,9 @@ struct AuthServerReAuthTests {
         let client = try WUSTLoginClient(username: "100000000000", sessionConfiguration: configuration, allowsIPv6: true,
                                          otpSecretStore: store, automaticOTPSleep: { _ in })
         ReAuthServer.shared.rejectFirstSubmits(10)
-        await #expect(throws: WUSTLoginClient.OTPVerificationError.rejectedByServer) {
+        await #expect {
             _ = try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .wrongCode }
         #expect(ReAuthServer.shared.submittedOTPCodes().count == 3)
         #expect(await client.automaticReAuthFailure?.stage == .rejected)
         // The challenge is still pending so the App can show SMS / WeCom or a typed code.
@@ -369,17 +371,17 @@ struct AuthServerReAuthTests {
         _ = try await reachChallenge(client)
         _ = try await client.sendReAuthSMSCode()
         // reAuth_failed: same challenge stays pending so the App can retry.
-        await #expect(throws: AuthServerReAuthError.rejected(.invalidCode)) {
+        await #expect {
             _ = try await client.submitReAuthCode("000000")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .wrongCode }
         #expect(await client.pendingReAuthChallenge != nil)
         #expect(ReAuthServer.shared.requests().filter { $0 == "GET /authserver/login" }.count == 1)
         // Cancellation discards the session; a later submit cannot resume, let alone authenticate.
         await client.cancelReAuthLogin()
         #expect(await client.pendingReAuthChallenge == nil)
-        await #expect(throws: WUSTLoginClientError.verificationNotPending) {
+        await #expect {
             _ = try await client.submitReAuthCode("123456")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .challengeExpired }
         #expect(!isAuthenticated(try await client.ensureSession()))
         // Logout clears it the same way.
         _ = try await reachChallenge(client)
@@ -436,9 +438,9 @@ struct AuthServerReAuthTests {
         configuration.protocolClasses = [ReAuthProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        await #expect(throws: AuthServerReAuthError.challengeExpired) {
+        await #expect {
             try await AuthServerReAuthService().submit("123456", for: challenge, using: session)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .challengeExpired }
         #expect(ReAuthServer.shared.requests().filter { $0 == "POST /authserver/reAuthCheck/reAuthSubmit.do" }.count == 1)
     }
 
@@ -488,9 +490,9 @@ struct AuthServerReAuthTests {
         ReAuthServer.shared.setSubmitCode("reAuth_unauthorized")
         _ = try await reachChallenge(client)
         _ = try await client.sendReAuthSMSCode()
-        await #expect(throws: AuthServerReAuthError.rejected(.unauthorized)) {
+        await #expect {
             _ = try await client.submitReAuthCode("123456")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .challengeExpired }
         #expect(await client.pendingReAuthChallenge == nil)
         #expect(ReAuthServer.shared.requests().filter { $0 == "GET /authserver/login" }.count == 1)
         // Empty / malformed answers are never acceptance.

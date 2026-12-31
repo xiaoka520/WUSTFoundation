@@ -16,6 +16,15 @@ extension SchoolLoginDestination {
     /// Only these failures may request site recovery. A site rejection alone
     /// does not authorize submitting credentials to CAS.
     func requiresRenewal(_ error: Error) -> Bool {
+        if let failure = error as? WUSTFailure {
+            // Never infer CAS expiry from a status, a generic login page or another service.
+            switch (self, failure.service, failure.code) {
+            case (.library, .library, .siteLogin), (.chaoxing, .chaoxing, .siteLogin),
+                 (.campusNotices, .notices, .expired), (.campusShuttle, .campusShuttle, .expired),
+                 (.secondClass, .secondClass, .siteLogin), (.personalCenter, .personalCenter, .expired): return true
+            default: return false
+            }
+        }
         switch self {
         case .teaching: return false
         case .library:
@@ -52,6 +61,11 @@ extension WUSTLoginClient {
     /// The business endpoint must still validate these cookies. Importing them cannot
     /// sign the client in to school, grant access to teaching or replace a live jar.
     public func restoreServiceCookies(_ cookies: [HTTPCookie], for site: SchoolLoginDestination) throws -> Bool {
+        do { return try restoreServiceCookiesCore(cookies, for: site) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func restoreServiceCookiesCore(_ cookies: [HTTPCookie], for site: SchoolLoginDestination) throws -> Bool {
         try checkActive(version)
         guard let jar = sessions.session.configuration.httpCookieStorage else {
             throw UndergraduateAuthServiceError.cookieStorageUnavailable
@@ -116,6 +130,11 @@ public final class SchoolSiteSessions {
     public func client(for site: SchoolLoginDestination) -> WUSTLoginClient? { clients[site]?.client }
 
     public func install(_ client: WUSTLoginClient, for site: SchoolLoginDestination) throws {
+        do { return try installCore(client, for: site) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func installCore(_ client: WUSTLoginClient, for site: SchoolLoginDestination) throws {
         guard !closed, site != .teaching else { throw CancellationError() }
         guard client.belongs(to: username) else { throw WUSTLoginClientError.studentIDMismatch }
         clients[site] = (client, UUID())
@@ -143,6 +162,15 @@ public final class SchoolSiteSessions {
         authenticate: @escaping @MainActor @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient,
         perform query: @Sendable (WUSTLoginClient) async throws -> Value
     ) async throws -> Value {
+        do { return try await readCore(site, using: fallback, authenticate: authenticate, perform: query) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func readCore<Value: Sendable>(
+        _ site: SchoolLoginDestination, using fallback: WUSTLoginClient,
+        authenticate: @escaping @MainActor @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient,
+        perform query: @Sendable (WUSTLoginClient) async throws -> Value
+    ) async throws -> Value {
         guard !closed, site != .teaching else { throw CancellationError() }
         guard fallback.belongs(to: username) else { throw WUSTLoginClientError.studentIDMismatch }
         let installed = clients[site]
@@ -157,6 +185,14 @@ public final class SchoolSiteSessions {
     }
 
     public func renew(
+        _ site: SchoolLoginDestination, replacing rejected: WUSTLoginClient,
+        authenticate: @escaping @MainActor @Sendable () async throws -> WUSTLoginClient
+    ) async throws -> WUSTLoginClient {
+        do { return try await renewCore(site, replacing: rejected, authenticate: authenticate) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func renewCore(
         _ site: SchoolLoginDestination, replacing rejected: WUSTLoginClient,
         authenticate: @escaping @MainActor @Sendable () async throws -> WUSTLoginClient
     ) async throws -> WUSTLoginClient {

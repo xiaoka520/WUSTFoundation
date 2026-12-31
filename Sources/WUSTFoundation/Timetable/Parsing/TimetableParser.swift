@@ -71,6 +71,16 @@ public struct TimetableParser {
         maxWeek: Int,
         maxSection: Int
     ) throws -> Timetable {
+        do { return try parseCore(from: html, term: term, maxWeek: maxWeek, maxSection: maxSection) }
+        catch { throw WUSTOperation.timetable.outward(error) }
+    }
+
+    func parseCore(
+        from html: String,
+        term: AcademicTerm,
+        maxWeek: Int,
+        maxSection: Int
+    ) throws -> Timetable {
         guard maxWeek > 0 && maxSection > 0 else {
             throw TimetableError.invalidNumberList
         }
@@ -178,6 +188,13 @@ public struct TimetableParser {
     }
 
     public func parseAcademicTerms(
+        from html: String
+    ) throws -> AcademicTermList {
+        do { return try parseAcademicTermsCore(from: html) }
+        catch { throw WUSTOperation.timetable.outward(error) }
+    }
+
+    func parseAcademicTermsCore(
         from html: String
     ) throws -> AcademicTermList {
         let document = try SwiftSoup.parse(html)

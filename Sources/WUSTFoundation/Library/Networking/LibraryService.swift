@@ -10,10 +10,17 @@ public struct LibraryService: Sendable {
     public func fetchDashboard(
         using session: URLSession
     ) async throws -> LibraryDashboard {
+        do { return try await fetchDashboardCore(using: session) }
+        catch { throw WUSTOperation.libraryPage.outward(error) }
+    }
+
+    func fetchDashboardCore(
+        using session: URLSession
+    ) async throws -> LibraryDashboard {
         try await withLibraryCookie(using: session) { cookie in
-            let statistics = try await fetchStatistics(cookie: cookie, using: session)
-            let currentLoans = try await fetchCurrentLoans(cookie: cookie, using: session)
-            let overdueSoon = try await fetchOverdueSoon(cookie: cookie, using: session)
+            let statistics = try await fetchStatisticsCore(cookie: cookie, using: session)
+            let currentLoans = try await fetchCurrentLoansCore(cookie: cookie, using: session)
+            let overdueSoon = try await fetchOverdueSoonCore(cookie: cookie, using: session)
             return LibraryDashboard(
                 statistics: statistics,
                 currentLoans: currentLoans,
@@ -23,6 +30,11 @@ public struct LibraryService: Sendable {
     }
 
     public func fetchStatistics(cookie: String, using session: URLSession) async throws -> LibraryStatistics {
+        do { return try await fetchStatisticsCore(cookie: cookie, using: session) }
+        catch { throw WUSTOperation.libraryPage.outward(error) }
+    }
+
+    func fetchStatisticsCore(cookie: String, using session: URLSession) async throws -> LibraryStatistics {
         let request = try LibraryRequestFactory().makeStatisticsRequest(cookie: cookie)
         let payload = try await fetchPayload(request, using: session)
         let fields = try record(from: payload)
@@ -31,6 +43,16 @@ public struct LibraryService: Sendable {
     }
 
     public func fetchCurrentLoans(
+        cookie: String,
+        page: Int = 1,
+        pageSize: Int? = nil,
+        using session: URLSession
+    ) async throws -> LibraryPage<LibraryLoan> {
+        do { return try await fetchCurrentLoansCore(cookie: cookie, page: page, pageSize: pageSize, using: session) }
+        catch { throw WUSTOperation.libraryPage.outward(error) }
+    }
+
+    func fetchCurrentLoansCore(
         cookie: String,
         page: Int = 1,
         pageSize: Int? = nil,
@@ -49,6 +71,16 @@ public struct LibraryService: Sendable {
         pageSize: Int? = nil,
         using session: URLSession
     ) async throws -> LibraryPage<LibraryLoan> {
+        do { return try await fetchOverdueSoonCore(cookie: cookie, page: page, pageSize: pageSize, using: session) }
+        catch { throw WUSTOperation.libraryPage.outward(error) }
+    }
+
+    func fetchOverdueSoonCore(
+        cookie: String,
+        page: Int = 1,
+        pageSize: Int? = nil,
+        using session: URLSession
+    ) async throws -> LibraryPage<LibraryLoan> {
         let size = pageSize ?? self.pageSize
         let request = try LibraryRequestFactory().makeOverdueSoonRequest(cookie: cookie, page: page, pageSize: size)
         return try await fetchPage(
@@ -59,6 +91,13 @@ public struct LibraryService: Sendable {
     public func fetchRequests(
         cookie: String, page: Int = 1, pageSize: Int = 5, using session: URLSession
     ) async throws -> LibraryPage<LibraryRecord> {
+        do { return try await fetchRequestsCore(cookie: cookie, page: page, pageSize: pageSize, using: session) }
+        catch { throw WUSTOperation.libraryPage.outward(error) }
+    }
+
+    func fetchRequestsCore(
+        cookie: String, page: Int = 1, pageSize: Int = 5, using session: URLSession
+    ) async throws -> LibraryPage<LibraryRecord> {
         let request = try LibraryRequestFactory().makeRequestsRequest(cookie: cookie, page: page, pageSize: pageSize)
         return try await fetchRecords(request, requestedPage: page, requestedSize: pageSize, using: session)
     }
@@ -66,11 +105,23 @@ public struct LibraryService: Sendable {
     public func fetchFines(
         cookie: String, page: Int = 1, pageSize: Int = 10, using session: URLSession
     ) async throws -> LibraryPage<LibraryRecord> {
+        do { return try await fetchFinesCore(cookie: cookie, page: page, pageSize: pageSize, using: session) }
+        catch { throw WUSTOperation.libraryPage.outward(error) }
+    }
+
+    func fetchFinesCore(
+        cookie: String, page: Int = 1, pageSize: Int = 10, using session: URLSession
+    ) async throws -> LibraryPage<LibraryRecord> {
         let request = try LibraryRequestFactory().makeFinesRequest(cookie: cookie, page: page, pageSize: pageSize)
         return try await fetchRecords(request, requestedPage: page, requestedSize: pageSize, using: session)
     }
 
     public func fetchBooklists(cookie: String, using session: URLSession) async throws -> [LibraryBooklist] {
+        do { return try await fetchBooklistsCore(cookie: cookie, using: session) }
+        catch { throw WUSTOperation.libraryPage.outward(error) }
+    }
+
+    func fetchBooklistsCore(cookie: String, using session: URLSession) async throws -> [LibraryBooklist] {
         let request = try LibraryRequestFactory().makeBooklistsRequest(cookie: cookie)
         let payload = try await fetchPayload(request, using: session)
         guard case .array(let items) = payload else { throw LibraryError.payloadFailure(.invalidBooklists) }
@@ -80,12 +131,26 @@ public struct LibraryService: Sendable {
     public func fetchBooklistInfo(
         id: String, cookie: String, using session: URLSession
     ) async throws -> LibraryBooklist {
+        do { return try await fetchBooklistInfoCore(id: id, cookie: cookie, using: session) }
+        catch { throw WUSTOperation.libraryPage.outward(error) }
+    }
+
+    func fetchBooklistInfoCore(
+        id: String, cookie: String, using session: URLSession
+    ) async throws -> LibraryBooklist {
         let request = try LibraryRequestFactory().makeBooklistInfoRequest(id: id, cookie: cookie)
         let payload = try await fetchPayload(request, using: session)
         return try LibraryBooklist(fields: record(from: payload))
     }
 
     public func fetchBooklistBooks(
+        id: String, cookie: String, page: Int = 1, pageSize: Int = 10, using session: URLSession
+    ) async throws -> LibraryPage<LibraryRecord> {
+        do { return try await fetchBooklistBooksCore(id: id, cookie: cookie, page: page, pageSize: pageSize, using: session) }
+        catch { throw WUSTOperation.libraryPage.outward(error) }
+    }
+
+    func fetchBooklistBooksCore(
         id: String, cookie: String, page: Int = 1, pageSize: Int = 10, using session: URLSession
     ) async throws -> LibraryPage<LibraryRecord> {
         let request = try LibraryRequestFactory().makeBooklistBooksRequest(
@@ -109,7 +174,7 @@ public struct LibraryService: Sendable {
             guard let cookie = readCookie(for: url, using: session) else {
                 throw LibraryError.ssoFailed(.missingLibrarySession)
             }
-            do { _ = try await fetchStatistics(cookie: cookie, using: session) }
+            do { _ = try await fetchStatisticsCore(cookie: cookie, using: session) }
             catch LibraryError.authenticationRequired { throw LibraryError.ssoFailed(.statisticsRejected) }
             do { return try await query(cookie) }
             catch LibraryError.authenticationRequired { throw LibraryError.ssoFailed(.queryRejected) }

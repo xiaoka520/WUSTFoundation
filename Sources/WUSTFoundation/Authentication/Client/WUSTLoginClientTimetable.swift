@@ -2,6 +2,11 @@ import Foundation
 
 extension WUSTLoginClient {
     public func fetchAcademicTerms() async throws -> AcademicTermList {
+        do { return try await fetchAcademicTermsCore() }
+        catch { throw WUSTOperation.timetable.outward(error) }
+    }
+
+    func fetchAcademicTermsCore() async throws -> AcademicTermList {
         let verified = verifiedReads
         let service = TimetableService()
         let (options, entry) = try await teachingRead(authenticationFailure: Self.isTimetableAuthenticationFailure) { cookie, session in
@@ -22,6 +27,15 @@ extension WUSTLoginClient {
         maxWeek: Int = 30,
         maxSection: Int = 12
     ) async throws -> Timetable {
+        do { return try await fetchTimetableCore(term: term, maxWeek: maxWeek, maxSection: maxSection) }
+        catch { throw WUSTOperation.timetable.outward(error) }
+    }
+
+    func fetchTimetableCore(
+        term: AcademicTerm,
+        maxWeek: Int = 30,
+        maxSection: Int = 12
+    ) async throws -> Timetable {
         guard maxWeek > 0, maxSection > 0 else {
             throw TimetableError.invalidNumberList
         }
@@ -37,6 +51,11 @@ extension WUSTLoginClient {
     }
 
     public func fetchTeachingCalendar(on date: AcademicDate? = nil) async throws -> TeachingCalendar {
+        do { return try await fetchTeachingCalendarCore(on: date) }
+        catch { throw WUSTOperation.timetable.outward(error) }
+    }
+
+    func fetchTeachingCalendarCore(on date: AcademicDate? = nil) async throws -> TeachingCalendar {
         let referenceDate: AcademicDate
         if let date {
             referenceDate = date
@@ -44,7 +63,7 @@ extension WUSTLoginClient {
             referenceDate = try AcademicDate.today()
         }
         return try await teachingRead(authenticationFailure: Self.isTimetableAuthenticationFailure) { cookie, session in
-            try await TeachingCalendarService().fetchTeachingCalendar(
+            try await TeachingCalendarService().fetchTeachingCalendarCore(
                 on: referenceDate,
                 cookie: cookie,
                 using: session

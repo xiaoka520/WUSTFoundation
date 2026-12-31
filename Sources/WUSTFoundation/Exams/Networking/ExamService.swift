@@ -4,6 +4,11 @@ public struct ExamService: Sendable {
     public init() {}
 
     public func fetchQueryOptions(cookie: String, studentID: String? = nil, using session: URLSession) async throws -> ExamQueryOptions {
+        do { return try await fetchQueryOptionsCore(cookie: cookie, studentID: studentID, using: session) }
+        catch { throw WUSTOperation.exam.outward(error) }
+    }
+
+    func fetchQueryOptionsCore(cookie: String, studentID: String? = nil, using session: URLSession) async throws -> ExamQueryOptions {
         let options = try await fetchForm(cookie: cookie, using: session).options
         return queryOptions(options: options, studentID: studentID)
     }
@@ -19,6 +24,11 @@ public struct ExamService: Sendable {
     }
 
     public func fetchExamSchedule(query: ExamQuery, cookie: String, using session: URLSession) async throws -> ExamSchedule {
+        do { return try await fetchExamScheduleCore(query: query, cookie: cookie, using: session) }
+        catch { throw WUSTOperation.exam.outward(error) }
+    }
+
+    func fetchExamScheduleCore(query: ExamQuery, cookie: String, using session: URLSession) async throws -> ExamSchedule {
         let form = try await fetchForm(cookie: cookie, using: session)
         return try await fetchExamSchedule(query: query, form: form, cookie: cookie, using: session)
     }

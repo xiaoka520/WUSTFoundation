@@ -83,9 +83,19 @@ public struct LaundryDeviceService: Sendable {
         api = LaundryAPI(profile: .safari, session: session)
     }
     public func fetchNearbyShops(page: Int = 1) async throws -> LaundryShopPage {
+        do { return try await fetchNearbyShopsCore(page: page) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchNearbyShopsCore(page: Int = 1) async throws -> LaundryShopPage {
         try await fetchNearbyShops(latitude: 30.439405, longitude: 114.268024, page: page)
     }
     public func fetchNearbyShops(latitude: Double, longitude: Double, page: Int = 1) async throws -> LaundryShopPage {
+        do { return try await fetchNearbyShopsCore(latitude: latitude, longitude: longitude, page: page) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchNearbyShopsCore(latitude: Double, longitude: Double, page: Int = 1) async throws -> LaundryShopPage {
         guard (-90...90).contains(latitude), (-180...180).contains(longitude), page > 0 else {
             throw LaundryQueryError.invalidQuery
         }
@@ -97,6 +107,11 @@ public struct LaundryDeviceService: Sendable {
         return result
     }
     public func fetchAvailableWashers(shopID: String, page: Int = 1) async throws -> LaundryWasherPage {
+        do { return try await fetchAvailableWashersCore(shopID: shopID, page: page) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchAvailableWashersCore(shopID: String, page: Int = 1) async throws -> LaundryWasherPage {
         guard !shopID.isEmpty, page > 0 else { throw LaundryQueryError.invalidQuery }
         let result: WasherPayload<LaundryWasher>? = try await api.post("machineModel/near/machines", fields: [
             "shopId": shopID, "machineTypeId": "c9892cb4-bd78-40f6-83c2-ba73383b090a",
@@ -107,12 +122,22 @@ public struct LaundryDeviceService: Sendable {
         return LaundryWasherPage(items: result.items, nextPage: nextPage)
     }
     public func fetchInventory(shopID: String, shopName: String = "") async throws -> LaundryShopInventory {
+        do { return try await fetchInventoryCore(shopID: shopID, shopName: shopName) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchInventoryCore(shopID: String, shopName: String = "") async throws -> LaundryShopInventory {
         let id = shopID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { throw LaundryQueryError.invalidQuery }
         let shop = LaundryShop(id: id, name: shopName, distance: nil, machineCount: nil, freeMachine: nil)
         return try await fetchInventory(for: shop)
     }
     public func fetchInventory(for shop: LaundryShop) async throws -> LaundryShopInventory {
+        do { return try await fetchInventoryCore(for: shop) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchInventoryCore(for shop: LaundryShop) async throws -> LaundryShopInventory {
         let sorted = try await collectWashers { page in
             try await fetchAvailableWashers(shopID: shop.id, page: page)
         }
@@ -120,6 +145,11 @@ public struct LaundryDeviceService: Sendable {
         return LaundryShopInventory(shop: shop, allDevices: allDevices, availableDevices: sorted)
     }
     public func fetchWasherStatus(shopID: String, shopName: String = "") async throws -> LaundryShopInventory {
+        do { return try await fetchWasherStatusCore(shopID: shopID, shopName: shopName) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchWasherStatusCore(shopID: String, shopName: String = "") async throws -> LaundryShopInventory {
         let id = shopID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { throw LaundryQueryError.invalidQuery }
         let devices = try await collectWashers { page in

@@ -1,9 +1,14 @@
 import Foundation
 extension WUSTLoginClient {
     public func prepareYuketangSession() async throws -> YuketangSession {
+        do { return try await prepareYuketangSessionCore() }
+        catch { throw WUSTOperation.yuketangLogin.outward(error) }
+    }
+
+    func prepareYuketangSessionCore() async throws -> YuketangSession {
         let studentID = username
         let agent = sessions.loginUserAgent
-        return try await withSchoolSession { school in
+        return try await withSchoolSessionCore { school in
             let platform = YuketangSession(studentID: studentID)
             try await platform.signIn(using: school, agent: agent)
             return platform
@@ -67,6 +72,11 @@ public actor YuketangSession {
         guard try await isLoggedIn() else { throw YuketangError.platformLoginRequired }
     }
     public func isLoggedIn() async throws -> Bool {
+        do { return try await isLoggedInCore() }
+        catch { throw WUSTOperation.yuketangProfile.outward(error) }
+    }
+
+    func isLoggedInCore() async throws -> Bool {
         let request = URLRequest(url: Self.profile, cachePolicy: .reloadIgnoringLocalCacheData)
         let result = try await HTTPTransport().send(request, using: session, redirect: .reject, maximumResponseBytes: 2_000_000)
         guard result.http.statusCode == 200 else { throw HTTPError.unacceptableStatus(result.http.statusCode) }

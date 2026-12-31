@@ -46,9 +46,9 @@ struct EducgCaptchaRecognizerTests {
         }
     }
     @Test func rejectsInvalidAndWrongSizedImagesInsteadOfResizing() throws {
-        #expect(throws: EducgCaptchaRecognitionError.invalidImage) {
+        #expect {
             try EducgCaptchaRecognizer().recognize(imageData: Data("not an image".utf8))
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .invalidImage }
         let context = try #require(CGContext(data: nil, width: 260, height: 96, bitsPerComponent: 8,
             bytesPerRow: 260 * 4, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -57,8 +57,8 @@ struct EducgCaptchaRecognizerTests {
         let destination = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, nil)
         #expect(CGImageDestinationFinalize(destination))
-        #expect(throws: EducgCaptchaRecognitionError.invalidImage) {
+        #expect {
             try EducgCaptchaRecognizer().recognize(imageData: data as Data)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .invalidImage }
     }
 }

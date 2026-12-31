@@ -5,12 +5,24 @@ extension WUSTLoginClient {
     public func fetchSecondClassTranscript(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> SecondClassTranscript {
-        try await siteRead(.secondClass, renew: renewSession) { try await $0.fetchSecondClassTranscript() }
+        do { return try await fetchSecondClassTranscriptCore(renewSession: renewSession) }
+        catch { throw WUSTOperation.secondClassTranscript.outward(error) }
+    }
+
+    func fetchSecondClassTranscriptCore(
+        renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
+    ) async throws -> SecondClassTranscript {
+        try await siteRead(.secondClass, renew: renewSession) { try await $0.fetchSecondClassTranscriptCore() }
     }
 
     public func fetchSecondClassTranscript() async throws -> SecondClassTranscript {
+        do { return try await fetchSecondClassTranscriptCore() }
+        catch { throw WUSTOperation.secondClassTranscript.outward(error) }
+    }
+
+    func fetchSecondClassTranscriptCore() async throws -> SecondClassTranscript {
         try await withSiteSession { session in
-            try await SecondClassService().fetchTranscript(using: session)
+            try await SecondClassService().fetchTranscriptCore(using: session)
         }
     }
 }

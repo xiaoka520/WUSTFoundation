@@ -15,6 +15,11 @@ public enum UtilityCaptchaRecognitionError: LocalizedError, Sendable {
 public struct UtilityCaptchaRecognizer: Sendable {
     public init() {}
     public func recognize(imageData: Data) async throws -> String {
+        do { return try await recognizeCore(imageData: imageData) }
+        catch { throw WUSTOperation.utilityRead.outward(error) }
+    }
+
+    func recognizeCore(imageData: Data) async throws -> String {
         let work = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let image = try Self.preprocessedImage(imageData)

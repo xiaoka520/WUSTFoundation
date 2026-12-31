@@ -7,6 +7,11 @@ public struct SecondClassService: Sendable {
     public init() {}
 
     public func fetchTranscript(using session: URLSession) async throws -> SecondClassTranscript {
+        do { return try await fetchTranscriptCore(using: session) }
+        catch { throw WUSTOperation.secondClassTranscript.outward(error) }
+    }
+
+    func fetchTranscriptCore(using session: URLSession) async throws -> SecondClassTranscript {
         do { return try await readTranscript(using: session) }
         catch SecondClassError.authenticationRequired {
             try Task.checkCancellation()
@@ -114,7 +119,7 @@ public struct SecondClassService: Sendable {
         try ParsingDiagnostics.inspectPage(data)
         if ParsingDiagnostics.shape(data) == .html,
            case .form = try AuthServerNavigation.loginPage(in: data) { throw SecondClassError.authenticationRequired }
-        if ParsingDiagnostics.trace != nil { try ParsingDiagnostics.validate(data, expecting: .json) }
+        try ParsingDiagnostics.validate(data, expecting: .json)
         guard Self.isStudentAffairsURL(finalURL), finalURL.path == request.url?.path else {
             throw SecondClassError.unexpectedRedirect
         }

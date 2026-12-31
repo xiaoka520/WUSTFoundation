@@ -90,6 +90,11 @@ public struct VisionCaptchaSolver {
     }
     
     public func solve(imageData: Data) throws -> String {
+        do { return try solveCore(imageData: imageData) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func solveCore(imageData: Data) throws -> String {
         let expression = try recognizaExpression(from: imageData)
         return try calculateAnswer(from: expression)
     }

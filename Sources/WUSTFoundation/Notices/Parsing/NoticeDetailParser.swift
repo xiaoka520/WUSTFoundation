@@ -10,6 +10,16 @@ public struct NoticeDetailParser {
         responseURL: URL,
         datePolicy: NoticeDatePolicy = NoticeDatePolicy()
     ) throws -> NoticeDetail {
+        do { return try parseCore(from: html, summary: summary, responseURL: responseURL, datePolicy: datePolicy) }
+        catch { throw WUSTOperation.notice.outward(error) }
+    }
+
+    func parseCore(
+        from html: String,
+        summary: NoticeSummary,
+        responseURL: URL,
+        datePolicy: NoticeDatePolicy = NoticeDatePolicy()
+    ) throws -> NoticeDetail {
         let range = try datePolicy.resolve()
         let document = try SwiftSoup.parse(html)
         guard let body = try document.select("#vsb_content, .v_news_content, [id^=vsb_content_]").first() else {

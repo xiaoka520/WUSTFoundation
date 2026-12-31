@@ -19,14 +19,13 @@ struct WUSTLaundryDemo {
                 try await LaundryDeviceStartDemo.run(credential: credential)
             default: return
             }
-        } catch let error as SmartLaundryError {
-            log(error.localizedDescription)
-        } catch let error as LaundryPaymentPreparationError {
-            log("该订单绑定支付方式编号：\(error.binding.method.rawValue)。")
-            do { try LaundryDeviceStartDemo.saveBinding(error.binding) }
-            catch { log("绑定文件保存失败，请保留上面的支付方式编号及订单 ID，勿重新下单。") }
-            log("订单 \(error.trade.orderID) 已创建，但预支付未完成（\(type(of: error.underlyingError))）。")
-            log("请在菜单 4 选择继续已有订单的预支付，勿重复创建订单；若登录失效，先重新登录。")
+        } catch let failure as WUSTFailure {
+            if let binding = failure.pendingPayment {
+                do { try LaundryDeviceStartDemo.saveBinding(binding) }
+                catch { log("绑定文件保存失败，请保留订单编号，勿重新下单。") }
+                log("订单已创建，请在菜单 4 查询原订单，勿重复下单。")
+            }
+            log(failure.localizedDescription)
         } catch let error as LaundryDeviceStartError {
             log(message(for: error))
         } catch let error as LaundryQueryError {
@@ -151,6 +150,9 @@ struct WUSTLaundryDemo {
                     let updated = try await monitor.currentSnapshot()
                     showSnapshot(updated)
                     if updated.order.orderStatus == 2 { stillRunning.append((updated, monitor)) }
+                } catch let failure as WUSTFailure where failure.recovery == .retryLater {
+                    log(failure.localizedDescription)
+                    stillRunning.append((snapshot, monitor))
                 } catch let error as URLError where error.code != .cancelled {
                     log("查询订单失败（\(error.code.rawValue)），稍后重试。")
                     stillRunning.append((snapshot, monitor))

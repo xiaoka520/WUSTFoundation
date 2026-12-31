@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Synchronization
 @testable import WUSTFoundation
 
 @Suite(.serialized)
@@ -10,6 +11,24 @@ struct HTTPTransportTests {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [NetworkProtocol.self]
         return URLSession(configuration: config)
+    }
+
+    @Test func ordinaryTransportReportsRetryAndRedactsHeaders() async throws {
+        let events = Mutex<[WUSTDiagnosticEvent]>([])
+        let id = UUID()
+        let source = session(failures: 1, headers: ["Content-Type": "text/html; secret=sentinel"])
+        let request = URLRequest(url: URL(string: "https://example.invalid/query?secret=sentinel")!)
+        _ = try await WUSTOperation.weLearnTasks.perform(diagnosticID: id, diagnostics: { event in
+            events.withLock { $0.append(event) }
+        }) {
+            try await HTTPTransport().send(request, using: source, replay: .readOnly)
+        }
+        let log = events.withLock { $0 }
+        #expect(log.count == 2)
+        #expect(log.allSatisfy { $0.id == id && $0.retryCount == 1 })
+        #expect(log.last?.status == 200)
+        #expect(log.last?.declared == .html)
+        #expect(!String(reflecting: log).contains("sentinel"))
     }
 
     @Test func defaultNeverReplaysAndReadOnlyPOSTRetriesOnce() async throws {
@@ -79,22 +98,22 @@ struct HTTPTransportTests {
         let headers = ["Content-Length": "12582913"]
         let oversized = session(headers: headers)
         defer { oversized.invalidateAndCancel() }
-        await #expect(throws: StudentAvatarError.imageTooLarge) {
+        await #expect {
             try await StudentAvatarService().fetchAvatar(using: oversized)
-        }
-        await #expect(throws: PersonalCenterError.responseTooLarge) {
+        } throws: { ($0 as? WUSTFailure)?.code == .tooLarge }
+        await #expect {
             try await PersonalCenterService().fetchNickname(using: oversized)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .tooLarge }
         #expect(NetworkProtocol.state.count == 2)
 
         let expired = session(status: 401, headers: headers)
         defer { expired.invalidateAndCancel() }
-        await #expect(throws: StudentAvatarError.authenticationRequired) {
+        await #expect {
             try await StudentAvatarService().fetchAvatar(using: expired)
-        }
-        await #expect(throws: PersonalCenterError.authenticationRequired) {
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
+        await #expect {
             try await PersonalCenterService().fetchNickname(using: expired)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         #expect(NetworkProtocol.state.count == 2)
     }
 
@@ -147,9 +166,9 @@ struct HTTPTransportTests {
         defer { session.invalidateAndCancel() }
         let document = NoticeDocument(url: URL(string: "https://www.wust.edu.cn/file.pdf")!,
                                       sourceURL: URL(string: "https://www.wust.edu.cn/info/1000/1000.htm")!)
-        await #expect(throws: NoticeError.documentTooLarge) {
+        await #expect {
             try await NoticeService(maximumPDFBytes: 2).fetchPDF(document, using: session)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .tooLarge }
     }
 
     @Test func siteConfigurationDoesNotOwnOrShareAccountCookies() {

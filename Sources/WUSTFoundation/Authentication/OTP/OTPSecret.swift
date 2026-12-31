@@ -352,7 +352,7 @@ public struct KeychainOTPSecretStore: OTPSecretStore {
             if let secret = try loadItem(baseQuery: baseQuery(account: account, host: host, synchronised: synchronised)) { return secret }
             // Older device-only items are covered by the explicit false query.
             guard let secret = try loadItem(baseQuery: baseQuery(account: account, host: host, synchronised: !synchronised)) else { return nil }
-            try? replace(secret, account: account, host: host)
+            do { try replace(secret, account: account, host: host) } catch { ParsingDiagnostics.recordFallback(WUSTFailureReason.saveFailed) }
             return secret
         }
     }

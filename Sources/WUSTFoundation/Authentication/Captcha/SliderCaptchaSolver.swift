@@ -10,6 +10,12 @@ public struct SliderCaptchaSolver: Sendable {
 
     public func solve(_ challenge: SliderCaptcha, canvasLength: Int = 280,
                       diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) throws -> SliderCaptchaSolution {
+        do { return try solveCore(challenge, canvasLength: canvasLength, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func solveCore(_ challenge: SliderCaptcha, canvasLength: Int = 280,
+                      diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) throws -> SliderCaptchaSolution {
         guard (100...2048).contains(canvasLength) else { throw SliderCaptchaError.invalidGeometry }
         let data = try challenge.imageData()
         let background = try Raster(data: data.background)

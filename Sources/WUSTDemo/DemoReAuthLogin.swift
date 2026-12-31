@@ -50,9 +50,10 @@ enum DemoReAuthLogin {
                      login: () async throws -> WUSTLoginResult) async throws -> WUSTLoginResult {
         do {
             return try await login()
-        } catch AuthServerLoginError.reAuthRequired(let challenge) {
+        } catch let failure as WUSTFailure where failure.code == .codeRequired {
+            guard let challenge = await client.pendingReAuthChallenge else { throw failure }
             return try await complete(client: client, challenge: challenge)
-        } catch let failure as WUSTLoginClient.OTPVerificationError {
+        } catch let failure as WUSTFailure where failure.code == .wrongCode || failure.code == .otpLimit {
             // The library already tried the stored OTP automatically and it did not pass. The
             // challenge is still pending: offer fallbacks, never retry the same OTP silently.
             guard await client.pendingReAuthChallenge != nil else { throw failure }
@@ -305,7 +306,7 @@ enum DemoReAuthLogin {
                 let result = try await client.confirmOTPImport(code: code)
                 if case .authenticated = result { log("OTP 已通过本地核对和学校验证，令牌已保存到本机钥匙串；原登录已恢复。") }
                 return result
-            } catch WUSTLoginClient.OTPConfirmationError.localMismatch {
+            } catch let failure as WUSTFailure where failure.code == .wrongCode {
                 log("输入的六位码与导入的令牌不一致。请确认验证器已保存同一条目、手机时间准确。输入 y 重试，其他输入取消：")
                 if readLine()?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "y" {
                     await client.cancelReAuthLogin()
@@ -338,7 +339,7 @@ enum DemoReAuthLogin {
                     let result = try await client.submitReAuthCode(code)
                     if case .authenticated = result { log("二次验证通过，原登录已恢复。") }
                     return result
-                } catch AuthServerReAuthError.rejected(.invalidCode) {
+                } catch let failure as WUSTFailure where failure.code == .wrongCode {
                     log("验证码错误。输入 y 重新输入，r 重新发送，其他输入取消：")
                     switch readLine()?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
                     case "y": continue

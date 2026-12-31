@@ -14,11 +14,23 @@ public struct AuthServerCaptchaService: Sendable {
     /// Establishes an anonymous CAS session. Call before fetching a login form/challenge.
     public func beginSession(using session: URLSession,
                              diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws {
+        do { return try await beginSessionCore(using: session, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func beginSessionCore(using session: URLSession,
+                             diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws {
         diagnostics?(.phase(.session))
         _ = try await request(path: "login", using: session, diagnostics: diagnostics)
     }
 
     public func fetchChallenge(using session: URLSession,
+                               diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> SliderCaptcha {
+        do { return try await fetchChallengeCore(using: session, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func fetchChallengeCore(using session: URLSession,
                                diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> SliderCaptcha {
         diagnostics?(.phase(.fetch))
         let data = try await request(path: "common/openSliderCaptcha.htl", using: session, diagnostics: diagnostics)
@@ -32,6 +44,12 @@ public struct AuthServerCaptchaService: Sendable {
 
     /// Returns only after the server confirms errorCode == 1; HTTP 200 alone is insufficient.
     public func verify(_ challenge: SliderCaptcha, solution: SliderCaptchaSolution,
+                       using session: URLSession) async throws {
+        do { return try await verifyCore(challenge, solution: solution, using: session) }
+        catch { throw WUSTOperation.submitCode.outward(error) }
+    }
+
+    func verifyCore(_ challenge: SliderCaptcha, solution: SliderCaptchaSolution,
                        using session: URLSession) async throws {
         let payload = SliderVerificationPayload(solution: solution)
         try await verify(challenge, payload: payload, using: session)
@@ -70,6 +88,12 @@ public struct AuthServerCaptchaService: Sendable {
 
     /// Unreliable images refresh independently; maxAttempts bounds verification submissions.
     public func solveAndVerify(using session: URLSession, maxAttempts: Int = 3,
+                               diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> SliderCaptchaSolution {
+        do { return try await solveAndVerifyCore(using: session, maxAttempts: maxAttempts, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func solveAndVerifyCore(using session: URLSession, maxAttempts: Int = 3,
                                diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil) async throws -> SliderCaptchaSolution {
         try await solveAndVerify(using: session, maxAttempts: maxAttempts, prepared: nil, diagnostics: diagnostics)
     }
@@ -135,7 +159,7 @@ public struct AuthServerCaptchaService: Sendable {
             let challenge = try await fetchChallenge(using: session, diagnostics: diagnostics)
             diagnostics?(.phase(.matching))
             do {
-                let solution = try SliderCaptchaSolver().solve(challenge, diagnostics: diagnostics)
+                let solution = try SliderCaptchaSolver().solveCore(challenge, diagnostics: diagnostics)
                 return (challenge, solution)
             } catch SliderCaptchaError.noReliableMatch {
                 diagnostics?(.challengeDiscarded(count: index + 1, limit: limit))

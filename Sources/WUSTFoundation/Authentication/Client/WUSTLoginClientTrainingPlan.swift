@@ -2,8 +2,13 @@ import Foundation
 
 extension WUSTLoginClient {
     public func fetchTrainingPlan() async throws -> TrainingPlan {
-        try await withUndergraduateSession(authenticationFailure: Self.isTrainingPlanAuthenticationFailure) { cookie, session in
-            try await TrainingPlanService().fetchTrainingPlan(cookie: cookie, using: session)
+        do { return try await fetchTrainingPlanCore() }
+        catch { throw WUSTOperation.trainingPlan.outward(error) }
+    }
+
+    func fetchTrainingPlanCore() async throws -> TrainingPlan {
+        try await withUndergraduateSessionCore(authenticationFailure: Self.isTrainingPlanAuthenticationFailure) { cookie, session in
+            try await TrainingPlanService().fetchTrainingPlanCore(cookie: cookie, using: session)
         }
     }
 

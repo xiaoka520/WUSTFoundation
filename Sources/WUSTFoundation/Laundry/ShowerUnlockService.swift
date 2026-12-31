@@ -17,15 +17,35 @@ public struct ShowerUnlockService: Sendable {
     public init() { api = LaundryAPI(profile: .showerH5) }
     init(session: URLSession) { api = LaundryAPI(profile: .showerH5, session: session) }
     public func unlock(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
+        do { return try await unlockCore(skuID: skuID, credential: credential) }
+        catch { throw WUSTOperation.deviceChange.outward(error) }
+    }
+
+    func unlockCore(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
         try await unlock(skuID: skuID, path: "goods/shower/unlock", credential: credential)
     }
     public func unlockDrinkingWater(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
+        do { return try await unlockDrinkingWaterCore(skuID: skuID, credential: credential) }
+        catch { throw WUSTOperation.deviceChange.outward(error) }
+    }
+
+    func unlockDrinkingWaterCore(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
         try await unlock(skuID: skuID, path: "goods/water/unlock", credential: credential)
     }
     public func endDrinkingWater(goodsID: String, credential: LaundryCredential) async throws -> Bool {
+        do { return try await endDrinkingWaterCore(goodsID: goodsID, credential: credential) }
+        catch { throw WUSTOperation.deviceChange.outward(error) }
+    }
+
+    func endDrinkingWaterCore(goodsID: String, credential: LaundryCredential) async throws -> Bool {
         try await endWater(goodsID: goodsID, path: "goods/endWater", credential: credential)
     }
     public func endShower(goodsID: String, credential: LaundryCredential) async throws -> Bool {
+        do { return try await endShowerCore(goodsID: goodsID, credential: credential) }
+        catch { throw WUSTOperation.deviceChange.outward(error) }
+    }
+
+    func endShowerCore(goodsID: String, credential: LaundryCredential) async throws -> Bool {
         try await endWater(goodsID: goodsID, path: "shower/goods/remoteEnd", credential: credential)
     }
     private func endWater(goodsID: String, path: String, credential: LaundryCredential) async throws -> Bool {
@@ -35,9 +55,19 @@ public struct ShowerUnlockService: Sendable {
         return try await post(path, fields: ["goodsId": goodsID], credential: credential)
     }
     public func drinkingWaterUsage(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
+        do { return try await drinkingWaterUsageCore(skuID: skuID, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func drinkingWaterUsageCore(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
         try await waterUsage(skuID: skuID, credential: credential)
     }
     public func waterUsage(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
+        do { return try await waterUsageCore(skuID: skuID, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func waterUsageCore(skuID: String, credential: LaundryCredential) async throws -> DrinkingWaterUsage {
         try await post("goods/shower/sync", fields: ["skuId": skuID], credential: credential)
     }
     private func unlock(skuID: String, path: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
@@ -47,6 +77,11 @@ public struct ShowerUnlockService: Sendable {
         return try await post(path, fields: ["skuId": skuID, "forbiddenPromotionTypes": ""], credential: credential)
     }
     public func waitForUnlock(_ receipt: ShowerUnlockReceipt, credential: LaundryCredential) async throws -> Bool {
+        do { return try await waitForUnlockCore(receipt, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func waitForUnlockCore(_ receipt: ShowerUnlockReceipt, credential: LaundryCredential) async throws -> Bool {
         for _ in 0..<30 {
             try await Task.sleep(nanoseconds: 1_000_000_000)
             do {
@@ -88,8 +123,7 @@ public struct DrinkingWaterUsage: Decodable, Sendable {
         statusCode = status
         isEnded = status == 3 || status == 5
         isActive = status == 1 || status == 2 || status == 4
-        let amount = (try? container.decode(Decimal.self, forKey: .amount))
-            ?? (try? container.decode(String.self, forKey: .amount)).flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
+        let amount = try container.optionalAmount(forKey: .amount)
         let identify = try container.decodeIfPresent(String.self, forKey: .identify)
         if isEnded, let amount, amount > 0, let identify, !identify.isEmpty {
             settlementNumber = identify

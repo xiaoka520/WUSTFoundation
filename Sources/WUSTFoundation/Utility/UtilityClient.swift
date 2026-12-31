@@ -101,10 +101,20 @@ public struct UtilityClient: Sendable {
         return try JSONDecoder().decode(Reply.self, from: data).data
     }
     public func captcha(key: String) async throws -> Data {
+        do { return try await captchaCore(key: key) }
+        catch { throw WUSTOperation.utilityRead.outward(error) }
+    }
+
+    func captchaCore(key: String) async throws -> Data {
         try await request("/captcha/", query: [.init(name: "s", value: key),
             .init(name: "r", value: String(Int64(Date.now.timeIntervalSince1970 * 1000)))])
     }
     public func sendSMS(phone: String, answer: String, key: String) async throws {
+        do { return try await sendSMSCore(phone: phone, answer: answer, key: key) }
+        catch { throw WUSTOperation.utilityRead.outward(error) }
+    }
+
+    func sendSMSCore(phone: String, answer: String, key: String) async throws {
         let data = try await request("/acc/login/code", body: ["un": phone, "authCode": answer, "s": key])
         try checkCode(data, sendingSMS: true, privateValues: [phone, answer, key])
     }
@@ -125,6 +135,11 @@ public struct UtilityClient: Sendable {
         throw Failure.authentication(code: code, sendingSMS: sendingSMS, reason: reason)
     }
     public func login(phone: String, sms: String) async throws -> UtilityCredential {
+        do { return try await loginCore(phone: phone, sms: sms) }
+        catch { throw WUSTOperation.utilityRead.outward(error) }
+    }
+
+    func loginCore(phone: String, sms: String) async throws -> UtilityCredential {
         let sign = UtilitySigner.loginSign(phone: phone, authCode: sms)
         guard !sign.isEmpty else { throw Failure.invalid }
         let data = try await request("/acc/login", query: [.init(name: "sign", value: sign)],
@@ -134,9 +149,19 @@ public struct UtilityClient: Sendable {
         return try UtilityCredential(token: token)
     }
     public func details(_ device: UtilityDevice, credential: UtilityCredential) async throws -> Device {
+        do { return try await detailsCore(device, credential: credential) }
+        catch { throw WUSTOperation.utilityRead.outward(error) }
+    }
+
+    func detailsCore(_ device: UtilityDevice, credential: UtilityCredential) async throws -> Device {
         try await fetchDevice("/ui/app/dev/home/1", device, credential, extra: [])
     }
     public func status(_ device: UtilityDevice, credential: UtilityCredential) async throws -> Device {
+        do { return try await statusCore(device, credential: credential) }
+        catch { throw WUSTOperation.utilityRead.outward(error) }
+    }
+
+    func statusCore(_ device: UtilityDevice, credential: UtilityCredential) async throws -> Device {
         try await fetchDevice("/ui/app/dev/status", device, credential, extra: [.init(name: "more", value: "false")])
     }
     private func fetchDevice(_ path: String, _ device: UtilityDevice, _ credential: UtilityCredential,
@@ -155,6 +180,11 @@ public struct UtilityClient: Sendable {
         return value
     }
     public func startDispensing(_ device: UtilityDevice, payment: Payment, credential: UtilityCredential) async throws {
+        do { return try await startDispensingCore(device, payment: payment, credential: credential) }
+        catch { throw WUSTOperation.utilityChange.outward(error) }
+    }
+
+    func startDispensingCore(_ device: UtilityDevice, payment: Payment, credential: UtilityCredential) async throws {
         let current = try await details(device, credential: credential)
         guard !current.isDispensing, current.payments.contains(payment) else { throw Failure.invalid }
         try Task.checkCancellation()
@@ -166,6 +196,11 @@ public struct UtilityClient: Sendable {
         try checkCode(data)
     }
     public func endDispensing(_ device: UtilityDevice, credential: UtilityCredential) async throws {
+        do { return try await endDispensingCore(device, credential: credential) }
+        catch { throw WUSTOperation.utilityChange.outward(error) }
+    }
+
+    func endDispensingCore(_ device: UtilityDevice, credential: UtilityCredential) async throws {
         let data = try await request("/dev/end", query: [
             .init(name: "did", value: device.id), .init(name: "rcp", value: "false")
         ], token: credential.token)

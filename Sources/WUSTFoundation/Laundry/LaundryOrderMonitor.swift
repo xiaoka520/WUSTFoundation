@@ -21,6 +21,11 @@ public actor LaundryOrderMonitor {
         self.fetch = fetch
     }
     public func currentSnapshot() async throws -> LaundryOrderSnapshot {
+        do { return try await currentSnapshotCore() }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func currentSnapshotCore() async throws -> LaundryOrderSnapshot {
         try Task.checkCancellation()
         let date = now()
         if let cached, let remaining = cached.remainingSeconds(at: date) {

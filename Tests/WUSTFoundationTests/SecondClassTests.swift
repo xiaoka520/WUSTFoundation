@@ -47,13 +47,13 @@ struct SecondClassTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [SecondClassProtocol.self]
         let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: configuration, allowsIPv6: true)
-        await #expect(throws: SecondClassError.loginForm) {
+        await #expect {
             try await client.fetchSecondClassTranscript { destination in
                 #expect(destination == .secondClass)
                 #expect(destination.serviceURL.absoluteString == "https://xg.wust.edu.cn/xsfw/sys/dektapp/*default/index.do")
                 return client
             }
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .siteLogin }
         #expect(SecondClassProtocol.calls().filter { $0 == "index.do" }.count == 2)
     }
 

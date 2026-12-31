@@ -23,14 +23,14 @@ private let sampleQR = "http://\(DeviceHosts.washerLink)/u_download.html?type=\(
 }
 @Test func smartLaundryCheckoutRejectsForeignCodesAndMismatchedAmount() async throws {
     let api = checkoutService(), token = try SmartLaundryCredential(token: "demo")
-    await #expect(throws: SmartLaundryCheckoutError.invalidCode) {
+    await #expect {
         try await api.scanWasher(qrCode: "https://example.org/", credential: token)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .input }
     let washer = try await api.scanWasher(qrCode: sampleQR, credential: token)
     let bill = try await api.fetchBill(orderID: "2", washer: washer, credential: token)
-    await #expect(throws: SmartLaundryCheckoutError.mismatch) {
+    await #expect {
         try await api.prepareWalletPayment(bill: bill, credential: token)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
 }
 private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
     static let cancellations = Mutex(0)
@@ -96,9 +96,9 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
     #expect(try SmartLaundryDiscovery.washerQRCode(from: [other, link, link]) == link)
     for candidates in [[link, sampleQR], [other], [link + "&cd=2"], [link + "a"],
                        [link.replacingOccurrences(of: ".cn/", with: ".cn.example.org/")]] {
-        #expect(throws: SmartLaundryCheckoutError.invalidCode) {
+        #expect {
             try SmartLaundryDiscovery.washerQRCode(from: candidates)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .input }
     }
     let washer = try await checkoutService().scanWasher(qrCode: link, credential: SmartLaundryCredential(token: "demo"))
     #expect(washer.deviceID == "A")
@@ -108,12 +108,12 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
     let washer = try await api.scanWasher(qrCode: sampleQR, credential: token)
     let bill = try await api.fetchBill(orderID: "3", washer: washer, credential: token)
     #expect(bill.pending && !bill.canPayDirectly && bill.amountFen == 100)
-    await #expect(throws: SmartLaundryCheckoutError.unavailable) {
+    await #expect {
         try await api.prepareWalletPayment(bill: bill, credential: token)
-    }
-    await #expect(throws: SmartLaundryCheckoutError.mismatch) {
+    } throws: { ($0 as? WUSTFailure)?.code == .unavailable }
+    await #expect {
         try await api.cancelWasherOrder(bill: bill, credential: token)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
 }
 @Test func smartLaundryCheckoutCancelOnce() async throws {
     CheckoutProtocol.cancellations.withLock { $0 = 0 }
@@ -133,7 +133,7 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
         return
     }
     let other = try await api.fetchBill(orderID: "6", washer: washer, credential: token)
-    await #expect(throws: SmartLaundryCheckoutError.mismatch) {
+    await #expect {
         try await api.prepareWalletPayment(bill: other, credential: token)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
 }

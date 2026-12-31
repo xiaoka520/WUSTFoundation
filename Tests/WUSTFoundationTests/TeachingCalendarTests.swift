@@ -31,20 +31,20 @@ struct TeachingCalendarTests {
 
     @Test func unrelatedTextCannotBecomeAWeekAnchor() throws {
         let date = try AcademicDate(yyyyMMdd: "20261105")
-        #expect(throws: TimetableError.teachingWeekNotFound) {
+        #expect {
             try TeachingCalendarParser().parse(from: "<p>第10周/22周</p><script>var message='第10周/22周';</script>", referenceDate: date)
-        }
-        #expect(throws: TimetableError.teachingWeekNotFound) {
+        } throws: { ($0 as? WUSTFailure)?.code == .missing }
+        #expect {
             try TeachingCalendarParser().parse(from: "<div>没有周次标签的示例片段</div>", referenceDate: date)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .missing }
     }
 
     @Test func conflictingWeekLabelsAreRejected() throws {
         let html = ##"<li id='li_showWeek'>第9周/22周</li><script>$("#li_showWeek").html('<span>第10周</span>/22周');</script>"##
         let date = try AcademicDate(yyyyMMdd: "20261105")
-        #expect(throws: TimetableError.invalidTeachingWeek) {
+        #expect {
             try TeachingCalendarParser().parse(from: html, referenceDate: date)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .format }
     }
 
     @Test func sundayAndMondayFallInDifferentWeeks() throws {

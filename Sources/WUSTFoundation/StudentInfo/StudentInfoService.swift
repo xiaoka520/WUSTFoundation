@@ -51,6 +51,11 @@ public struct StudentInfoService {
     }
     
     public func fetchStudentInfo(cookie: String, using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> StudentInfo {
+        do { return try await fetchStudentInfoCore(cookie: cookie, using: session, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.teaching.outward(error) }
+    }
+
+    func fetchStudentInfoCore(cookie: String, using session: URLSession, diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> StudentInfo {
         guard let url = URL(string: "https://bkjx.wust.edu.cn/jsxsd/grxx/xsxx") else {
             throw StudentInfoServiceError.invalidURL
         }

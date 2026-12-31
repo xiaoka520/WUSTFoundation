@@ -50,9 +50,9 @@ struct CampusCardCaptchaQualityTests {
         #expect(try !recognizer.hasSuspectedClipping(imageData: Self.png([(20, 3, 10, 20)])))
         #expect(try !recognizer.hasSuspectedClipping(imageData: Self.png([(0, 0, 120, 1), (20, 3, 10, 20)])))
         #expect(try !recognizer.hasSuspectedClipping(imageData: Self.png([(20, 2, 8, 18), (23, 0, 1, 2)])))
-        #expect(throws: CampusCardCaptchaRecognitionError.invalidImage) {
+        #expect {
             try recognizer.hasSuspectedClipping(imageData: Data())
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .invalidImage }
     }
 
     private func session() -> URLSession {
@@ -74,9 +74,9 @@ struct CampusCardCaptchaQualityTests {
         #expect(CardQualityProtocol.paths == ["/server/home/imgCode"])
 
         // Stop at the mock preparation endpoint, before any password submission.
-        await #expect(throws: CampusCardError.httpStatus(503)) {
+        await #expect {
             try await challenge.login(account: "fixture", password: "012345")
-        }
+        } throws: { ($0 as? WUSTFailure)?.reason == .http(503) }
         #expect(CardQualityProtocol.paths == ["/server/home/imgCode", "/server/auth/getEncrypt"])
     }
 

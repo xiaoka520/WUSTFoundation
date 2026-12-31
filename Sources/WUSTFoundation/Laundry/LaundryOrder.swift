@@ -17,13 +17,13 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
         id = try container.decode(String.self, forKey: .id)
         orderType = try container.decode(Int.self, forKey: .orderType)
         orderStatus = try container.decode(Int.self, forKey: .orderStatus)
-        if let text = try? container.decode(String.self, forKey: .payPrice) {
-            payPrice = try? JSONDecoder().decode(Decimal.self, from: Data(text.utf8))
-        } else {
-            payPrice = try? container.decode(Decimal.self, forKey: .payPrice)
+        payPrice = try container.optionalAmount(forKey: .payPrice)
+        do { createdAt = try Self.parseTime(container.decodeIfPresent(String.self, forKey: .createTime)) }
+        catch {
+            // The provider also returns placeholder dates. Keep the order without inventing a date.
+            ParsingDiagnostics.recordFallback(error)
+            createdAt = nil
         }
-        let createTime = try? container.decode(String.self, forKey: .createTime)
-        createdAt = try? Self.parseTime(createTime)
         machineName = try container.decodeIfPresent(String.self, forKey: .machineName)
         shopName = try container.decodeIfPresent(String.self, forKey: .shopName)
         machineFunctionName = try container.decodeIfPresent(String.self, forKey: .machineFunctionName)
@@ -63,5 +63,19 @@ public struct LaundryOrderSnapshot: Sendable {
         guard let remainingSeconds else { return nil }
         let elapsed = max(0, date.timeIntervalSince(observedAt))
         return max(0, remainingSeconds - Int(min(elapsed.rounded(.down), Double(remainingSeconds))))
+    }
+}
+
+
+extension KeyedDecodingContainer {
+    func optionalAmount(forKey key: Key) throws -> Decimal? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        if let text = try? decode(String.self, forKey: key) {
+            do { return try JSONDecoder().decode(Decimal.self, from: Data(text.utf8)) }
+            catch {
+                throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Invalid amount")
+            }
+        }
+        return try decode(Decimal.self, forKey: key)
     }
 }

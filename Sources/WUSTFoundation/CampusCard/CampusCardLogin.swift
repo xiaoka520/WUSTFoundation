@@ -17,6 +17,11 @@ public struct CampusCardLogin: Sendable {
     }
 
     public static func challenge() async throws -> Self {
+        do { return try await challengeCore() }
+        catch { throw WUSTOperation.cardLogin.outward(error) }
+    }
+
+    static func challengeCore() async throws -> Self {
         try await challenge(session: URLSession(configuration: .ephemeral))
     }
 
@@ -38,6 +43,11 @@ public struct CampusCardLogin: Sendable {
 
     /// Recognize only this challenge. No credentials are submitted by recognition.
     public func recognizedCaptcha() async throws -> String {
+        do { return try await recognizedCaptchaCore() }
+        catch { throw WUSTOperation.cardLogin.outward(error) }
+    }
+
+    func recognizedCaptchaCore() async throws -> String {
         try Task.checkCancellation()
         let bytes = imageData
         let code = try await Task.detached(priority: .userInitiated) {
@@ -49,6 +59,11 @@ public struct CampusCardLogin: Sendable {
 
     /// One explicit login using CNN recognition. No automatic password retries or CAS login.
     public func login(account: String, password: String) async throws -> CampusCardClient {
+        do { return try await loginCore(account: account, password: password) }
+        catch { throw WUSTOperation.cardLogin.outward(error) }
+    }
+
+    func loginCore(account: String, password: String) async throws -> CampusCardClient {
         guard Self.isValidPassword(password) else { throw CampusCardError.invalidCardPassword }
         let code = try await recognizedCaptcha()
         try Task.checkCancellation()
@@ -57,6 +72,11 @@ public struct CampusCardLogin: Sendable {
 
     /// A single explicit submission using the campus card password, never the CAS session.
     public func login(account: String, password: String, captcha: String) async throws -> CampusCardClient {
+        do { return try await loginCore(account: account, password: password, captcha: captcha) }
+        catch { throw WUSTOperation.cardLogin.outward(error) }
+    }
+
+    func loginCore(account: String, password: String, captcha: String) async throws -> CampusCardClient {
         let user = account.trimmingCharacters(in: .whitespacesAndNewlines)
         let code = captcha.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.isValidPassword(password) else { throw CampusCardError.invalidCardPassword }

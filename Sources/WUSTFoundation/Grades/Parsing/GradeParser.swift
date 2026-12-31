@@ -5,6 +5,11 @@ public struct GradeParser: Sendable {
     public init() {}
 
     public func parse(from html: String, query: GradeQuery = GradeQuery()) throws -> GradeReport {
+        do { return try parseCore(from: html, query: query) }
+        catch { throw WUSTOperation.grade.outward(error) }
+    }
+
+    func parseCore(from html: String, query: GradeQuery = GradeQuery()) throws -> GradeReport {
         let document = try SwiftSoup.parse(html)
         guard let table = try document.getElementById("dataList") else { throw ParsingDiagnostics.failure(GradeError.tableNotFound, "missing dataList") }
         let rows = try table.select("tr").array().filter { row in

@@ -27,6 +27,11 @@ public struct StudentAvatarService: Sendable {
     public init() {}
 
     public func fetchAvatar(using session: URLSession) async throws -> Data? {
+        do { return try await fetchAvatarCore(using: session) }
+        catch { throw WUSTOperation.personalProfile.outward(error) }
+    }
+
+    func fetchAvatarCore(using session: URLSession) async throws -> Data? {
         var components = URLComponents(string: "https://auth.wust.edu.cn/personalInfo/UserData/user/queryUserData")!
         components.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
         let url = components.url!
@@ -79,6 +84,14 @@ public struct StudentAvatarService: Sendable {
         guard result.code == "0" else { throw StudentAvatarError.rejected(result.code) }
         guard let fields = result.datas else { throw WUSTOperation.personalProfile.issue(.missing, "datas") }
         return try decodeImage(fields.headImageIcon)
+    }
+
+    static func optionalImage(_ value: String?) -> Data? {
+        do { return try decodeImage(value) }
+        catch {
+            ParsingDiagnostics.recordFallback(error)
+            return nil
+        }
     }
 
     static func decodeImage(_ value: String?) throws -> Data? {

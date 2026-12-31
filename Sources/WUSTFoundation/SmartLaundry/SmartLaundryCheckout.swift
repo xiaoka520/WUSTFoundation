@@ -52,6 +52,11 @@ public enum SmartLaundryCheckoutError: Error, LocalizedError {
 }
 extension SmartLaundryDiscovery {
     public static func washerQRCode(from candidates: [String]) throws -> String {
+        do { return try washerQRCodeCore(from: candidates) }
+        catch { throw WUSTOperation.laundryDiscovery.outward(error) }
+    }
+
+    static func washerQRCodeCore(from candidates: [String]) throws -> String {
         let codes = Set(candidates.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter(isWasherLink))
         guard codes.count == 1, let code = codes.first else { throw SmartLaundryCheckoutError.invalidCode }
@@ -74,6 +79,11 @@ extension SmartLaundryDiscovery {
         }
     }
     public func scanWasher(qrCode: String, credential: SmartLaundryCredential) async throws -> SmartLaundryWasher {
+        do { return try await scanWasherCore(qrCode: qrCode, credential: credential) }
+        catch { throw WUSTOperation.laundryDiscovery.outward(error) }
+    }
+
+    func scanWasherCore(qrCode: String, credential: SmartLaundryCredential) async throws -> SmartLaundryWasher {
         let raw = try Self.washerQRCode(from: [qrCode])
         let scan = try await request("devices/scanWasherCode", credential: credential, body: ["qrCode": raw])
         guard let result = (scan["data"] as? Object)?["result"] as? Object,
@@ -107,6 +117,12 @@ extension SmartLaundryDiscovery {
     }
     public func createWasherOrder(washer: SmartLaundryWasher, program: SmartLaundryProgram,
                                   credential: SmartLaundryCredential) async throws -> String {
+        do { return try await createWasherOrderCore(washer: washer, program: program, credential: credential) }
+        catch { throw WUSTOperation.laundryChange.outward(error) }
+    }
+
+    func createWasherOrderCore(washer: SmartLaundryWasher, program: SmartLaundryProgram,
+                                  credential: SmartLaundryCredential) async throws -> String {
         guard washer.canOrder, washer.programs.contains(program) else { throw SmartLaundryError.invalidInput }
         let response = try await request("orders/create", credential: credential, body: [
             "type": 1, "deviceTypeId": washer.deviceTypeID, "deviceId": washer.deviceID,
@@ -119,6 +135,11 @@ extension SmartLaundryDiscovery {
         return id
     }
     public func fetchBill(orderID: String, washer: SmartLaundryWasher, credential: SmartLaundryCredential) async throws -> SmartLaundryBill {
+        do { return try await fetchBillCore(orderID: orderID, washer: washer, credential: credential) }
+        catch { throw WUSTOperation.laundryOrder.outward(error) }
+    }
+
+    func fetchBillCore(orderID: String, washer: SmartLaundryWasher, credential: SmartLaundryCredential) async throws -> SmartLaundryBill {
         let data = try await orderDetail(id: orderID, credential: credential, includePrice: true)
         guard orderField(data["deviceId"]) == washer.deviceID,
               let paid = integer(data["payFlag"]), [0,1].contains(paid),
@@ -151,6 +172,11 @@ extension SmartLaundryDiscovery {
         return (status == 10 || status == 17) && integer(data["payFlag"]) == 0
     }
     public func cancelWasherOrder(bill: SmartLaundryBill, credential: SmartLaundryCredential) async throws {
+        do { return try await cancelWasherOrderCore(bill: bill, credential: credential) }
+        catch { throw WUSTOperation.laundryChange.outward(error) }
+    }
+
+    func cancelWasherOrderCore(bill: SmartLaundryBill, credential: SmartLaundryCredential) async throws {
         guard bill.pending else { throw SmartLaundryError.invalidInput }
         let id = bill.orderID
         let detail = try await orderDetail(id: id, credential: credential)
@@ -171,6 +197,11 @@ extension SmartLaundryDiscovery {
         return Int(NSDecimalNumber(decimal: yuan * 100).stringValue)
     }
     public func prepareWalletPayment(bill: SmartLaundryBill, credential: SmartLaundryCredential) async throws -> SmartLaundryWalletAction {
+        do { return try await prepareWalletPaymentCore(bill: bill, credential: credential) }
+        catch { throw WUSTOperation.laundryChange.outward(error) }
+    }
+
+    func prepareWalletPaymentCore(bill: SmartLaundryBill, credential: SmartLaundryCredential) async throws -> SmartLaundryWalletAction {
         guard let channel = bill.channel else { throw SmartLaundryCheckoutError.unavailable }
         var query = ["orderId": bill.orderID, "channel": channel, "payVersion": "1"]
         if channel == "alipayF2F" { query["alipayF2FNoAds"] = "true" }
@@ -218,6 +249,11 @@ extension SmartLaundryDiscovery {
         return outer.url
     }
     public func isPaymentConfirmed(orderID: String, credential: SmartLaundryCredential) async throws -> Bool {
+        do { return try await isPaymentConfirmedCore(orderID: orderID, credential: credential) }
+        catch { throw WUSTOperation.laundryOrder.outward(error) }
+    }
+
+    func isPaymentConfirmedCore(orderID: String, credential: SmartLaundryCredential) async throws -> Bool {
         guard !orderID.isEmpty, orderID.utf8.allSatisfy({ (48...57).contains($0) }) else { throw SmartLaundryError.invalidInput }
         let result = try await request("app/payment/\(orderID)/lastPayStatus", credential: credential)
         guard let status = integer((result["data"] as? Object)?["status"]) else { throw WUSTOperation.laundryOrder.badField((result["data"] as? Object)?["status"], "data.status", expected: Int.self) }

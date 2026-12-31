@@ -147,9 +147,13 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
 
     /// One on-demand exchange after loginRequired. Persist the returned pair together.
     public func renewed() async throws -> Self {
+        do { return try await renewedCore() }
+        catch { throw WUSTOperation.refresh.outward(error) }
+    }
+
+    func renewedCore() async throws -> Self {
         guard let refresh = snapshot.refreshToken else {
-            if ParsingDiagnostics.trace != nil { throw WUSTFailureReason.campusCard(.noRefresh) }
-            throw CampusCardError.loginRequired
+            throw WUSTFailureReason.campusCard(.noRefresh)
         }
         try Task.checkCancellation()
         let next: CampusCardSessionSnapshot = try await CampusCardHTTP(session: session)
@@ -160,6 +164,11 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
 
     /// Independent of dormitory binding. A missing or masked balance is never zero.
     public func cardBalance() async throws -> Decimal {
+        do { return try await cardBalanceCore() }
+        catch { throw WUSTOperation.balance.outward(error) }
+    }
+
+    func cardBalanceCore() async throws -> Decimal {
         let info: UserInfo = try await post("user/info")
         guard let amount = info.user.balance.number else {
             throw WUSTOperation.balance.issue(.format, "resultData.user.balance")
@@ -178,6 +187,11 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
 
     /// Query the bound meter without changing any selection or binding.
     public func electricity() async throws -> CampusElectricityReading {
+        do { return try await electricityCore() }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func electricityCore() async throws -> CampusElectricityReading {
         guard let meter = try await defaultElectricityPath().last else { throw CampusCardError.missingRoom }
         return try await electricity(at: meter)
     }
@@ -185,6 +199,11 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     /// Read the school's current default as a picker path, or [] if there is no bound room.
     /// A failed request throws, so it cannot be mistaken for permission to bind a new default.
     public func defaultElectricityPath() async throws -> [CampusElectricityLocation] {
+        do { return try await defaultElectricityPathCore() }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func defaultElectricityPathCore() async throws -> [CampusElectricityLocation] {
         try await checkElectricity()
         let config: Config = try await post("utilities/config", Self.electric)
         guard let location = config.location, let room = location["room"]?.text,
@@ -214,6 +233,13 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     /// Start with nil. Pass a returned nonterminal choice to load its children.
     /// The server can skip levels (e.g. requesting unit may return level).
     public func electricityLocations(
+        under parent: CampusElectricityLocation? = nil
+    ) async throws -> [CampusElectricityLocation] {
+        do { return try await electricityLocationsCore(under: parent) }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func electricityLocationsCore(
         under parent: CampusElectricityLocation? = nil
     ) async throws -> [CampusElectricityLocation] {
         if parent == nil { try await checkElectricity() }
@@ -264,6 +290,11 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
 
     /// Resolve only server-offered choices. Never bind, guess by display name or reuse an old owner.
     public func electricityPath(for bookmark: CampusElectricityLocation.Bookmark) async throws -> [CampusElectricityLocation] {
+        do { return try await electricityPathCore(for: bookmark) }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func electricityPathCore(for bookmark: CampusElectricityLocation.Bookmark) async throws -> [CampusElectricityLocation] {
         try await checkElectricity()
         return try await resolveElectricityPath(bookmark)
     }
@@ -271,6 +302,12 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     /// Use only during the same refresh as defaultElectricityPath(), which already
     /// checked service availability. Still resolve every choice on the current server.
     public func electricityPath(for bookmark: CampusElectricityLocation.Bookmark,
+                                alongside primary: CampusElectricityLocation) async throws -> [CampusElectricityLocation] {
+        do { return try await electricityPathCore(for: bookmark, alongside: primary) }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func electricityPathCore(for bookmark: CampusElectricityLocation.Bookmark,
                                 alongside primary: CampusElectricityLocation) async throws -> [CampusElectricityLocation] {
         guard primary.owner == owner, primary.isMeter else { throw CampusCardError.invalidSelection }
         return try await resolveElectricityPath(bookmark)
@@ -295,6 +332,11 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
 
     /// Read a terminal selection without changing the school's default binding.
     public func electricity(at location: CampusElectricityLocation) async throws -> CampusElectricityReading {
+        do { return try await electricityCore(at: location) }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func electricityCore(at location: CampusElectricityLocation) async throws -> CampusElectricityReading {
         guard location.owner == owner, location.isMeter else { throw CampusCardError.invalidSelection }
         return try await meter(location.fields, address: location.address)
     }
@@ -302,6 +344,11 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     /// Changes the school-side default. Submit once, then verify the full location via config.
     /// If the outcome is uncertain, read the default again instead of replaying the write.
     public func bindElectricity(at location: CampusElectricityLocation) async throws {
+        do { return try await bindElectricityCore(at: location) }
+        catch { throw WUSTOperation.cardChange.outward(error) }
+    }
+
+    func bindElectricityCore(at location: CampusElectricityLocation) async throws {
         guard location.owner == owner, location.isMeter, location.fields["room"] != nil else {
             throw CampusCardError.invalidSelection
         }
@@ -356,6 +403,11 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
     }
 
     public func pickupRecords() async throws -> [CampusCardPickupRecord] {
+        do { return try await pickupRecordsCore() }
+        catch { throw WUSTOperation.pickupRecords.outward(error) }
+    }
+
+    func pickupRecordsCore() async throws -> [CampusCardPickupRecord] {
         let response: PickupResponse = try await CampusCardHTTP(session: session)
             .response("card/pickupList", [String: String](), token: snapshot.accessToken)
         return response.records
@@ -386,9 +438,9 @@ struct CampusCardHTTP: Sendable {
         let start = DispatchTime.now().uptimeNanoseconds
         let reads = ["user/info", "user/tradeListType", "user/tradeListConfig", "user/tradeListByPage",
                      "user/balanceTradeList", "card/pickupList"]
-        let readOnly = trace?.operation.service == .campusCard && trace?.retry == 0 && reads.contains(path)
+        let readOnly = (trace?.retry ?? 0) == 0 && reads.contains(path)
         let response = try await HTTPTransport().send(request, using: session, replay: readOnly ? .readOnly : .never,
-                                                      redirect: .reject, maximumResponseBytes: trace == nil ? nil : 8_000_000)
+                                                      redirect: .reject, maximumResponseBytes: 8_000_000)
         if let trace {
             trace.report(start: start, status: response.http.statusCode, expected: .json,
                          actual: ParsingDiagnostics.shape(response.data), mime: response.http.mimeType)
@@ -560,6 +612,11 @@ public struct CampusCardPaymentSettings: Sendable, Equatable {
 
 extension CampusCardClient {
     public func paymentSettings() async throws -> CampusCardPaymentSettings {
+        do { return try await paymentSettingsCore() }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func paymentSettingsCore() async throws -> CampusCardPaymentSettings {
         let info: PaymentInfo = try await post("user/info")
         return try await CampusCardPaymentSettings(
             facePayEnabled: facePayEnabled(),
@@ -570,18 +627,35 @@ extension CampusCardClient {
 
     /// Read only the face payment switch. A hidden switch returns nil.
     public func facePayEnabled() async throws -> Bool? {
+        do { return try await facePayEnabledCore() }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func facePayEnabledCore() async throws -> Bool? {
         let config: PayConfig = try await post("user/payConfig")
         return config.facePayDisable == true ? nil : config.facePayEnable
     }
 
     /// Read only the requested card's limits without querying face payment.
     public func paymentLimits(for card: CampusCardPaymentCard) async throws -> CampusCardPaymentLimits? {
+        do { return try await paymentLimitsCore(for: card) }
+        catch { throw WUSTOperation.cardQuery.outward(error) }
+    }
+
+    func paymentLimitsCore(for card: CampusCardPaymentCard) async throws -> CampusCardPaymentLimits? {
         let info: PaymentInfo = try await post("user/info")
         return try info.user.limits(for: card)
     }
 
     /// Replaces both limits for the selected card in yuan. No automatic retry.
     public func updatePaymentLimits(
+        for card: CampusCardPaymentCard, perTransaction: Decimal, daily: Decimal
+    ) async throws {
+        do { return try await updatePaymentLimitsCore(for: card, perTransaction: perTransaction, daily: daily) }
+        catch { throw WUSTOperation.cardChange.outward(error) }
+    }
+
+    func updatePaymentLimitsCore(
         for card: CampusCardPaymentCard, perTransaction: Decimal, daily: Decimal
     ) async throws {
         func amount(_ value: Decimal) throws -> String {
@@ -597,6 +671,11 @@ extension CampusCardClient {
 
     /// Verify the campus card password once before enabling face payments.
     public func enableFacePay(password: String) async throws {
+        do { return try await enableFacePayCore(password: password) }
+        catch { throw WUSTOperation.cardChange.outward(error) }
+    }
+
+    func enableFacePayCore(password: String) async throws {
         guard CampusCardLogin.isValidPassword(password) else { throw CampusCardError.invalidCardPassword }
         let http = CampusCardHTTP(session: session)
         let token = snapshot.accessToken
@@ -615,6 +694,11 @@ extension CampusCardClient {
 
     /// Call only after the user confirms disabling face payments.
     public func disableFacePay() async throws {
+        do { return try await disableFacePayCore() }
+        catch { throw WUSTOperation.cardChange.outward(error) }
+    }
+
+    func disableFacePayCore() async throws {
         try await setFacePay(false)
     }
 

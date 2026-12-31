@@ -25,6 +25,15 @@ public struct NoticeService: Sendable {
         at pageURL: URL? = nil,
         using session: URLSession
     ) async throws -> NoticePage {
+        do { return try await fetchPageCore(source: source, at: pageURL, using: session) }
+        catch { throw WUSTOperation.notice.outward(error) }
+    }
+
+    func fetchPageCore(
+        source: NoticeSource,
+        at pageURL: URL? = nil,
+        using session: URLSession
+    ) async throws -> NoticePage {
         let url = pageURL ?? source.listURL
         guard NoticeURL.isList(url, source: source) else { throw NoticeError.unsupportedURL }
         _ = try datePolicy.resolve()
@@ -37,6 +46,11 @@ public struct NoticeService: Sendable {
     }
 
     public func fetchDetail(_ summary: NoticeSummary, using session: URLSession) async throws -> NoticeDetail {
+        do { return try await fetchDetailCore(summary, using: session) }
+        catch { throw WUSTOperation.notice.outward(error) }
+    }
+
+    func fetchDetailCore(_ summary: NoticeSummary, using session: URLSession) async throws -> NoticeDetail {
         guard NoticeURL.isUniversityURL(summary.url), NoticeURL.isArticle(summary.url) else {
             throw NoticeError.unsupportedURL
         }
@@ -66,6 +80,11 @@ public struct NoticeService: Sendable {
     }
 
     public func fetchPDF(_ document: NoticeDocument, using session: URLSession) async throws -> Data {
+        do { return try await fetchPDFCore(document, using: session) }
+        catch { throw WUSTOperation.notice.outward(error) }
+    }
+
+    func fetchPDFCore(_ document: NoticeDocument, using session: URLSession) async throws -> Data {
         guard maximumPDFBytes > 0 else { throw NoticeError.invalidConfiguration }
         guard NoticeURL.isUniversityURL(document.url), document.url.pathExtension.lowercased() == "pdf",
               NoticeURL.isUniversityURL(document.sourceURL), NoticeURL.isArticle(document.sourceURL) else {

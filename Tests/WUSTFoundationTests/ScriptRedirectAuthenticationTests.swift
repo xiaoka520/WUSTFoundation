@@ -64,9 +64,9 @@ struct ScriptRedirectAuthenticationTests {
         let client = try Self.client()
         _ = try await client.adoptUndergraduateWebSession([testUndergraduateCookie()])
         let term = AcademicTerm(id: "2026-2027-1", name: "示例学期")
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             _ = try await client.fetchTimetable(term: term)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
         // The client must now regard the session as invalid rather than retrying the same cookie forever.
         let result = try await client.ensureSession()
         #expect(!isAuthenticated(result))

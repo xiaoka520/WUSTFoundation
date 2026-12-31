@@ -96,9 +96,9 @@ struct AuthServerLoginPreparationTests {
         try await client.logout()
         try await client.prepareAuthServerLogin()
         #expect(fixture.requests().count == 6)
-        await #expect(throws: SliderCaptchaError.rejected(0)) {
+        await #expect {
             try await client.loginWithAuthServer(password: "synthetic-password", maxSliderAttempts: 1)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .sliderRejected }
         #expect(fixture.requests().count == 7)
         #expect(fixture.requests().allSatisfy { $0.httpMethod != "POST" || $0.url?.lastPathComponent == "verifySliderCaptcha.htl" })
         try await client.prepareAuthServerLogin()

@@ -6,11 +6,22 @@ extension WUSTLoginClient {
     /// becomes unusable after logout or adoption of a different session generation.
     public func makePasskeyRegistration(deviceName: String = PasskeyApplicationIdentity.defaultApplicationName,
                                          applicationName: String? = nil) async throws -> AuthServerPasskeyRegistration {
+        do { return try await makePasskeyRegistrationCore(deviceName: deviceName, applicationName: applicationName) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func makePasskeyRegistrationCore(deviceName: String = PasskeyApplicationIdentity.defaultApplicationName,
+                                         applicationName: String? = nil) async throws -> AuthServerPasskeyRegistration {
         try await makePasskeyFlow(deviceName: deviceName, applicationName: applicationName, allowsRegistration: true)
     }
 
     /// A removal-only flow: attempting registration on it fails before any school request.
     public func makePasskeyRemoval(applicationName: String? = nil) async throws -> AuthServerPasskeyRegistration {
+        do { return try await makePasskeyRemovalCore(applicationName: applicationName) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func makePasskeyRemovalCore(applicationName: String? = nil) async throws -> AuthServerPasskeyRegistration {
         let name = (applicationName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return try await makePasskeyFlow(deviceName: name.isEmpty ? PasskeyApplicationIdentity.defaultApplicationName : name,
                                   applicationName: applicationName, allowsRegistration: false)

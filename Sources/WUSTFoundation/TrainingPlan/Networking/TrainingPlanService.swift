@@ -4,6 +4,11 @@ public struct TrainingPlanService: Sendable {
     public init() {}
 
     public func fetchTrainingPlan(cookie: String, using session: URLSession) async throws -> TrainingPlan {
+        do { return try await fetchTrainingPlanCore(cookie: cookie, using: session) }
+        catch { throw WUSTOperation.trainingPlan.outward(error) }
+    }
+
+    func fetchTrainingPlanCore(cookie: String, using session: URLSession) async throws -> TrainingPlan {
         guard !cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TrainingPlanError.authenticationRequired
         }

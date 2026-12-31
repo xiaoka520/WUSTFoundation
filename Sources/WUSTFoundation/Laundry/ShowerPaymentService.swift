@@ -31,17 +31,32 @@ public struct ShowerPaymentService: Sendable {
         orders = LaundryOrderService(session: session)
     }
     public func createSettlement(preOrderNo: String, credential: LaundryCredential) async throws -> ShowerSettlement {
+        do { return try await createSettlementCore(preOrderNo: preOrderNo, credential: credential) }
+        catch { throw WUSTOperation.showerPayment.outward(error) }
+    }
+
+    func createSettlementCore(preOrderNo: String, credential: LaundryCredential) async throws -> ShowerSettlement {
         try Self.validate(preOrderNo)
         let result: ShowerSettlement = try await post("order/afterPay/creating", fields: ["orderNo": preOrderNo], credential: credential)
         if let id = result.orderID, id.isEmpty { throw WUSTOperation.showerPayment.issue(.format, "orderID") }
         return result
     }
     public func prepareCampusCardPayment(orderID: String, credential: LaundryCredential) async throws -> CampusCardPayment {
+        do { return try await prepareCampusCardPaymentCore(orderID: orderID, credential: credential) }
+        catch { throw WUSTOperation.showerPayment.outward(error) }
+    }
+
+    func prepareCampusCardPaymentCore(orderID: String, credential: LaundryCredential) async throws -> CampusCardPayment {
         try Self.validate(orderID)
         let result: LaundryPayment = try await post("pay/unify/prePay", fields: ["orderNo": orderID, "payType": String(Self.payType)], credential: credential)
         return CampusCardPayment(orderID: orderID, cashierURL: try Self.cashierURL(parameters: result.prepayParameters))
     }
     public func fetchPaymentStatus(orderID: String, credential: LaundryCredential) async throws -> LaundryOrderSnapshot {
+        do { return try await fetchPaymentStatusCore(orderID: orderID, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchPaymentStatusCore(orderID: String, credential: LaundryCredential) async throws -> LaundryOrderSnapshot {
         try Self.validate(orderID)
         return try await orders.fetchOrderDetail(orderID: orderID, credential: credential)
     }

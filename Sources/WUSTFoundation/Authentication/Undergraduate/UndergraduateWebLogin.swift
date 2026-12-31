@@ -14,6 +14,11 @@ public enum UndergraduateWebLogin {
     }
 
     public static func complete(in webView: WKWebView, using client: WUSTLoginClient) async throws -> WUSTLoginResult {
+        do { return try await completeCore(in: webView, using: client) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    static func completeCore(in webView: WKWebView, using client: WUSTLoginClient) async throws -> WUSTLoginResult {
         guard isUndergraduatePage(webView.url) else {
             throw WUSTLoginClientError.notAuthenticated
         }

@@ -27,6 +27,11 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
     private var nonce = ""
     public override init() { super.init() }
     public func solve() async throws -> PTACaptchaResult {
+        do { return try await solveCore() }
+        catch { throw WUSTOperation.ptaLogin.outward(error) }
+    }
+
+    func solveCore() async throws -> PTACaptchaResult {
         guard pending == nil else { throw PTAError.captchaRequired }
         try Task.checkCancellation()
         return try await withTaskCancellationHandler {

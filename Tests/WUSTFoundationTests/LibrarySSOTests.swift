@@ -8,7 +8,7 @@ struct LibrarySSOTests {
         let session = makeSession(mode: 0)
         defer { session.invalidateAndCancel() }
         let stats = try await LibraryService().withLibraryCookie(using: session) { cookie in
-            try await LibraryService().fetchStatistics(cookie: cookie, using: session)
+            try await LibraryService().fetchStatisticsCore(cookie: cookie, using: session)
         }
         #expect(stats.loanCount == 0)
         #expect(LibraryProtocol.state.logins() == 1)
@@ -18,7 +18,7 @@ struct LibrarySSOTests {
         session.configuration.httpCookieStorage?.setCookie(HTTPCookie(properties: [.domain: "libsys.wust.edu.cn", .path: "/", .name: "synthetic", .value: "expired"])!)
         defer { session.invalidateAndCancel() }
         _ = try await LibraryService().withLibraryCookie(using: session) { cookie in
-            try await LibraryService().fetchStatistics(cookie: cookie, using: session)
+            try await LibraryService().fetchStatisticsCore(cookie: cookie, using: session)
         }
         #expect(LibraryProtocol.state.logins() == 1)
     }
@@ -34,7 +34,7 @@ struct LibrarySSOTests {
         }
         await #expect(throws: expected) {
             try await LibraryService().withLibraryCookie(using: session) { cookie in
-                try await LibraryService().fetchStatistics(cookie: cookie, using: session)
+                try await LibraryService().fetchStatisticsCore(cookie: cookie, using: session)
             }
         }
         #expect(LibraryProtocol.state.logins() == 1)
@@ -44,12 +44,12 @@ struct LibrarySSOTests {
         configuration.protocolClasses = [LibraryProtocol.self]
         LibraryProtocol.state.reset(1, storage: configuration.httpCookieStorage!)
         let client = try WUSTLoginClient(username: "fixture", sessionConfiguration: configuration, allowsIPv6: true)
-        await #expect(throws: LibraryError.ssoFailed(.loginForm)) {
+        await #expect {
             try await client.withLibrarySession(renewSession: { destination in
                 #expect(destination == .library)
                 return client
             }) { try await $0.fetchLibraryStatistics() }
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .siteLogin }
         #expect(LibraryProtocol.state.logins() == 2)
     }
 

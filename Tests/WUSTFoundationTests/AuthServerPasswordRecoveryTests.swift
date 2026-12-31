@@ -6,19 +6,17 @@ struct AuthServerPasswordRecoveryTests {
     @Test func smsUsesASeparateCaptchaAndOnlyResetsAfterVerification() async throws {
         let recovery = makeRecovery()
         let accountCaptcha = try await identify(recovery)
-        await #expect(throws: AuthServerPasswordRecoveryError.invalidStep) {
+        await #expect {
             try await recovery.resetPassword(to: "Fixture123!", confirmation: "Fixture123!")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .staleStep }
         let smsCaptcha = try await recovery.loadCaptcha()
-        await #expect(throws: AuthServerPasswordRecoveryError.invalidStep) {
+        await #expect {
             try await recovery.sendSMS(to: "19900000000", captcha: accountCaptcha, answer: "abcd")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .staleStep }
         #expect(try await recovery.sendSMS(to: "19900000000", captcha: smsCaptcha, answer: "abcd") == 45)
-        await #expect(throws: AuthServerPasswordRecoveryError.rejected(
-            code: "bad-code", message: nil, retryAfterSeconds: nil
-        )) {
+        await #expect {
             try await recovery.verifyCode("000000", via: .sms)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .denied }
         try await finish(recovery, via: .sms)
     }
 
@@ -26,9 +24,9 @@ struct AuthServerPasswordRecoveryTests {
         let mail = makeRecovery()
         _ = try await identify(mail)
         #expect(try await mail.sendEmail(to: "test@example.invalid") == 45)
-        await #expect(throws: AuthServerPasswordRecoveryError.invalidStep) {
+        await #expect {
             try await mail.verifyCode("012345", via: .email)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .staleStep }
 
         let weChat = makeRecovery()
         _ = try await identify(weChat)
@@ -43,16 +41,14 @@ struct AuthServerPasswordRecoveryTests {
         let foreign = try #require(URL(string: "https://not-wust.invalid/#/" + route))
         let ambiguous = try #require(URL(string: root + route + "&code=other"))
         for link in [foreign, ambiguous] {
-            await #expect(throws: AuthServerPasswordRecoveryError.invalidInput) {
+            await #expect {
                 try await recovery.verifyEmailLink(link)
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .input }
         }
         let rejected = try #require(URL(string: root + "?type=email&sign=mail%2Bsign%3D&code=expired"))
-        await #expect(throws: AuthServerPasswordRecoveryError.rejected(
-            code: "expired", message: nil, retryAfterSeconds: nil
-        )) {
+        await #expect {
             try await recovery.verifyEmailLink(rejected)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .denied }
         let valid = try #require(URL(string: root + route))
         #expect(try await recovery.verifyEmailLink(valid) == "fixture")
         #expect(try await recovery.passwordRequirements() == ["至少八位"])
@@ -72,9 +68,9 @@ struct AuthServerPasswordRecoveryTests {
         try await recovery.verifyCode("012345", via: method)
         #expect(try await recovery.passwordRequirements() == ["至少八位"])
         try await recovery.resetPassword(to: "Fixture123!", confirmation: "Fixture123!")
-        await #expect(throws: AuthServerPasswordRecoveryError.invalidStep) {
+        await #expect {
             try await recovery.resetPassword(to: "Fixture123!", confirmation: "Fixture123!")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .staleStep }
     }
 
     private func makeRecovery() -> AuthServerPasswordRecovery {

@@ -130,6 +130,11 @@ public struct StudentInfoParser {
     public init() {}
 
     public func parse(from html: String) throws -> StudentInfo {
+        do { return try parseCore(from: html) }
+        catch { throw WUSTOperation.teaching.outward(error) }
+    }
+
+    func parseCore(from html: String) throws -> StudentInfo {
         let table = try findTable(in: html)
 
         let studentID = try parseLabeledField(

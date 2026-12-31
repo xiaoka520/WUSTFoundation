@@ -26,7 +26,10 @@ struct WUSTDemo {
 
     private static func runAndReport() async {
         do { try await run() }
-        catch let error as URLError {
+        catch let failure as WUSTFailure {
+            log("\(failure.localizedDescription) [\(failure.code.rawValue), \(failure.diagnosticID)]")
+            exit(EXIT_FAILURE)
+        } catch let error as URLError {
             log("网络请求失败（URLError \(error.code.rawValue)），未将其判定为凭据失效。")
             exit(EXIT_FAILURE)
         } catch is CancellationError {
@@ -311,7 +314,7 @@ struct WUSTDemo {
                         log("筛选条件已在响应表单中确认；详细课表内容\(captured.weeklyContentChanged == true ? "有变化" : "相同，仍需结合该周课程核对")。")
                     }
                     log("原始 HTML 与请求条件、编码及摘要均已保存在本地。解析查询请使用菜单 5。")
-                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                } catch let failure as WUSTFailure where failure.code == .teachingUnavailable {
                     log("教务暂不可用，学校会话已保留。")
                 }
             case "5":
@@ -319,9 +322,9 @@ struct WUSTDemo {
                     try await TimetableDemo.run(using: activeClient)
                 } catch let error as TimetableError {
                     log(TimetableDemo.errorMessage(for: error))
-                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                } catch let failure as WUSTFailure where failure.code == .teachingUnavailable {
                     log("教务暂不可用，学校会话已保留。")
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("课表查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
                     return
@@ -331,9 +334,9 @@ struct WUSTDemo {
                     try await TeachingCalendarDemo.run(using: activeClient)
                 } catch let error as TimetableError {
                     log(TimetableDemo.errorMessage(for: error))
-                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                } catch let failure as WUSTFailure where failure.code == .teachingUnavailable {
                     log("教务暂不可用，学校会话已保留。")
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("教学周查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
                     return
@@ -345,9 +348,9 @@ struct WUSTDemo {
                     try await TrainingPlanDemo.run(using: activeClient)
                 } catch let error as TrainingPlanError {
                     log(TrainingPlanDemo.errorMessage(for: error))
-                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                } catch let failure as WUSTFailure where failure.code == .teachingUnavailable {
                     log("教务暂不可用，学校会话已保留。")
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("培养方案查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
                     return
@@ -357,9 +360,9 @@ struct WUSTDemo {
                     try await GradeDemo.run(using: activeClient)
                 } catch let error as GradeError {
                     log(GradeDemo.errorMessage(for: error))
-                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                } catch let failure as WUSTFailure where failure.code == .teachingUnavailable {
                     log("教务暂不可用，学校会话已保留。")
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("成绩查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
                     return
@@ -369,9 +372,9 @@ struct WUSTDemo {
                     try await ExamDemo.run(using: activeClient)
                 } catch let error as ExamError {
                     log(ExamDemo.errorMessage(for: error))
-                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                } catch let failure as WUSTFailure where failure.code == .teachingUnavailable {
                     log("教务暂不可用，学校会话已保留。")
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("考试安排查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
                     return
@@ -381,9 +384,9 @@ struct WUSTDemo {
                     try await CreditProgressDemo.run(using: activeClient)
                 } catch let error as CreditProgressError {
                     log(CreditProgressDemo.errorMessage(for: error))
-                } catch WUSTLoginClientError.teachingSessionUnavailable {
+                } catch let failure as WUSTFailure where failure.code == .teachingUnavailable {
                     log("教务暂不可用，学校会话已保留。")
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("学分查询需要重新处理登录状态。")
                     _ = describe(try await activeClient.ensureSession())
                     return
@@ -393,7 +396,7 @@ struct WUSTDemo {
                     try await LibraryDemo.run(using: activeClient)
                 } catch let error as LibraryError {
                     log(LibraryDemo.errorMessage(for: error))
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("图书馆查询需要有效的图书馆会话，新版跨系统自动登录尚未接入。")
                     _ = describe(try await activeClient.ensureSession())
                     return
@@ -403,7 +406,7 @@ struct WUSTDemo {
                     try await CampusShuttleDemo.run(using: activeClient)
                 } catch let error as CampusShuttleError {
                     log(CampusShuttleDemo.errorMessage(for: error))
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("校车查询需要有效的门户会话，新版跨系统自动登录尚未接入。")
                     return
                 }
@@ -412,7 +415,7 @@ struct WUSTDemo {
                     try await SecondClassDemo.run(using: activeClient)
                 } catch let error as SecondClassError {
                     log(SecondClassDemo.errorMessage(for: error))
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("第二课堂查询需要有效的学工会话，新版跨系统自动登录尚未接入。")
                     return
                 }
@@ -421,7 +424,7 @@ struct WUSTDemo {
                     let zhs = try await activeClient.prepareZhihuishuSession()
                     let tasks = try await zhs.fetchCourseTasks()
                     log("学校登录智慧树成功，课程 \(tasks.courses.count) 门，作业 \(tasks.assignments.count) 项，考试 \(tasks.exams.count) 项，读取异常 \(tasks.issues.count) 项。")
-                } catch WUSTLoginClientError.notAuthenticated {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("请先重新登录学校账号。")
                 } catch {
                     log("智慧树登录或查询失败，错误类型为 \(type(of: error))。")
@@ -433,7 +436,7 @@ struct WUSTDemo {
                     } else {
                         log("个人中心尚未设置头像。")
                     }
-                } catch StudentAvatarError.authenticationRequired {
+                } catch let failure as WUSTFailure where failure.code == .expired {
                     log("个人中心会话需要重新登录，请通过登录菜单完成认证后重试。")
                 }
             default:

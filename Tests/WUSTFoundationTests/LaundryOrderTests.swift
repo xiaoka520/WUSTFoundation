@@ -45,9 +45,9 @@ struct LaundryOrderTests {
         let expired = LaundryCredential(
             userID: "fixture", firstVerifiedAt: .now, lastVerifiedAt: .now, token: "expired"
         )
-        await #expect(throws: LaundryAuthError.loginRequired) {
+        await #expect {
             try await service().fetchOrders(credential: expired)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
     }
 }
 private final class LaundryOrderProtocol: URLProtocol, @unchecked Sendable {

@@ -83,7 +83,7 @@ extension AuthServerPasskeyTests {
         do {
             _ = try await authenticator.create(optionsJSON: JSONSerialization.data(withJSONObject: options))
             Issue.record("A foreign relying party must be rejected before OS authorization")
-        } catch LocalPasskeyAuthenticator.Failure.unsupportedAlgorithm { }
+        } catch let failure as WUSTFailure { #expect(failure.code == .unavailable) }
     }
 
     @Test func coseEncodingUsesCBORNegativeAlgorithmAndCoordinateLengths() {

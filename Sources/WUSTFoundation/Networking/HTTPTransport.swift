@@ -22,6 +22,8 @@ struct HTTPTransport: Sendable {
                     }
                 } else {
                     result = try await session.data(for: request, delegate: gate)
+                    ParsingDiagnostics.trace?.report(start: started, status: (result.1 as? HTTPURLResponse)?.statusCode,
+                        actual: ParsingDiagnostics.shape(result.0), mime: result.1.mimeType, retries: retried ? 1 : 0)
                 }
                 try gate.checkRefused()
             } catch let error as URLError where replay == .readOnly && !retried &&
@@ -83,6 +85,17 @@ final class HTTPRedirectGate: NSObject, URLSessionTaskDelegate, @unchecked Senda
     }
     private let lock = NSLock()
     private var refusal = Refusal.none
+    private var redirects = 0
+
+    // Count hops rather than comparing URLs. CAS may revisit a URL after setting a cookie.
+    func acceptHop() -> Bool {
+        lock.withLock {
+            redirects += 1
+            if redirects <= 12 { return true }
+            refusal = .target(nil)
+            return false
+        }
+    }
 
     init(policy: HTTPRedirectPolicy) { self.policy = policy }
 
@@ -93,7 +106,7 @@ final class HTTPRedirectGate: NSObject, URLSessionTaskDelegate, @unchecked Senda
             completionHandler(nil)
             return
         }
-        guard let from = response.url ?? task.currentRequest?.url, let to = request.url,
+        guard acceptHop(), let from = response.url ?? task.currentRequest?.url, let to = request.url,
               HTTPRedirectPolicy.validate(policy, from: from, to: to) else {
             lock.withLock { refusal = .target(request.url) }
             completionHandler(nil)

@@ -47,12 +47,12 @@ private func smartLaundryService() -> SmartLaundryDiscovery {
     let service = smartLaundryService()
     let credential = try SmartLaundryCredential(token: "demo")
     #expect(throws: SmartLaundryError.invalidInput) { try SmartLaundryCredential(token: "a\r\nb") }
-    await #expect(throws: SmartLaundryError.invalidInput) {
+    await #expect {
         try await service.fetchNearbyStores(credential: credential, latitude: .nan)
-    }
-    await #expect(throws: SmartLaundryError.loginRequired) {
+    } throws: { ($0 as? WUSTFailure)?.code == .input }
+    await #expect {
         try await service.fetchNearbyStores(credential: SmartLaundryCredential(token: "expired"))
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .expired }
     await #expect {
         try await service.fetchMachineGroups(storeID: "bad", credential: credential)
     } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
@@ -68,12 +68,12 @@ private func smartLaundryService() -> SmartLaundryDiscovery {
 @Test func smartLaundryReserveRejectionsAreNotRetriedAsStoreInfo() async throws {
     let service = smartLaundryService()
     let credential = try SmartLaundryCredential(token: "demo")
-    await #expect(throws: SmartLaundryError.loginRequired) {
+    await #expect {
         try await service.fetchMachineGroups(storeID: "expired", credential: credential)
-    }
-    await #expect(throws: SmartLaundryError.rejected(1603)) {
+    } throws: { ($0 as? WUSTFailure)?.code == .expired }
+    await #expect {
         try await service.fetchMachineGroups(storeID: "rejected", credential: credential)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .denied }
 }
 @Test func smartLaundryNearbyCategoriesRemainAvailableWhenDetailsAreRejected() async throws {
     let service = smartLaundryService()
@@ -86,26 +86,26 @@ private func smartLaundryService() -> SmartLaundryDiscovery {
     #expect(store.storeInfo.map(\.idle) == [1, 0, 3])
     #expect(store.storeInfo.map(\.total) == [1, 1, 4])
     #expect(store.storeInfo.map(\.waitTime) == [nil, nil, 12])
-    await #expect(throws: SmartLaundryError.rejected(500)) {
+    await #expect {
         try await service.fetchStoreMachineGroups(storeID: store.id, credential: credential)
-    }
-    await #expect(throws: SmartLaundryError.rejected(1614)) {
+    } throws: { ($0 as? WUSTFailure)?.code == .denied }
+    await #expect {
         try await service.fetchMachineGroups(storeID: store.id, credential: credential)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .denied }
 }
 @Test func smartLaundryStoreStatisticsAndReserve1614StayIndependent() async throws {
     let service = smartLaundryService()
     let credential = try SmartLaundryCredential(token: "demo")
-    await #expect(throws: SmartLaundryError.rejected(1614)) {
+    await #expect {
         try await service.fetchMachineGroups(storeID: "stats", credential: credential)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .denied }
     let groups = try await service.fetchStoreMachineGroups(storeID: "stats", credential: credential)
     #expect(groups.map(\.idle) == [1])
     #expect(groups.map(\.total) == [2])
     #expect(groups.first?.waitMinutes == nil)
-    await #expect(throws: SmartLaundryError.rejected(1614)) {
+    await #expect {
         try await service.fetchStoreMachineGroups(storeID: "denied", credential: credential)
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .denied }
 }
 @Test func smartLaundryStorePageLooksBeyondFilteredAndOverlappingRows() async throws {
     let service = smartLaundryService()
@@ -152,12 +152,12 @@ private func smartLaundryService() -> SmartLaundryDiscovery {
     await #expect {
         try await service.fetchOrderDetail(orderID: item.id, credential: token)
     } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
-    await #expect(throws: SmartLaundryError.invalidInput) {
+    await #expect {
         try await service.fetchOrderDetail(orderID: "../history", credential: token)
-    }
-    await #expect(throws: SmartLaundryError.loginRequired) {
+    } throws: { ($0 as? WUSTFailure)?.code == .input }
+    await #expect {
         try await service.fetchRunningOrders(credential: SmartLaundryCredential(token: "expired"))
-    }
+    } throws: { ($0 as? WUSTFailure)?.code == .expired }
 }
 private final class SmartLaundryProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }

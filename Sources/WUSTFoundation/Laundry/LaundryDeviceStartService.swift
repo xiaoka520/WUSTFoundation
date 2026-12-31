@@ -11,11 +11,21 @@ public struct LaundryDeviceStartService: Sendable {
         orders = LaundryOrderService(session: session)
     }
     public func resolveQRCode(_ code: LaundryQRCode, credential: LaundryCredential) async throws -> LaundryScannedDevice {
+        do { return try await resolveQRCodeCore(code, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func resolveQRCodeCore(_ code: LaundryQRCode, credential: LaundryCredential) async throws -> LaundryScannedDevice {
         let result: LaundryScannedDevice = try await post("goods/scan/v2", fields: [code.kind.rawValue: code.value], credential: credential)
         guard Self.isGoodsID(result.id) else { throw LaundryQueryError.responseFailure(.invalidDeviceID) }
         return result
     }
     public func fetchDetails(goodsID: String, credential: LaundryCredential) async throws -> LaundryDeviceDetails {
+        do { return try await fetchDetailsCore(goodsID: goodsID, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchDetailsCore(goodsID: String, credential: LaundryCredential) async throws -> LaundryDeviceDetails {
         guard Self.isGoodsID(goodsID) else { throw LaundryQueryError.invalidQuery }
         let result: LaundryDeviceDetails = try await post("goods/normal/details", fields: ["goodsId": goodsID], credential: credential)
         guard result.goodsID == goodsID, !result.name.isEmpty, Self.isGoodsID(result.organizationID),
@@ -25,6 +35,11 @@ public struct LaundryDeviceStartService: Sendable {
         return result
     }
     public func fetchModes(goodsID: String, credential: LaundryCredential) async throws -> [LaundryDeviceMode] {
+        do { return try await fetchModesCore(goodsID: goodsID, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchModesCore(goodsID: String, credential: LaundryCredential) async throws -> [LaundryDeviceMode] {
         guard Self.isGoodsID(goodsID) else { throw LaundryQueryError.invalidQuery }
         let result: [LaundryDeviceMode] = try await post("goods/normal/skus", fields: ["goodsId": goodsID], credential: credential)
         guard Set(result.map(\.skuID)).count == result.count,
@@ -34,12 +49,23 @@ public struct LaundryDeviceStartService: Sendable {
         return result
     }
     public func fetchOptions(qrCode: LaundryQRCode, credential: LaundryCredential) async throws -> LaundryDeviceOptions {
+        do { return try await fetchOptionsCore(qrCode: qrCode, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchOptionsCore(qrCode: LaundryQRCode, credential: LaundryCredential) async throws -> LaundryDeviceOptions {
         let scanned = try await resolveQRCode(qrCode, credential: credential)
         let device = try await fetchDetails(goodsID: scanned.id, credential: credential)
         let modes = try await fetchModes(goodsID: scanned.id, credential: credential)
         return LaundryDeviceOptions(scannedDevice: scanned, device: device, modes: modes)
     }
     public func createTrade(goodsID: String, modeID: String, promotions: [LaundryPromotion] = [],
+                            credential: LaundryCredential) async throws -> LaundryTrade {
+        do { return try await createTradeCore(goodsID: goodsID, modeID: modeID, promotions: promotions, credential: credential) }
+        catch { throw WUSTOperation.deviceChange.outward(error) }
+    }
+
+    func createTradeCore(goodsID: String, modeID: String, promotions: [LaundryPromotion] = [],
                             credential: LaundryCredential) async throws -> LaundryTrade {
         guard Self.isGoodsID(goodsID), Self.isGoodsID(modeID), promotions.allSatisfy(Self.isValidPromotion) else {
             throw LaundryQueryError.invalidQuery
@@ -57,6 +83,12 @@ public struct LaundryDeviceStartService: Sendable {
     }
     public func preparePayment(orderID: String, method: LaundryPaymentMethod = LaundryPaymentMethod(rawValue: 1501)!,
                                credential: LaundryCredential) async throws -> LaundryPayment {
+        do { return try await preparePaymentCore(orderID: orderID, method: method, credential: credential) }
+        catch { throw WUSTOperation.deviceChange.outward(error) }
+    }
+
+    func preparePaymentCore(orderID: String, method: LaundryPaymentMethod = LaundryPaymentMethod(rawValue: 1501)!,
+                               credential: LaundryCredential) async throws -> LaundryPayment {
         guard Self.isOrderID(orderID) else { throw LaundryQueryError.invalidQuery }
         guard method.rawValue == 1501 else { throw LaundryDeviceStartError.unsupportedPaymentMethod }
         try Task.checkCancellation()
@@ -70,9 +102,20 @@ public struct LaundryDeviceStartService: Sendable {
         return result
     }
     public func preparePayment(binding: LaundryPaymentBinding, credential: LaundryCredential) async throws -> LaundryPayment {
-        try await preparePayment(orderID: binding.orderID, method: binding.method, credential: credential)
+        do { return try await preparePaymentCore(binding: binding, credential: credential) }
+        catch { throw WUSTOperation.deviceChange.outward(error) }
+    }
+
+    func preparePaymentCore(binding: LaundryPaymentBinding, credential: LaundryCredential) async throws -> LaundryPayment {
+        try await preparePaymentCore(orderID: binding.orderID, method: binding.method, credential: credential)
     }
     public func selectPaymentMethod(options: LaundryDeviceOptions,
+                                    preferred: LaundryPaymentMethod? = nil) throws -> LaundryPaymentMethod {
+        do { return try selectPaymentMethodCore(options: options, preferred: preferred) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func selectPaymentMethodCore(options: LaundryDeviceOptions,
                                     preferred: LaundryPaymentMethod? = nil) throws -> LaundryPaymentMethod {
         if let preferred, preferred.rawValue != 1501 {
             throw LaundryDeviceStartError.unsupportedPaymentMethod
@@ -81,23 +124,34 @@ public struct LaundryDeviceStartService: Sendable {
     }
     public func prepareStart(options: LaundryDeviceOptions, modeID: String, paymentMethod: LaundryPaymentMethod? = nil,
                              promotions: [LaundryPromotion] = [], credential: LaundryCredential) async throws -> LaundryPreparedDeviceStart {
+        do { return try await prepareStartCore(options: options, modeID: modeID, paymentMethod: paymentMethod, promotions: promotions, credential: credential) }
+        catch { throw WUSTOperation.deviceChange.outward(error) }
+    }
+
+    func prepareStartCore(options: LaundryDeviceOptions, modeID: String, paymentMethod: LaundryPaymentMethod? = nil,
+                             promotions: [LaundryPromotion] = [], credential: LaundryCredential) async throws -> LaundryPreparedDeviceStart {
         guard options.device.goodsID == options.scannedDevice.id,
               options.modes.contains(where: { $0.skuID == modeID }),
               promotions.allSatisfy({ $0.organizationID == options.device.organizationID }) else {
             throw LaundryDeviceStartError.invalidSelection
         }
-        let method = try selectPaymentMethod(options: options, preferred: paymentMethod)
-        let trade = try await createTrade(goodsID: options.device.goodsID, modeID: modeID,
+        let method = try selectPaymentMethodCore(options: options, preferred: paymentMethod)
+        let trade = try await createTradeCore(goodsID: options.device.goodsID, modeID: modeID,
                                           promotions: promotions, credential: credential)
         let binding = LaundryPaymentBinding(orderID: trade.orderID, method: method)
         do {
-            let payment = try await preparePayment(binding: binding, credential: credential)
+            let payment = try await preparePaymentCore(binding: binding, credential: credential)
             return LaundryPreparedDeviceStart(trade: trade, payment: payment, binding: binding)
         } catch {
             throw LaundryPaymentPreparationError(trade: trade, binding: binding, underlyingError: error)
         }
     }
     public func fetchStartStatus(orderID: String, credential: LaundryCredential) async throws -> LaundryOrderSnapshot {
+        do { return try await fetchStartStatusCore(orderID: orderID, credential: credential) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func fetchStartStatusCore(orderID: String, credential: LaundryCredential) async throws -> LaundryOrderSnapshot {
         guard Self.isOrderID(orderID) else { throw LaundryQueryError.invalidQuery }
         return try await orders.fetchOrderDetail(orderID: orderID, credential: credential)
     }

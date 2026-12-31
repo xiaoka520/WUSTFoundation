@@ -68,36 +68,36 @@ struct TimetableParserTests {
 
     @Test func validEmptyGridIsDifferentFromMissingTable() throws {
         #expect(try TimetableHTML.parse(Array(repeating: "&nbsp;<br>", count: 7)).meetings.isEmpty)
-        #expect(throws: TimetableError.tableNotFound) {
+        #expect {
             try TimetableParser().parse(from: "<html></html>", term: TimetableHTML.term, maxWeek: 30, maxSection: 12)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .missing }
     }
 
     @Test func wrongWeekdayOrderAndMissingCellAreRejected() {
         let cells = Array(repeating: "", count: 7)
         let weekdays = Array(TimetableHTML.weekdays.reversed())
-        #expect(throws: TimetableError.invalidTableStructure) {
+        #expect {
             try TimetableParser().parse(
                 from: TimetableHTML.page(cells: cells, weekdays: weekdays),
                 term: TimetableHTML.term, maxWeek: 30, maxSection: 12
             )
-        }
-        #expect(throws: TimetableError.invalidTableStructure) {
+        } throws: { ($0 as? WUSTFailure)?.code == .format }
+        #expect {
             try TimetableHTML.parse(Array(repeating: "", count: 6))
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .format }
     }
 
     @Test func nonemptyBrokenCourseIsNotSilentlyDiscarded() {
-        #expect(throws: TimetableError.missingCourseTime) {
+        #expect {
             try TimetableHTML.parse(["示例课程但没有时间", "", "", "", "", "", ""])
-        }
-        #expect(throws: TimetableError.missingCourseName) {
+        } throws: { ($0 as? WUSTFailure)?.code == .missing }
+        #expect {
             try TimetableHTML.parse([TimetableHTML.course(name: ""), "", "", "", "", "", ""])
-        }
-        #expect(throws: TimetableError.invalidTimeFormat) {
+        } throws: { ($0 as? WUSTFailure)?.code == .missing }
+        #expect {
             let course = TimetableHTML.course() + "<font title='周次(节次)'>5(周)[03节]</font>"
             return try TimetableHTML.parse([course, "", "", "", "", "", ""])
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .format }
     }
 
     @Test func termIDsAndDisplayNamesRemainSeparateFields() throws {

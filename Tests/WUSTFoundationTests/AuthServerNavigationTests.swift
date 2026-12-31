@@ -61,9 +61,9 @@ struct AuthServerNavigationTests {
         defer { session.invalidateAndCancel() }
         let context = AuthServerSMSLoginContext(resendAfterSeconds: nil, loginURL: login,
                                                service: service, fields: [:])
-        await #expect(throws: AuthServerLoginError.gatewayVerificationRequired) {
+        await #expect {
             try await AuthServerSMSLoginService().login(code: "123456", context: context, using: session)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .gateway }
     }
 
     @Test func knownTargetDoesNotMakeEveryScriptAGatewayChallenge() throws {

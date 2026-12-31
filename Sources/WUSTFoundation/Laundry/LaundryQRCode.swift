@@ -57,10 +57,20 @@ public struct LaundryQRCode: Hashable, Sendable, CustomStringConvertible, Custom
 public struct LaundryQRCodeReader: Sendable {
     public init() {}
     public func payloads(imageData: Data) throws -> [String] {
+        do { return try payloadsCore(imageData: imageData) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func payloadsCore(imageData: Data) throws -> [String] {
         do { return try QRCodeImage.payloads(in: imageData) }
         catch { throw LaundryDeviceStartError.invalidImage }
     }
     public func read(imageData: Data) throws -> LaundryQRCode {
+        do { return try readCore(imageData: imageData) }
+        catch { throw WUSTOperation.deviceRead.outward(error) }
+    }
+
+    func readCore(imageData: Data) throws -> LaundryQRCode {
         let codes = Set(try payloads(imageData: imageData).compactMap { try? LaundryQRCode(scannedText: $0) })
         guard !codes.isEmpty else { throw LaundryDeviceStartError.qrCodeNotFound }
         guard codes.count == 1, let code = codes.first else { throw LaundryDeviceStartError.ambiguousQRCodes }

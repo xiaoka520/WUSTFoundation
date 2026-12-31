@@ -2,6 +2,11 @@ import Foundation
 
 extension WUSTLoginClient {
     public func fetchExamQueryOptions() async throws -> ExamQueryOptions {
+        do { return try await fetchExamQueryOptionsCore() }
+        catch { throw WUSTOperation.exam.outward(error) }
+    }
+
+    func fetchExamQueryOptionsCore() async throws -> ExamQueryOptions {
         let verified = verifiedReads
         let service = ExamService()
         let (options, entry) = try await teachingRead(authenticationFailure: Self.isExamAuthenticationFailure) { cookie, session in
@@ -18,6 +23,11 @@ extension WUSTLoginClient {
     }
 
     public func fetchExamSchedule(query: ExamQuery) async throws -> ExamSchedule {
+        do { return try await fetchExamScheduleCore(query: query) }
+        catch { throw WUSTOperation.exam.outward(error) }
+    }
+
+    func fetchExamScheduleCore(query: ExamQuery) async throws -> ExamSchedule {
         let prepared = verifiedReads?.exams
         sessions.reads?.exams = nil
         return try await teachingRead(authenticationFailure: Self.isExamAuthenticationFailure) { cookie, session in

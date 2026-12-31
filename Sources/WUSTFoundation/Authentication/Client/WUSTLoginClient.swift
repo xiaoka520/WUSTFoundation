@@ -43,34 +43,36 @@ public actor WUSTLoginClient {
                 otpSecretStore: OTPSecretStore = KeychainOTPSecretStore(),
                 sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil,
                 automaticOTPSleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }) throws {
-        guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw WUSTLoginClientError.invalidConfiguration
-        }
-        guard deviceIdentifier.utf8.count == 32, deviceIdentifier.utf8.allSatisfy({
-            (48...57).contains($0) || (97...102).contains($0)
-        }) else { throw WUSTLoginClientError.invalidConfiguration }
-        self.deviceIdentifier = deviceIdentifier
-        self.sessionDiagnostics = sessionDiagnostics
-        self.verifySiteLoginWithProfile = verifySiteLoginWithProfile
-        self.reuseTeachingReads = reuseTeachingReads
-        self.requireMatchingStudentID = requireMatchingStudentID
-        self.username = username
-        self.otp = OTPManager(store: otpSecretStore, account: username)
-        self.automaticOTPSleep = automaticOTPSleep
-        let configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
-        guard let base = configuration.copy() as? URLSessionConfiguration else {
-            throw WUSTLoginClientError.invalidConfiguration
-        }
-        // Injected configurations may otherwise share the system credential store across accounts.
-        configuration.urlCredentialStorage = nil
-        base.urlCredentialStorage = nil
-        self.directConfiguration = base
-        let tunnel = allowsIPv6 ? nil : try IPv4Tunnel(configuration: configuration)
-        do { try tunnel?.apply(to: configuration) }
-        catch { tunnel?.stop(); throw error }
-        self.ipv4Tunnel = tunnel
-        self.configuration = configuration
-        self.sessions = SessionManager(session: Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier))
+        do {
+            guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw WUSTLoginClientError.invalidConfiguration
+            }
+            guard deviceIdentifier.utf8.count == 32, deviceIdentifier.utf8.allSatisfy({
+                (48...57).contains($0) || (97...102).contains($0)
+            }) else { throw WUSTLoginClientError.invalidConfiguration }
+            self.deviceIdentifier = deviceIdentifier
+            self.sessionDiagnostics = sessionDiagnostics
+            self.verifySiteLoginWithProfile = verifySiteLoginWithProfile
+            self.reuseTeachingReads = reuseTeachingReads
+            self.requireMatchingStudentID = requireMatchingStudentID
+            self.username = username
+            self.otp = OTPManager(store: otpSecretStore, account: username)
+            self.automaticOTPSleep = automaticOTPSleep
+            let configuration = (sessionConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
+            guard let base = configuration.copy() as? URLSessionConfiguration else {
+                throw WUSTLoginClientError.invalidConfiguration
+            }
+            // Injected configurations may otherwise share the system credential store across accounts.
+            configuration.urlCredentialStorage = nil
+            base.urlCredentialStorage = nil
+            self.directConfiguration = base
+            let tunnel = allowsIPv6 ? nil : try IPv4Tunnel(configuration: configuration)
+            do { try tunnel?.apply(to: configuration) }
+            catch { tunnel?.stop(); throw error }
+            self.ipv4Tunnel = tunnel
+            self.configuration = configuration
+            self.sessions = SessionManager(session: Self.makeSession(configuration: configuration, deviceIdentifier: deviceIdentifier))
+        } catch { throw WUSTOperation.login.outward(error) }
     }
 
     deinit {
@@ -102,6 +104,11 @@ public actor WUSTLoginClient {
     }
 
     public func logout() async throws {
+        do { return try await logoutCore() }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func logoutCore() async throws {
         guard !loggingOut else { throw WUSTLoginClientError.operationInProgress }
         loggingOut = true
         defer { loggingOut = false }

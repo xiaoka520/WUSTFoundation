@@ -74,6 +74,11 @@ struct SessionManager {
 
 extension WUSTLoginClient {
     public func ensureSession() async throws -> WUSTLoginResult {
+        do { return try await ensureSessionCore() }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func ensureSessionCore() async throws -> WUSTLoginResult {
         sessions.reads = nil
         return try await run(kind: .check) { try await self.checkWithTransportRecovery() }
     }
@@ -99,6 +104,11 @@ extension WUSTLoginClient {
 
     /// Import saved cookies through the same server checks as a WebKit login.
     public func adoptUndergraduateWebSession(_ cookies: [HTTPCookie], loginUserAgent: String? = nil) async throws -> WUSTLoginResult {
+        do { return try await adoptUndergraduateWebSessionCore(cookies, loginUserAgent: loginUserAgent) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func adoptUndergraduateWebSessionCore(_ cookies: [HTTPCookie], loginUserAgent: String? = nil) async throws -> WUSTLoginResult {
         try await run(kind: .login) {
             try await self.validateUndergraduateWebSession(cookies, loginUserAgent: loginUserAgent)
         }
@@ -108,6 +118,13 @@ extension WUSTLoginClient {
     /// Ignores old teaching and library cookies. A verified school-only session
     /// does not imply teaching access. No browser or credential login is attempted.
     public func exchangeSchoolCookiesForTeachingSession(
+        _ cookies: [HTTPCookie], loginUserAgent: String? = nil
+    ) async throws -> WUSTLoginResult {
+        do { return try await exchangeSchoolCookiesForTeachingSessionCore(cookies, loginUserAgent: loginUserAgent) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func exchangeSchoolCookiesForTeachingSessionCore(
         _ cookies: [HTTPCookie], loginUserAgent: String? = nil
     ) async throws -> WUSTLoginResult {
         let school = Self.savedSchoolCookies(cookies)
@@ -121,6 +138,11 @@ extension WUSTLoginClient {
     /// Try a verified account's CAS ticket in a separate, initially empty client.
     /// No password, teaching cookies or personal-center responses are transferred.
     public func tryChaoxingSSO(from source: WUSTLoginClient) async throws -> Bool {
+        do { return try await tryChaoxingSSOCore(from: source) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func tryChaoxingSSOCore(from source: WUSTLoginClient) async throws -> Bool {
         try await tryChaoxingSSO(from: source) { candidate in
             _ = try await ChaoxingInbox().send(URLRequest(url: ChaoxingInbox.entry), using: candidate)
         }
@@ -173,6 +195,11 @@ extension WUSTLoginClient {
     /// Revalidate a saved personal-center session on a fresh client. A ticket
     /// alone cannot establish identity. Never import teaching or third-party cookies.
     public func restorePersonalCenterSession(_ cookies: [HTTPCookie], loginUserAgent: String? = nil) async throws -> Bool {
+        do { return try await restorePersonalCenterSessionCore(cookies, loginUserAgent: loginUserAgent) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func restorePersonalCenterSessionCore(_ cookies: [HTTPCookie], loginUserAgent: String? = nil) async throws -> Bool {
         try await restoreProfile(cookies, loginUserAgent: loginUserAgent, checkCAS: false)
     }
 
@@ -180,6 +207,11 @@ extension WUSTLoginClient {
     /// are no school credentials or CAS itself returned its login form. Never submit a
     /// credential here. A successful callback still requires the matching profile ID.
     public func restoreSchoolSSOSession(_ cookies: [HTTPCookie], loginUserAgent: String? = nil) async throws -> Bool {
+        do { return try await restoreSchoolSSOSessionCore(cookies, loginUserAgent: loginUserAgent) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func restoreSchoolSSOSessionCore(_ cookies: [HTTPCookie], loginUserAgent: String? = nil) async throws -> Bool {
         try await restoreProfile(cookies, loginUserAgent: loginUserAgent, checkCAS: true)
     }
 
@@ -218,10 +250,6 @@ extension WUSTLoginClient {
             fields = try await PersonalCenterService().profile(using: candidate, includeAvatar: true)
         } catch PersonalCenterError.authenticationRequired where !checkCAS {
             return false
-        } catch is PersonalCenterError where source != nil {
-            return false
-        } catch is DecodingError where source != nil {
-            return false
         }
         try checkActive(generation)
         if let pendingID, authentication.pendingReAuth?.id != pendingID { throw CancellationError() }
@@ -241,12 +269,12 @@ extension WUSTLoginClient {
         sessions.loginUserAgent = agent
         // The mobile profile already carries the same image as queryUserData.
         // Never keep its large base64 string in the shared profile task.
-        if let avatar = try? StudentAvatarService.decodeImage(fields.headImageIcon) {
+        if let avatar = StudentAvatarService.optionalImage(fields.headImageIcon) {
             let stamp = Date()
             fields.avatarData = avatar
             sessions.loginAvatar = (stamp, avatar)
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
                 await self?.expireLoginAvatar(stamp)
             }
         }
@@ -286,7 +314,7 @@ extension WUSTLoginClient {
             // The first CAS submission has already succeeded. A second service may
             // receive a new ticket, but must never resubmit the password or passkey.
             do { try await UndergraduateAuthService().establishSession(using: authenticatedSession, userAgent: loginUserAgent) }
-            catch where Self.canDeferTeachingSession(error) { }
+            catch where Self.canDeferTeachingSession(error) { ParsingDiagnostics.recordFallback(error) }
             try checkActive(expectedVersion)
             if let requiredID, authentication.pendingReAuth?.id != requiredID { throw CancellationError() }
         }
@@ -362,7 +390,7 @@ extension WUSTLoginClient {
 
     nonisolated func checkedStudentInfo(cookie: String, using session: URLSession,
                                       diagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil) async throws -> StudentInfo {
-        let info = try await StudentInfoService().fetchStudentInfo(cookie: cookie, using: session, diagnostics: diagnostics)
+        let info = try await StudentInfoService().fetchStudentInfoCore(cookie: cookie, using: session, diagnostics: diagnostics)
         try checkStudentID(info.studentID)
         return info
     }
@@ -384,7 +412,7 @@ extension WUSTLoginClient {
     }
 
     private func validateTeachingSession(using session: URLSession, expectedVersion: Int) async throws -> SessionManager.VerifiedReads {
-        let cookie = try await UndergraduateAuthService().currentSessionCookie(using: session, diagnostics: sessionDiagnostics)
+        let cookie = try await UndergraduateAuthService().currentSessionCookieCore(using: session, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
         let info = try await checkedStudentInfo(cookie: cookie, using: session, diagnostics: sessionDiagnostics)
         try checkActive(expectedVersion)
@@ -450,10 +478,15 @@ extension WUSTLoginClient {
     }
 
     public func fetchStudentInfo() async throws -> StudentInfo {
+        do { return try await fetchStudentInfoCore() }
+        catch { throw WUSTOperation.teaching.outward(error) }
+    }
+
+    func fetchStudentInfoCore() async throws -> StudentInfo {
         if let reads = verifiedReads { return reads.info }
         let expectedVersion = version
         let diagnostics = sessionDiagnostics
-        let info = try await withUndergraduateSession { cookie, session in
+        let info = try await withUndergraduateSessionCore { cookie, session in
             try await self.checkedStudentInfo(cookie: cookie, using: session, diagnostics: diagnostics)
         }
         try checkActive(expectedVersion)
@@ -461,9 +494,14 @@ extension WUSTLoginClient {
     }
 
     public func fetchStudentInfo(includeAvatar: Bool) async throws -> StudentInfo {
+        do { return try await fetchStudentInfoCore(includeAvatar: includeAvatar) }
+        catch { throw WUSTOperation.teaching.outward(error) }
+    }
+
+    func fetchStudentInfoCore(includeAvatar: Bool) async throws -> StudentInfo {
         let expectedVersion = version
         var info = try await fetchStudentInfo()
-        if includeAvatar { info.avatarData = try await fetchStudentAvatar() }
+        if includeAvatar { info.avatarData = try await fetchStudentAvatarCore() }
         try checkActive(expectedVersion)
         return info
     }
@@ -473,6 +511,11 @@ extension WUSTLoginClient {
     }
 
     public func fetchStudentAvatar() async throws -> Data? {
+        do { return try await fetchStudentAvatarCore() }
+        catch { throw WUSTOperation.personalProfile.outward(error) }
+    }
+
+    func fetchStudentAvatarCore() async throws -> Data? {
         try checkActive(version)
         if let avatar = sessions.loginAvatar {
             sessions.loginAvatar = nil
@@ -481,11 +524,19 @@ extension WUSTLoginClient {
             }
         }
         return try await withPersonalSession { session in
-            try await StudentAvatarService().fetchAvatar(using: session)
+            try await StudentAvatarService().fetchAvatarCore(using: session)
         }
     }
 
     public func withUndergraduateSession<Value: Sendable>(
+        authenticationFailure: @Sendable (any Error) -> Bool = { _ in false },
+        perform request: @Sendable (String, URLSession) async throws -> Value
+    ) async throws -> Value {
+        do { return try await withUndergraduateSessionCore(authenticationFailure: authenticationFailure, perform: request) }
+        catch { throw WUSTOperation.teaching.outward(error) }
+    }
+
+    func withUndergraduateSessionCore<Value: Sendable>(
         authenticationFailure: @Sendable (any Error) -> Bool = { _ in false },
         perform request: @Sendable (String, URLSession) async throws -> Value
     ) async throws -> Value {
@@ -535,13 +586,20 @@ extension WUSTLoginClient {
     func withPersonalSession<Value: Sendable>(
         perform request: @Sendable (URLSession) async throws -> Value
     ) async throws -> Value {
-        try await withSchoolSession(perform: request)
+        try await withSchoolSessionCore(perform: request)
     }
 
     /// Uses a previously confirmed school session without probing teaching availability.
     /// Suitable for school-cookie snapshots and independent personal-center services.
     /// The request must validate its own site's response; this is not a session refresh.
     public func withSchoolSession<Value: Sendable>(
+        perform request: @Sendable (URLSession) async throws -> Value
+    ) async throws -> Value {
+        do { return try await withSchoolSessionCore(perform: request) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func withSchoolSessionCore<Value: Sendable>(
         perform request: @Sendable (URLSession) async throws -> Value
     ) async throws -> Value {
         guard sessions.signInState != .signedOut else { throw WUSTLoginClientError.notAuthenticated }
@@ -577,7 +635,7 @@ extension WUSTLoginClient {
             return try await recoverExpiredTeachingSession(expectedVersion: expectedVersion)
         }
         do {
-            let cookie = try await UndergraduateAuthService().currentSessionCookie(using: sessions.session, diagnostics: sessionDiagnostics)
+            let cookie = try await UndergraduateAuthService().currentSessionCookieCore(using: sessions.session, diagnostics: sessionDiagnostics)
             try checkActive(expectedVersion)
             return .authenticated(cookie: cookie)
         } catch where Self.isTeachingOutage(error) && Self.hasSchoolCookies(in: sessions.session) {

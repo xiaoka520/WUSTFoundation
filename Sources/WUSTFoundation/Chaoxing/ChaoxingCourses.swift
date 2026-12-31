@@ -4,9 +4,21 @@ extension WUSTLoginClient {
     public func fetchChaoxingCourseTasks(
         renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
     ) async throws -> ChaoxingCourseTasks {
+        do { return try await fetchChaoxingCourseTasksCore(renewSession: renewSession) }
+        catch { throw WUSTOperation.inbox.outward(error) }
+    }
+
+    func fetchChaoxingCourseTasksCore(
+        renewSession: @Sendable (SchoolLoginDestination) async throws -> WUSTLoginClient
+    ) async throws -> ChaoxingCourseTasks {
         try await siteRead(.chaoxing, renew: renewSession) { try await $0.fetchChaoxingCourseTasks() }
     }
     public func restoreChaoxingCourses() async throws -> Bool {
+        do { return try await restoreChaoxingCoursesCore() }
+        catch { throw WUSTOperation.inbox.outward(error) }
+    }
+
+    func restoreChaoxingCoursesCore() async throws -> Bool {
         sessions.courseDirectory = nil
         let transport = sessions.session
         guard sessions.signInState != .signedOut, let uid = ChaoxingCourses.uid(in: transport) else { return false }
@@ -22,6 +34,11 @@ extension WUSTLoginClient {
         }
     }
     public func fetchChaoxingCourseTasks() async throws -> ChaoxingCourseTasks {
+        do { return try await fetchChaoxingCourseTasksCore() }
+        catch { throw WUSTOperation.inbox.outward(error) }
+    }
+
+    func fetchChaoxingCourseTasksCore() async throws -> ChaoxingCourseTasks {
         let saved = sessions.courseDirectory
         sessions.courseDirectory = nil
         return try await withSiteSession { session in

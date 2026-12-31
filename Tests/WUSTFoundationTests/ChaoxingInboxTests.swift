@@ -95,7 +95,7 @@ struct ChaoxingInboxTests {
         #expect(partial.notices.map(\.title) == ["作业：练习2", "作业：练习10"])
         #expect(partial.incompleteReason == issue)
         InboxProtocol.reset([first, second, ambiguous])
-        await #expect(throws: ChaoxingInboxError.response(issue)) { try await client.fetchChaoxingAssignmentNotices() }
+        await #expect { try await client.fetchChaoxingAssignmentNotices() } throws: { ($0 as? WUSTFailure)?.code == .format }
         InboxProtocol.reset([first, #"{"status":true,"notices":{"list":[]}}"#])
         let complete = try await client.fetchChaoxingAssignmentResult()
         #expect(complete.incompleteReason == nil && complete.notices.count == 1)
@@ -109,13 +109,13 @@ struct ChaoxingInboxTests {
         for pages in [[tail], [first, #"{"status":false}"#], [first, first],
                       [first, #"{"status":true,"notices":null}"#], [first, #"{"status":true,"notices":[]}"#]] {
             InboxProtocol.reset(pages)
-            await #expect(throws: ChaoxingInboxError.self) { try await client.fetchChaoxingAssignmentResult() }
+            await #expect { try await client.fetchChaoxingAssignmentResult() } throws: { ($0 as? WUSTFailure)?.code == .format }
         }
     }
     @Test func prepareOnlyVisitsSSO() async throws {
         let client = try WUSTLoginClient(username: "synthetic", sessionConfiguration: Self.configuration(), allowsIPv6: true)
         InboxProtocol.reset(["login", "landing"])
-        await #expect(throws: ChaoxingInboxError.loginForm) { try await client.prepareChaoxingSession() }
+        await #expect { try await client.prepareChaoxingSession() } throws: { ($0 as? WUSTFailure)?.code == .siteLogin }
         try await client.prepareChaoxingSession()
     }
     @Test func renewAndContinuePastExpiredPage() async throws {

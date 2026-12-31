@@ -32,6 +32,11 @@ public struct LaundryAuthService: Sendable {
         api = LaundryAPI(profile: .iosApp, session: session)
     }
     public func sendSMSCode(to phone: String) async throws {
+        do { return try await sendSMSCodeCore(to: phone) }
+        catch { throw WUSTOperation.deviceLogin.outward(error) }
+    }
+
+    func sendSMSCodeCore(to phone: String) async throws {
         try validatePhone(phone)
         let preflight: Bool? = try await post("common/isNeedCaptcha", fields: ["phone": phone])
         guard let needsCaptcha = preflight else { throw WUSTOperation.deviceLogin.issue(.missing, "captchaRequired") }
@@ -41,6 +46,11 @@ public struct LaundryAuthService: Sendable {
         ])
     }
     public func login(phone: String, smsCode: String) async throws -> LaundryCredential {
+        do { return try await loginCore(phone: phone, smsCode: smsCode) }
+        catch { throw WUSTOperation.deviceLogin.outward(error) }
+    }
+
+    func loginCore(phone: String, smsCode: String) async throws -> LaundryCredential {
         try validatePhone(phone)
         guard !smsCode.isEmpty, smsCode.utf8.allSatisfy({ (48...57).contains($0) }) else {
             throw LaundryAuthError.invalidSMSCode
@@ -52,11 +62,21 @@ public struct LaundryAuthService: Sendable {
         return try await validate(token: token)
     }
     public func validate(token: String) async throws -> LaundryCredential {
+        do { return try await validateCore(token: token) }
+        catch { throw WUSTOperation.deviceLogin.outward(error) }
+    }
+
+    func validateCore(token: String) async throws -> LaundryCredential {
         let userID = try await fetchUserID(token: token)
         let now = Date()
         return LaundryCredential(userID: userID, firstVerifiedAt: now, lastVerifiedAt: now, token: token)
     }
     public func restore(_ credential: LaundryCredential) async throws -> LaundryCredential {
+        do { return try await restoreCore(credential) }
+        catch { throw WUSTOperation.deviceLogin.outward(error) }
+    }
+
+    func restoreCore(_ credential: LaundryCredential) async throws -> LaundryCredential {
         let userID = try await fetchUserID(token: credential.token)
         guard userID == credential.userID else { throw LaundryAuthError.accountMismatch }
         return LaundryCredential(

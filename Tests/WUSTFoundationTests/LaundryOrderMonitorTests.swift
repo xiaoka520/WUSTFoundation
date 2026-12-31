@@ -11,7 +11,7 @@ struct LaundryOrderMonitorTests {
         #expect(try price("0.12") == Decimal(12) / 100)
         #expect(try price("0") == 0)
         #expect(try price("null") == nil)
-        #expect(try price(#""2元""#) == nil)
+        #expect(throws: DecodingError.self) { try price(#""2元""#) }
     }
     @Test(arguments: [(1200, 120), (450, 60), (240, 30), (120, 0)])
     func respectsRemainingTimeCacheWindows(_ remaining: Int, _ lifetime: Int) async throws {
@@ -59,7 +59,7 @@ struct LaundryOrderMonitorTests {
         let monitor = LaundryOrderMonitor(now: { clock.now() }, fetch: { try await source.load() })
         _ = try await monitor.currentSnapshot()
         clock.advance(31)
-        await #expect(throws: URLError.self) { try await monitor.currentSnapshot() }
+        await #expect { try await monitor.currentSnapshot() } throws: { ($0 as? WUSTFailure)?.reason == .network(.notConnectedToInternet) }
         let retry = try await monitor.currentSnapshot()
         #expect(retry.observedAt == clock.now())
         #expect(await source.calls == 3)

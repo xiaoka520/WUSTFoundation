@@ -5,6 +5,11 @@ public struct TrainingPlanParser: Sendable {
     public init() {}
 
     public func parse(from html: String) throws -> TrainingPlan {
+        do { return try parseCore(from: html) }
+        catch { throw WUSTOperation.trainingPlan.outward(error) }
+    }
+
+    func parseCore(from html: String) throws -> TrainingPlan {
         let document = try SwiftSoup.parse(html)
         guard let root = try document.getElementById("dataList"),
               let courses = try root.select("table#mxh").first() else {

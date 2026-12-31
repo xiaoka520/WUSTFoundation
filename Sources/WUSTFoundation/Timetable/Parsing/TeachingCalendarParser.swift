@@ -5,6 +5,11 @@ public struct TeachingCalendarParser {
     public init() {}
 
     public func parse(from html: String, referenceDate: AcademicDate) throws -> TeachingCalendar {
+        do { return try parseCore(from: html, referenceDate: referenceDate) }
+        catch { throw WUSTOperation.timetable.outward(error) }
+    }
+
+    func parseCore(from html: String, referenceDate: AcademicDate) throws -> TeachingCalendar {
         let document = try SwiftSoup.parse(html)
         var labels: [String] = []
         if let element = try document.getElementById("li_showWeek") {

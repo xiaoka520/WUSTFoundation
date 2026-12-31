@@ -102,6 +102,6 @@ struct ShuttlePasskeySessionTests {
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(ShuttlePasskeyProtocol.exchanges.count == 1)
         #expect(ShuttlePasskeyProtocol.services == [SchoolLoginDestination.campusShuttle.serviceURL.absoluteString])
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) { try await client.fetchStudentInfo() }
+        await #expect { try await client.fetchStudentInfo() } throws: { ($0 as? WUSTFailure)?.code == .expired }
     }
 }

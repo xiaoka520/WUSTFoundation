@@ -35,9 +35,9 @@ struct CampusCardTests {
         #expect(result.records.map(\.amount) == [-1.25, 2])
         let last = try await client.transactions(type: type, in: range, page: 3, pageSize: 2)
         #expect(!last.hasMore && last.records.first?.amount == 0)
-        await #expect(throws: CampusCardError.invalidTransactionPage) {
+        await #expect {
             try await client.transactions(type: type, page: 0)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .input }
     }
 
     @Test func balanceDateRangeAndPaging() async throws {
@@ -53,9 +53,9 @@ struct CampusCardTests {
         #expect(result.records.map(\.amount) == [-1.25, 2])
         let last = try await client.balanceTransactions(account: account, type: type, in: range, page: 3, pageSize: 2)
         #expect(!last.hasMore && last.records.first?.amount == 0)
-        await #expect(throws: CampusCardError.invalidTransactionPage) {
+        await #expect {
             try await client.balanceTransactions(account: account, type: type, page: 0)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .input }
     }
 
     @Test func balanceTransactionDetails() async throws {
@@ -102,31 +102,31 @@ struct CampusCardTests {
         let first = try #require(records.first)
         #expect(first.ownerName == "失主" && first.ownerID == "00123" && first.publishTime == "2026-12-27")
         #expect(try await CampusCardClient(token: "empty", session: session).pickupRecords().isEmpty)
-        await #expect(throws: CampusCardError.loginRequired) {
+        await #expect {
             try await CampusCardClient(token: "expired", session: session).pickupRecords()
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .accessExpired }
     }
 
     @Test func pickupEmptyHistoryIsNotAServiceFailure() async throws {
         #expect(try await CampusCardClient(token: "no-history", session: session).pickupRecords().isEmpty)
-        await #expect(throws: CampusCardError.rejected) {
+        await #expect {
             try await CampusCardClient(token: "unavailable", session: session).pickupRecords()
-        }
-        await #expect(throws: CampusCardError.loginRequired) {
+        } throws: { ($0 as? WUSTFailure)?.code == .rejected }
+        await #expect {
             try await CampusCardClient(token: "unauthorized", session: session).pickupRecords()
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .accessExpired }
     }
 
     @Test func pickupValidationAndRejection() async throws {
         let client = CampusCardClient(token: "reject-pickup", session: session)
         for phone in ["  ", "012345678901"] {
-            await #expect(throws: CampusCardError.invalidFoundCardRegistration) {
+            await #expect {
                 try await client.registerFoundCard(ownerName: "失主", ownerID: "00123", address: "服务台", phone: phone)
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .input }
         }
-        await #expect(throws: CampusCardError.rejected) {
+        await #expect {
             try await client.registerFoundCard(ownerName: "失主", ownerID: "00123", address: "服务台", phone: "01234567890")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .rejected }
     }
 
     @Test func paymentSettingsVisibilityAndAmounts() async throws {
@@ -147,21 +147,21 @@ struct CampusCardTests {
         try await physical.updatePaymentLimits(for: .physical, perTransaction: 12.25, daily: 50)
         let virtual = CampusCardClient(token: "virtual", session: session)
         try await virtual.updatePaymentLimits(for: .virtual, perTransaction: 0, daily: 80)
-        await #expect(throws: CampusCardError.invalidPaymentLimits) {
+        await #expect {
             try await virtual.updatePaymentLimits(for: .virtual, perTransaction: 1, daily: 1.125)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .input }
     }
 
     @Test func paymentFaceVerification() async throws {
         let rejected = CampusCardClient(token: "deny", session: session)
-        await #expect(throws: CampusCardError.passwordCheckFailed) {
+        await #expect {
             try await rejected.enableFacePay(password: "123456")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .cardPassword }
         let client = CampusCardClient(token: "enable", session: session)
         for password in ["", "12345", "1234567", "a12345", "１２３４５６", "١٢٣٤٥٦"] {
-            await #expect(throws: CampusCardError.invalidCardPassword) {
+            await #expect {
                 try await client.enableFacePay(password: password)
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .input }
         }
         try await client.enableFacePay(password: "012345")
         try await CampusCardClient(token: "disable", session: session).disableFacePay()
@@ -172,9 +172,9 @@ struct CampusCardTests {
         #expect(CampusCardLogin.isValidPassword("000001"))
         let challenge = try await CampusCardLogin.challenge(session: session)
         for password in ["", "12345", "1234567", "A12345", "１２３４５６", "١٢٣٤٥٦"] {
-            await #expect(throws: CampusCardError.invalidCardPassword) {
+            await #expect {
                 _ = try await challenge.login(account: "student", password: password, captcha: "1234")
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .input }
         }
     }
 
@@ -199,10 +199,10 @@ struct CampusCardTests {
         #expect(try await resumed.cardBalance() == 0)
         let rotated = try await resumed.renewed()
         #expect(try await rotated.cardBalance() == 16)
-        await #expect(throws: CampusCardError.loginRequired) { try await rotated.renewed() }
-        await #expect(throws: CampusCardError.loginRequired) {
+        await #expect { try await rotated.renewed() } throws: { ($0 as? WUSTFailure)?.code == .refreshRejected }
+        await #expect {
             try await CampusCardClient(token: "expired", session: session).renewed()
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .noRefresh }
         let bad = Data(#"{"accessToken":"bad\nheader"}"#.utf8)
         #expect {
             try JSONDecoder().decode(CampusCardSessionSnapshot.self, from: bad)
@@ -214,7 +214,7 @@ struct CampusCardTests {
         #expect(meter.balance == 0 && meter.estimatedBalance == nil && meter.cardBalance == 15)
         let invalid = CampusCardClient(token: "invalid", session: session)
         await #expect { try await invalid.cardBalance() } throws: { ($0 as? WUSTFailure)?.code == .format }
-        await #expect(throws: CampusCardError.missingReading) { try await invalid.electricity() }
+        await #expect { try await invalid.electricity() } throws: { ($0 as? WUSTFailure)?.code == .noReading }
     }
 
     @Test func selectMeterWithoutBindingAndChangeParent() async throws {
@@ -231,11 +231,11 @@ struct CampusCardTests {
             let reading = try await client.electricity(at: room)
             #expect(reading.address == room.address)
             #expect(reading.quantity == (area.name == "东区" ? 1 : 2))
-            await #expect(throws: CampusCardError.invalidSelection) {
+            await #expect {
                 try await client.electricityLocations(under: room)
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .input }
         }
-        await #expect(throws: CampusCardError.missingRoom) { try await client.electricity() }
+        await #expect { try await client.electricity() } throws: { ($0 as? WUSTFailure)?.code == .noRoom }
     }
 
     @Test func defaultPathMatchesPickerWithoutRebinding() async throws {
@@ -251,7 +251,7 @@ struct CampusCardTests {
         let unbound = CampusCardClient(token: "unbound", session: session)
         #expect(try await unbound.defaultElectricityPath().isEmpty)
         let expired = CampusCardClient(token: "expired", session: session)
-        await #expect(throws: CampusCardError.loginRequired) { try await expired.defaultElectricityPath() }
+        await #expect { try await expired.defaultElectricityPath() } throws: { ($0 as? WUSTFailure)?.code == .accessExpired }
     }
 
     @Test func sharedMeterAvailabilityCheck() async throws {
@@ -264,9 +264,9 @@ struct CampusCardTests {
         #expect(restored.last == primary)
         #expect(CardProtocol.checks.withLock { $0 } == 1)
         let other = CampusCardClient(token: "shared-check", session: session)
-        await #expect(throws: CampusCardError.invalidSelection) {
+        await #expect {
             try await other.electricityPath(for: bookmark, alongside: primary)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .input }
         _ = try await other.electricityPath(for: bookmark)
         #expect(CardProtocol.checks.withLock { $0 } == 2)
     }
@@ -286,19 +286,19 @@ struct CampusCardTests {
         #expect(try await next.electricity(at: meter).quantity == 1)
         let unknown = try JSONDecoder().decode(CampusElectricityLocation.Bookmark.self,
             from: Data(#"{"address":"001","fields":{"area":"1","level":"L","room":"unknown"}}"#.utf8))
-        await #expect(throws: CampusCardError.invalidSelection) { try await next.electricityPath(for: unknown) }
+        await #expect { try await next.electricityPath(for: unknown) } throws: { ($0 as? WUSTFailure)?.code == .input }
     }
 
     @Test func bindElectricityVerifiesSchoolDefault() async throws {
         let client = CampusCardClient(token: "bind", session: session)
         let areas = try await client.electricityLocations()
         let area = try #require(areas.first)
-        await #expect(throws: CampusCardError.invalidSelection) { try await client.bindElectricity(at: area) }
+        await #expect { try await client.bindElectricity(at: area) } throws: { ($0 as? WUSTFailure)?.code == .input }
         let levels = try await client.electricityLocations(under: area)
         let rooms = try await client.electricityLocations(under: levels.first)
         let room = try #require(rooms.first)
         let other = CampusCardClient(token: "another", session: session)
-        await #expect(throws: CampusCardError.invalidSelection) { try await other.bindElectricity(at: room) }
+        await #expect { try await other.bindElectricity(at: room) } throws: { ($0 as? WUSTFailure)?.code == .input }
         try await client.bindElectricity(at: room)
     }
 
@@ -310,7 +310,9 @@ struct CampusCardTests {
             let levels = try await client.electricityLocations(under: areas.first)
             let rooms = try await client.electricityLocations(under: levels.first)
             let room = try #require(rooms.first)
-            await #expect(throws: expected) { try await client.bindElectricity(at: room) }
+            await #expect { try await client.bindElectricity(at: room) } throws: {
+                ($0 as? WUSTFailure)?.code == (expected == .rejected ? .rejected : .unconfirmed)
+            }
         }
     }
 
@@ -318,9 +320,9 @@ struct CampusCardTests {
         let client = CampusCardClient(token: "unbound", session: session)
         let areas = try await client.electricityLocations()
         let area = try #require(areas.first)
-        await #expect(throws: CampusCardError.invalidSelection) { try await client.electricity(at: area) }
+        await #expect { try await client.electricity(at: area) } throws: { ($0 as? WUSTFailure)?.code == .input }
         let other = CampusCardClient(token: "another", session: session)
-        await #expect(throws: CampusCardError.invalidSelection) { try await other.electricityLocations(under: area) }
+        await #expect { try await other.electricityLocations(under: area) } throws: { ($0 as? WUSTFailure)?.code == .input }
         let cyclic = CampusCardClient(token: "cycle", session: session)
         await #expect { try await cyclic.electricityLocations() } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
     }
@@ -393,9 +395,9 @@ struct CampusCardTests {
 
     @Test func expiredSessionAndUnboundRoom() async {
         let expired = CampusCardClient(token: "expired", session: session)
-        await #expect(throws: CampusCardError.loginRequired) { try await expired.cardBalance() }
+        await #expect { try await expired.cardBalance() } throws: { ($0 as? WUSTFailure)?.code == .accessExpired }
         let unbound = CampusCardClient(token: "unbound", session: session)
-        await #expect(throws: CampusCardError.missingRoom) { try await unbound.electricity() }
+        await #expect { try await unbound.electricity() } throws: { ($0 as? WUSTFailure)?.code == .noRoom }
     }
 }
 

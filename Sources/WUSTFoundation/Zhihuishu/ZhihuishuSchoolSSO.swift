@@ -2,10 +2,23 @@ import Foundation
 extension WUSTLoginClient {
     public static func restoreZhihuishuSession(_ snapshot: ZhihuishuSessionSnapshot,
                                                studentID: String) async throws -> ZhihuishuSchoolSession? {
+        do { return try await restoreZhihuishuSessionCore(snapshot, studentID: studentID) }
+        catch { throw WUSTOperation.zhihuishuLogin.outward(error) }
+    }
+
+    static func restoreZhihuishuSessionCore(_ snapshot: ZhihuishuSessionSnapshot,
+                                               studentID: String) async throws -> ZhihuishuSchoolSession? {
         let candidate = try ZhihuishuSchoolSession(studentID: studentID)
         return try await candidate.restoreSession(snapshot) ? candidate : nil
     }
     public func prepareZhihuishuSession(binding: AuthServerPasskeyBinding, applicationName: String,
+        authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
+    ) async throws -> ZhihuishuSchoolSession {
+        do { return try await prepareZhihuishuSessionCore(binding: binding, applicationName: applicationName, authenticate: authenticate) }
+        catch { throw WUSTOperation.zhihuishuLogin.outward(error) }
+    }
+
+    func prepareZhihuishuSessionCore(binding: AuthServerPasskeyBinding, applicationName: String,
         authenticate: @escaping @Sendable (AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion
     ) async throws -> ZhihuishuSchoolSession {
         if sessions.signInState == .signedOut {
@@ -14,9 +27,14 @@ extension WUSTLoginClient {
         return try await prepareZhihuishuSession()
     }
     public func prepareZhihuishuSession() async throws -> ZhihuishuSchoolSession {
+        do { return try await prepareZhihuishuSessionCore() }
+        catch { throw WUSTOperation.zhihuishuLogin.outward(error) }
+    }
+
+    func prepareZhihuishuSessionCore() async throws -> ZhihuishuSchoolSession {
         let client = try ZhihuishuSchoolSession(studentID: username)
         let agent = sessions.loginUserAgent
-        return try await withSchoolSession { school in
+        return try await withSchoolSessionCore { school in
             try await client.signInThroughSchool(school, loginUserAgent: agent)
             return client
         }

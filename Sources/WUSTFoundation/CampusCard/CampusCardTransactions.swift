@@ -161,10 +161,20 @@ private struct TradeResponse: Decodable {
 
 extension CampusCardClient {
     public func transactionTypes() async throws -> [CampusCardTradeType] {
+        do { return try await transactionTypesCore() }
+        catch { throw WUSTOperation.transactions.outward(error) }
+    }
+
+    func transactionTypesCore() async throws -> [CampusCardTradeType] {
         try await post("user/tradeListType")
     }
 
     public func balanceFilters() async throws -> CampusCardBalanceFilters {
+        do { return try await balanceFiltersCore() }
+        catch { throw WUSTOperation.transactions.outward(error) }
+    }
+
+    func balanceFiltersCore() async throws -> CampusCardBalanceFilters {
         try await post("user/tradeListConfig", payload: ["balance": true])
     }
 
@@ -173,11 +183,27 @@ extension CampusCardClient {
         type: CampusCardTradeType, in range: ClosedRange<Date>? = nil,
         page: Int = 1, pageSize: Int = 10
     ) async throws -> CampusCardTransactionPage {
+        do { return try await transactionsCore(type: type, in: range, page: page, pageSize: pageSize) }
+        catch { throw WUSTOperation.transactions.outward(error) }
+    }
+
+    func transactionsCore(
+        type: CampusCardTradeType, in range: ClosedRange<Date>? = nil,
+        page: Int = 1, pageSize: Int = 10
+    ) async throws -> CampusCardTransactionPage {
         try await tradePage(type: type, account: nil, range: range, page: page, pageSize: pageSize)
     }
 
     /// Use the account and trade type returned together by balanceFilters().
     public func balanceTransactions(
+        account: CampusCardBalanceAccount, type: CampusCardTradeType, in range: ClosedRange<Date>? = nil,
+        page: Int = 1, pageSize: Int = 10
+    ) async throws -> CampusCardTransactionPage {
+        do { return try await balanceTransactionsCore(account: account, type: type, in: range, page: page, pageSize: pageSize) }
+        catch { throw WUSTOperation.transactions.outward(error) }
+    }
+
+    func balanceTransactionsCore(
         account: CampusCardBalanceAccount, type: CampusCardTradeType, in range: ClosedRange<Date>? = nil,
         page: Int = 1, pageSize: Int = 10
     ) async throws -> CampusCardTransactionPage {

@@ -33,7 +33,8 @@ public actor WeLearnClient {
     private var failures = 0
     private var needsImage = false
     public init(account: String) throws {
-        try self.init(account: account, protocols: [])
+        do { try self.init(account: account, protocols: []) }
+        catch { throw WUSTOperation.weLearnLogin.outward(error) }
     }
     init(account: String, protocols: [AnyClass]) throws {
         let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,6 +59,11 @@ public actor WeLearnClient {
         busy = true
     }
     public func clearSession() async throws {
+        do { return try await clearSessionCore() }
+        catch { throw WUSTOperation.weLearnLogin.outward(error) }
+    }
+
+    func clearSessionCore() async throws {
         try begin()
         defer { busy = false }
         await reset()
@@ -73,6 +79,11 @@ public actor WeLearnClient {
         await session.reset()
     }
     public func login(password: String, imageCode: String? = nil) async throws -> WeLearnLoginStep {
+        do { return try await loginCore(password: password, imageCode: imageCode) }
+        catch { throw WUSTOperation.weLearnLogin.outward(error) }
+    }
+
+    func loginCore(password: String, imageCode: String? = nil) async throws -> WeLearnLoginStep {
         try begin()
         defer { busy = false }
         guard !account.isEmpty, password.utf16.count >= 6 else { throw WeLearnLoginError.invalidInput }
@@ -110,6 +121,11 @@ public actor WeLearnClient {
         return try await finish(reply)
     }
     public func loadCaptcha() async throws -> Data {
+        do { return try await loadCaptchaCore() }
+        catch { throw WUSTOperation.weLearnLogin.outward(error) }
+    }
+
+    func loadCaptchaCore() async throws -> Data {
         try begin()
         defer { busy = false }
         guard needsImage, returnURL != nil, smsToken == nil else { throw WeLearnLoginError.invalidStep }
@@ -129,6 +145,11 @@ public actor WeLearnClient {
         return bytes
     }
     public func sendSMS() async throws {
+        do { return try await sendSMSCore() }
+        catch { throw WUSTOperation.weLearnLogin.outward(error) }
+    }
+
+    func sendSMSCore() async throws {
         try begin()
         defer { busy = false }
         guard let smsToken else { throw WeLearnLoginError.invalidStep }
@@ -136,6 +157,11 @@ public actor WeLearnClient {
         guard result.code == 0 else { throw WeLearnLoginError.rejected(result.code) }
     }
     public func verifySMS(code: String) async throws -> WeLearnLoginStep {
+        do { return try await verifySMSCore(code: code) }
+        catch { throw WUSTOperation.weLearnLogin.outward(error) }
+    }
+
+    func verifySMSCore(code: String) async throws -> WeLearnLoginStep {
         try begin()
         defer { busy = false }
         guard let smsToken else { throw WeLearnLoginError.invalidStep }
@@ -147,6 +173,11 @@ public actor WeLearnClient {
         return try await finish(result)
     }
     public func pendingTasks() async throws -> [WeLearnPendingTask] {
+        do { return try await pendingTasksCore() }
+        catch { throw WUSTOperation.weLearnTasks.outward(error) }
+    }
+
+    func pendingTasksCore() async throws -> [WeLearnPendingTask] {
         try begin()
         defer { busy = false }
         do {
@@ -171,11 +202,21 @@ public actor WeLearnClient {
         }
     }
     public func isLoggedIn() async throws -> Bool {
+        do { return try await isLoggedInCore() }
+        catch { throw WUSTOperation.weLearnLogin.outward(error) }
+    }
+
+    func isLoggedInCore() async throws -> Bool {
         try begin()
         defer { busy = false }
         return try await confirmed()
     }
     public func sessionSnapshot() throws -> WeLearnSessionSnapshot {
+        do { return try sessionSnapshotCore() }
+        catch { throw WUSTOperation.weLearnLogin.outward(error) }
+    }
+
+    func sessionSnapshotCore() throws -> WeLearnSessionSnapshot {
         try begin()
         defer { busy = false }
         guard authenticated else { throw WeLearnLoginError.invalidStep }
@@ -185,6 +226,11 @@ public actor WeLearnClient {
         return WeLearnSessionSnapshot(account: account, cookies: cookies)
     }
     public static func restoreSession(_ snapshot: WeLearnSessionSnapshot) async throws -> WeLearnClient? {
+        do { return try await restoreSessionCore(snapshot) }
+        catch { throw WUSTOperation.weLearnLogin.outward(error) }
+    }
+
+    static func restoreSessionCore(_ snapshot: WeLearnSessionSnapshot) async throws -> WeLearnClient? {
         try await restoreSession(snapshot, protocols: [])
     }
     static func restoreSession(_ snapshot: WeLearnSessionSnapshot, protocols: [AnyClass]) async throws -> WeLearnClient? {

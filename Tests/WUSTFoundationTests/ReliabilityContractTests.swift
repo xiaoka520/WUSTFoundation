@@ -4,6 +4,24 @@ import Synchronization
 @testable import WUSTFoundation
 
 struct ReliabilityContractTests {
+    @Test func redirectLoopAndPublicEntryContract() async throws {
+        let gate = HTTPRedirectGate(policy: .sameOrigin)
+        for _ in 0..<12 { #expect(gate.acceptHop()) }
+        #expect(!gate.acceptHop())
+        #expect { try gate.checkRefused() } throws: {
+            WUSTOperation.transport.failure(for: $0).code == .redirect
+        }
+        #expect { try WUSTLoginClient(username: "") } throws: { ($0 as? WUSTFailure)?.code == .input }
+        #expect { try WeLearnClient(account: "") } throws: { ($0 as? WUSTFailure)?.service == .weLearn }
+        let client = try WUSTLoginClient(username: "fixture", allowsIPv6: true)
+        await #expect { try await client.fetchStudentNickname() } throws: {
+            guard let e = $0 as? WUSTFailure else { return false }
+            return e.operation == .personalProfile && e.code == .expired
+        }
+        #expect(Set(WUSTErrorCode.allCases.map(\.rawValue)).count == WUSTErrorCode.allCases.count)
+        #expect(WUSTErrorCode.allCases.allSatisfy { !$0.message.isEmpty })
+    }
+
     @Test func P0ReliabilityContract() throws {
         let trace = ParsingDiagnostics.Trace(operation: .balance, id: UUID(), retry: 0, handler: nil)
         let cases: [(WUSTFailureReason, String, WUSTRecoveryAction)] = [

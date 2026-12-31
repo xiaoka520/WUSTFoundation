@@ -41,9 +41,9 @@ struct AuthServerSMSLoginTests {
         SMSProtocol.reset(sliderCode: 0)
         let session = session()
         defer { session.invalidateAndCancel() }
-        await #expect(throws: SliderCaptchaError.rejected(0)) {
+        await #expect {
             try await AuthServerSMSLoginService().sendCode(account: "fixture-account", using: session, maxSliderAttempts: 1)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .sliderRejected }
         #expect(SMSProtocol.smsCalls == 0)
     }
 
@@ -51,9 +51,9 @@ struct AuthServerSMSLoginTests {
         SMSProtocol.reset(responseCode: "timeExpire")
         let session = session()
         defer { session.invalidateAndCancel() }
-        await #expect(throws: AuthServerLoginError.smsCodeRejected("timeExpire")) {
+        await #expect {
             try await AuthServerSMSLoginService().sendCode(account: "fixture-account", using: session)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .wrongCode }
         #expect(SMSProtocol.smsCalls == 1)
     }
 
@@ -73,20 +73,20 @@ struct AuthServerSMSLoginTests {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SMSProtocol.self]
         let client = try WUSTLoginClient(username: "fixture-account", sessionConfiguration: config)
-        await #expect(throws: WUSTLoginClientError.verificationNotPending) {
+        await #expect {
             try await client.loginWithSMSCode("123456")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .challengeExpired }
         #expect(try await client.sendLoginSMSCode(to: "fixture-account") == 120)
         for _ in 0..<2 {
-            await #expect(throws: AuthServerLoginError.loginNotCompleted) {
+            await #expect {
                 try await client.loginWithSMSCode("123456")
-            }
+            } throws: { ($0 as? WUSTFailure)?.code == .incomplete }
         }
         #expect(SMSProtocol.smsCalls == 1)
         try await client.logout()
-        await #expect(throws: WUSTLoginClientError.verificationNotPending) {
+        await #expect {
             try await client.loginWithSMSCode("123456")
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .challengeExpired }
     }
 
     private func session() -> URLSession {

@@ -5,6 +5,11 @@ import WebKit
 public enum LaundryWebLogin {
     public static let url = URL(string: "https://\(DeviceHosts.laundryWeb)/login")!
     public static func credential(from webView: WKWebView, using service: LaundryAuthService = .init()) async throws -> LaundryCredential {
+        do { return try await credentialCore(from: webView, using: service) }
+        catch { throw WUSTOperation.deviceLogin.outward(error) }
+    }
+
+    static func credentialCore(from webView: WKWebView, using service: LaundryAuthService = .init()) async throws -> LaundryCredential {
         guard webView.url?.scheme == "https", webView.url?.host == url.host,
               webView.url?.port == nil || webView.url?.port == 443 else {
             throw LaundryAuthError.unexpectedWebOrigin

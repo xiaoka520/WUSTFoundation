@@ -14,7 +14,7 @@ extension WUSTLoginClient {
     func rememberProfile(_ read: ProfileRead) {
         profileRead = read
         Task { [weak self, id = read.id] in
-            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
             await self?.expireProfile(id)
         }
     }
@@ -36,7 +36,7 @@ extension WUSTLoginClient {
         let read = ProfileRead(consumers: [consumer], transport: session, task: Task {
             var fields = try await PersonalCenterService().profile(using: session, includeAvatar: true)
             try self.checkStudentID(fields.accountSetting?.userid)
-            fields.avatarData = try? StudentAvatarService.decodeImage(fields.headImageIcon)
+            fields.avatarData = StudentAvatarService.optionalImage(fields.headImageIcon)
             fields.headImageIcon = nil
             return fields
         })
@@ -53,6 +53,11 @@ extension WUSTLoginClient {
 
     /// Uses the same mobile profile as identity-code preparation, without a second avatar request.
     public func fetchStudentDisplayProfile() async throws -> (nickname: String?, avatar: Data?) {
+        do { return try await fetchStudentDisplayProfileCore() }
+        catch { throw WUSTOperation.personalProfile.outward(error) }
+    }
+
+    func fetchStudentDisplayProfileCore() async throws -> (nickname: String?, avatar: Data?) {
         try await withPersonalSession { session in
             let fields = try await self.personalProfile(for: .nickname, using: session)
             guard fields.accountSetting?.userid == self.username else { throw WUSTLoginClientError.studentIDMismatch }
@@ -61,12 +66,22 @@ extension WUSTLoginClient {
     }
 
     public func fetchStudentNickname() async throws -> String? {
+        do { return try await fetchStudentNicknameCore() }
+        catch { throw WUSTOperation.personalProfile.outward(error) }
+    }
+
+    func fetchStudentNicknameCore() async throws -> String? {
         try await withPersonalSession { session in
             try await self.personalProfile(for: .nickname, using: session).nickname
         }
     }
 
     public func fetchIdentityQRCode(sceneID: String? = nil) async throws -> IdentityQRCode {
+        do { return try await fetchIdentityQRCodeCore(sceneID: sceneID) }
+        catch { throw WUSTOperation.identityCode.outward(error) }
+    }
+
+    func fetchIdentityQRCodeCore(sceneID: String? = nil) async throws -> IdentityQRCode {
         let (_, generation, preparation) = try await prepareIdentityCode(sceneID: sceneID)
         return try await issueIdentityCode(preparation, generation: generation)
     }
@@ -76,14 +91,29 @@ extension WUSTLoginClient {
     public typealias PersonalCenterRenewal = SiteRenewal
 
     public func fetchStudentNickname(renewSession: PersonalCenterRenewal) async throws -> String? {
-        try await siteRead(.personalCenter, renew: renewSession) { try await $0.fetchStudentNickname() }
+        do { return try await fetchStudentNicknameCore(renewSession: renewSession) }
+        catch { throw WUSTOperation.personalProfile.outward(error) }
+    }
+
+    func fetchStudentNicknameCore(renewSession: PersonalCenterRenewal) async throws -> String? {
+        try await siteRead(.personalCenter, renew: renewSession) { try await $0.fetchStudentNicknameCore() }
     }
 
     public func fetchStudentAvatar(renewSession: PersonalCenterRenewal) async throws -> Data? {
-        try await siteRead(.personalCenter, renew: renewSession) { try await $0.fetchStudentAvatar() }
+        do { return try await fetchStudentAvatarCore(renewSession: renewSession) }
+        catch { throw WUSTOperation.personalProfile.outward(error) }
+    }
+
+    func fetchStudentAvatarCore(renewSession: PersonalCenterRenewal) async throws -> Data? {
+        try await siteRead(.personalCenter, renew: renewSession) { try await $0.fetchStudentAvatarCore() }
     }
 
     public func fetchIdentityQRCode(sceneID: String? = nil, renewSession: PersonalCenterRenewal) async throws -> IdentityQRCode {
+        do { return try await fetchIdentityQRCodeCore(sceneID: sceneID, renewSession: renewSession) }
+        catch { throw WUSTOperation.identityCode.outward(error) }
+    }
+
+    func fetchIdentityQRCodeCore(sceneID: String? = nil, renewSession: PersonalCenterRenewal) async throws -> IdentityQRCode {
         // Only retry the GETs. Issue the code exactly once on the verified session.
         let (owner, generation, preparation) = try await siteRead(.personalCenter, renew: renewSession) { client in
             try await client.prepareIdentityCode(sceneID: sceneID)

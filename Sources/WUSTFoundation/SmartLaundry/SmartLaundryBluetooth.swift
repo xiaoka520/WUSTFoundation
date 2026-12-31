@@ -98,6 +98,12 @@ extension SmartLaundryDiscovery {
     @MainActor private static var starting = Set<Data>()
     @MainActor public func startBluetoothWasher(_ washer: SmartLaundryWasher, orderID: String,
                                                credential: SmartLaundryCredential) async throws -> SmartLaundryOrder {
+        do { return try await startBluetoothWasherCore(washer, orderID: orderID, credential: credential) }
+        catch { throw WUSTOperation.laundryChange.outward(error) }
+    }
+
+    @MainActor func startBluetoothWasherCore(_ washer: SmartLaundryWasher, orderID: String,
+                                               credential: SmartLaundryCredential) async throws -> SmartLaundryOrder {
         try await startBluetoothWasher(washer, orderID: orderID, credential: credential, link: WasherRadio())
     }
     @MainActor func startBluetoothWasher(_ washer: SmartLaundryWasher, orderID: String, credential: SmartLaundryCredential,

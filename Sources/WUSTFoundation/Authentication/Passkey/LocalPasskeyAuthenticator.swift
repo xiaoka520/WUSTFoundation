@@ -60,6 +60,11 @@ public final class LocalPasskeyAuthenticator {
     /// Accepts creation options from the official page. No HTTP registration is submitted here.
     /// The caller must let the user explicitly submit the result to the school.
     public func create(optionsJSON: Data) async throws -> Data {
+        do { return try await createCore(optionsJSON: optionsJSON) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func createCore(optionsJSON: Data) async throws -> Data {
         guard !busy else { throw Failure.invalidRequest }
         busy = true
         defer { busy = false }
@@ -165,6 +170,11 @@ public final class LocalPasskeyAuthenticator {
     }
 
     public func assert(_ request: AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion {
+        do { return try await assertCore(request) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func assertCore(_ request: AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion {
         guard !busy, ["auth.wust.edu.cn", "wust.edu.cn"].contains(request.relyingPartyID),
               (16...1024).contains(request.challenge.count) else { throw Failure.invalidRequest }
         busy = true
@@ -214,6 +224,11 @@ public final class LocalPasskeyAuthenticator {
 
     /// Removes only this app's local credential. Does not delete the school's device record.
     public func removeCredential(id: Data) throws {
+        do { return try removeCredentialCore(id: id) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func removeCredentialCore(id: Data) throws {
         guard !busy, (1...4096).contains(id.count) else { throw Failure.invalidRequest }
         if usesSynchronizedKey {
             let status = SecItemDelete(recordQuery(id: id) as CFDictionary)
@@ -233,6 +248,11 @@ public final class LocalPasskeyAuthenticator {
     /// Moves a software credential between local and synchronized Keychain storage.
     /// The destination is saved before the source is deleted; school registration is unchanged.
     public func moveCredential(id: Data, toSynchronized enabled: Bool) throws {
+        do { return try moveCredentialCore(id: id, toSynchronized: enabled) }
+        catch { throw WUSTOperation.registerPasskey.outward(error) }
+    }
+
+    func moveCredentialCore(id: Data, toSynchronized enabled: Bool) throws {
         guard !busy, usesSynchronizedKey, (1...4096).contains(id.count) else { throw Failure.invalidRequest }
         guard enabled != synchronizesCredentials else { return }
         guard let source = try record(id: id), source.softwareKey != nil else { throw Failure.keyUnavailable }
@@ -247,7 +267,7 @@ public final class LocalPasskeyAuthenticator {
         do {
             try removeCredential(id: id)
         } catch {
-            if existing == nil { try? target.removeCredential(id: id) }
+            if existing == nil { do { try target.removeCredential(id: id) } catch { ParsingDiagnostics.recordFallback(WUSTFailureReason.saveFailed) } }
             throw error
         }
     }

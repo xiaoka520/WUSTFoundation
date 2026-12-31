@@ -25,6 +25,17 @@ public struct AuthServerSMSLoginService: Sendable {
         maxSliderAttempts: Int = 3,
         diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
     ) async throws -> AuthServerSMSLoginContext {
+        do { return try await sendCodeCore(account: account, service: service, using: session, maxSliderAttempts: maxSliderAttempts, diagnostics: diagnostics) }
+        catch { throw WUSTOperation.sendCode.outward(error) }
+    }
+
+    func sendCodeCore(
+        account: String,
+        service: URL = URL(string: "https://bkjx.wust.edu.cn/jsxsd/")!,
+        using session: URLSession,
+        maxSliderAttempts: Int = 3,
+        diagnostics: (@Sendable (SliderCaptchaDiagnostic) -> Void)? = nil
+    ) async throws -> AuthServerSMSLoginContext {
         guard !account.isEmpty, account.count <= 100,
               account.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
               service.scheme == "https", service.host != nil else { throw AuthServerLoginError.invalidInput }
@@ -58,6 +69,14 @@ public struct AuthServerSMSLoginService: Sendable {
     }
 
     public func login(
+        code: String, context: AuthServerSMSLoginContext, using session: URLSession,
+        sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil
+    ) async throws -> AuthServerSMSLoginResult {
+        do { return try await loginCore(code: code, context: context, using: session, sessionDiagnostics: sessionDiagnostics) }
+        catch { throw WUSTOperation.login.outward(error) }
+    }
+
+    func loginCore(
         code: String, context: AuthServerSMSLoginContext, using session: URLSession,
         sessionDiagnostics: (@Sendable (LoginSessionDiagnostic) -> Void)? = nil
     ) async throws -> AuthServerSMSLoginResult {

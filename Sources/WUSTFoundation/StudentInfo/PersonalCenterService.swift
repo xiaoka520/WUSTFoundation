@@ -42,10 +42,20 @@ public struct PersonalCenterService: Sendable {
     public init() {}
 
     public func fetchNickname(using session: URLSession) async throws -> String? {
+        do { return try await fetchNicknameCore(using: session) }
+        catch { throw WUSTOperation.personalProfile.outward(error) }
+    }
+
+    func fetchNicknameCore(using session: URLSession) async throws -> String? {
         try await profile(using: session).nickname
     }
 
     public func fetchIdentityQRCode(sceneID: String? = nil, using session: URLSession) async throws -> IdentityQRCode {
+        do { return try await fetchIdentityQRCodeCore(sceneID: sceneID, using: session) }
+        catch { throw WUSTOperation.identityCode.outward(error) }
+    }
+
+    func fetchIdentityQRCodeCore(sceneID: String? = nil, using session: URLSession) async throws -> IdentityQRCode {
         let preparation = try await prepareCode(sceneID: sceneID, using: session)
         return try await issueCode(preparation, using: session)
     }
@@ -189,7 +199,11 @@ public struct PersonalCenterService: Sendable {
         private enum CodingKeys: String, CodingKey { case headImageIcon, accountSetting, nickName, identityQrCodeH5Url }
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            headImageIcon = try? fields.decode(String.self, forKey: .headImageIcon)
+            do { headImageIcon = try fields.decodeIfPresent(String.self, forKey: .headImageIcon) }
+            catch {
+                ParsingDiagnostics.recordFallback(error)
+                headImageIcon = nil
+            }
             accountSetting = try fields.decodeIfPresent(AccountSetting.self, forKey: .accountSetting)
             nickName = try fields.decodeIfPresent(String.self, forKey: .nickName)
             identityQrCodeH5Url = try fields.decodeIfPresent(String.self, forKey: .identityQrCodeH5Url)
