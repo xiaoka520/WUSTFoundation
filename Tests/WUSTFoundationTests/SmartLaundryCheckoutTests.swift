@@ -33,6 +33,7 @@ private let sampleQR = "http://\(DeviceHosts.washerLink)/u_download.html?type=\(
     } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
 }
 private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
+    static let attempts = Mutex((arguments: 0, queries: 0))
     static let cancellations = Mutex(0)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -54,6 +55,18 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
         case "/api/v1/orders/5/detail", "/api/v1/orders/6/detail":
             let id = url.deletingLastPathComponent().lastPathComponent
             data = #"{"orderId":"\#(id)","orderNo":"number","deviceId":"A","payPrice":1.6,"status":10,"payFlag":0}"#
+        case "/api/v1/orders/7/detail":
+            let paid = Self.attempts.withLock { $0.queries >= 2 }
+            data = #"{"orderId":7,"deviceId":"A","payPrice":"0.01","status":10,"payFlag":\#(paid ? 1 : 0)}"#
+        case "/api/v1/orders/8/detail":
+            data = #"{"orderId":8,"deviceId":"A","payPrice":true,"status":10,"payFlag":0}"#
+        case "/api/v1/payment/arguments" where query.contains(URLQueryItem(name: "orderId", value: "7")):
+            Self.attempts.withLock { $0.arguments += 1 }
+            client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+            return
+        case "/api/v1/app/payment/7/lastPayStatus":
+            let count = Self.attempts.withLock { $0.queries += 1; return $0.queries }
+            data = count == 1 ? #"{"status":1}"# : #"{"status":3}"#
         case "/api/v1/orders/1/detail": data = #"{"orderId":"1","deviceId":"A","payPrice":2.5,"status":10,"payFlag":0}"#
         case "/api/v1/orders/2/detail": data = #"{"orderId":"2","deviceId":"A","payPrice":"3.50","status":10,"payFlag":0}"#
         case "/api/v1/orders/3/detail", "/api/v1/orders/4/detail":
@@ -136,4 +149,44 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
     await #expect {
         try await api.prepareWalletPayment(bill: other, credential: token)
     } throws: { ($0 as? WUSTFailure)?.code == .inconsistent }
+}
+
+@Test func paymentTimeoutAndStaleBillOnlyQueryOriginalOrder() async throws {
+    CheckoutProtocol.attempts.withLock { $0 = (0, 0) }
+    let api = checkoutService(), token = try SmartLaundryCredential(token: "demo")
+    let washer = try await api.scanWasher(qrCode: sampleQR, credential: token)
+    let bill = try await api.fetchBill(orderID: "7", washer: washer, credential: token)
+    #expect(bill.amountFen == 1)
+    guard case .checkStatus = try await api.prepareWalletPayment(bill: bill, credential: token) else {
+        Issue.record("Expected status query after timeout")
+        return
+    }
+    #expect(try await !api.isPaymentConfirmed(orderID: bill.orderID, credential: token))
+    #expect(try await api.isPaymentConfirmed(orderID: bill.orderID, credential: token))
+    guard case .checkStatus = try await api.prepareWalletPayment(bill: bill, credential: token) else {
+        Issue.record("Already paid bill reopened")
+        return
+    }
+    let counts = CheckoutProtocol.attempts.withLock { $0 }
+    #expect(counts.arguments == 1 && counts.queries == 2)
+    await #expect(throws: WUSTFailure.self) {
+        try await api.fetchBill(orderID: "8", washer: washer, credential: token)
+    }
+}
+
+@Test func orderScalarsKeepPrecisionAndRejectMalformedValues() throws {
+    let api = checkoutService()
+    #expect(api.integer("9007199254740993") == 9007199254740993)
+    #expect(api.integer(true) == nil && api.boolean(2) == nil)
+    #expect(api.boolean("TRUE") == true && api.boolean("0") == false)
+    for timestamp in ["1700000000", "\"1700000000000\"", "\"2023-11-14T22:13:20Z\""] {
+        let json = #"{"id":9007199254740993,"orderType":"1","orderStatus":"999","payPrice":"0.01","createTime":\#(timestamp),"extra":false}"#
+        let order = try JSONDecoder().decode(LaundryOrder.self, from: Data(json.utf8))
+        #expect(order.createdAt == Date(timeIntervalSince1970: 1700000000))
+        #expect(order.orderStatus == 999 && !order.isRunningWasher)
+        #expect(order.id == "9007199254740993" && order.payPrice == Decimal(string: "0.01"))
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(LaundryOrder.self, from: Data(json.replacingOccurrences(of: "999", with: "").utf8))
+        }
+    }
 }

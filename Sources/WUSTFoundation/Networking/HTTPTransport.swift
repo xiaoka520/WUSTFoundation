@@ -17,7 +17,7 @@ struct HTTPTransport: Sendable {
                 // A size limit is enforced while the body streams in, so an oversized or
                 // lying server is cut off instead of buffered whole and rejected afterwards.
                 if let limit = maximumResponseBytes {
-                    result = try await bounded(request, limit: limit, using: session, delegate: gate) { _ in
+                    result = try await bounded(request, limit: limit, using: session, delegate: gate, retries: retried ? 1 : 0) { _ in
                         try gate.checkRefused()
                     }
                 } else {
@@ -26,7 +26,7 @@ struct HTTPTransport: Sendable {
                         actual: ParsingDiagnostics.shape(result.0), mime: result.1.mimeType, retries: retried ? 1 : 0)
                 }
                 try gate.checkRefused()
-            } catch let error as URLError where replay == .readOnly && !retried &&
+            } catch let error as URLError where replay == .readOnly && !retried && request.httpBodyStream == nil &&
                 [URLError.timedOut, .networkConnectionLost].contains(error.code) {
                 if let trace = ParsingDiagnostics.trace {
                     trace.report(start: started, failure: trace.map(error), retries: 1)
@@ -41,6 +41,11 @@ struct HTTPTransport: Sendable {
             guard let url = http.url, let requestedURL = request.url else { throw WUSTOperation.transport.issue(.missing, "responseURL") }
             let response = HTTPResponse(data: result.0, http: http, url: url)
             try response.validateRedirect(redirect, requestedURL: requestedURL)
+            if !retried, request.httpBodyStream == nil, let delay = replay.retryDelay(for: http) {
+                retried = true
+                try await Task.sleep(for: .seconds(delay))
+                continue
+            }
             return response
         }
     }
@@ -48,7 +53,7 @@ struct HTTPTransport: Sendable {
     /// `URLSession.bytes(for:)` exposes the body incrementally. `expectedContentLength` can be
     /// absent or wrong, so enforce the limit as bytes arrive as well.
     func bounded(_ request: URLRequest, limit: Int, using session: URLSession, delegate: URLSessionTaskDelegate? = nil,
-                 validateResponse: (URLResponse) throws -> Void = { _ in }) async throws -> (Data, URLResponse) {
+                 retries: Int = 0, validateResponse: (URLResponse) throws -> Void = { _ in }) async throws -> (Data, URLResponse) {
         let start = DispatchTime.now().uptimeNanoseconds
         let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
         // Cancel the live task on every early exit, including a rejected redirect.
@@ -57,13 +62,14 @@ struct HTTPTransport: Sendable {
         do { try validateResponse(response) }
         catch {
             ParsingDiagnostics.trace?.report(start: start, status: (response as? HTTPURLResponse)?.statusCode,
-                                             mime: response.mimeType)
+                                             mime: response.mimeType, retries: retries)
             throw error
         }
         if response.expectedContentLength > Int64(limit) { throw HTTPError.responseTooLarge }
         var data = Data()
         data.reserveCapacity(Int(min(max(response.expectedContentLength, 0), Int64(limit))))
         for try await byte in bytes {
+            if data.count.isMultiple(of: 4096) { try Task.checkCancellation() }
             guard data.count < limit else { throw HTTPError.responseTooLarge }
             data.append(byte)
         }
@@ -71,7 +77,7 @@ struct HTTPTransport: Sendable {
            trace.operation.service != .campusCard, trace.operation.service != .authentication ||
             trace.operation == .registerPasskey || trace.operation == .recoverPassword {
             trace.report(start: start, status: (response as? HTTPURLResponse)?.statusCode,
-                         actual: ParsingDiagnostics.shape(data), mime: response.mimeType)
+                         actual: ParsingDiagnostics.shape(data), mime: response.mimeType, retries: retries)
         }
         return (data, response)
     }

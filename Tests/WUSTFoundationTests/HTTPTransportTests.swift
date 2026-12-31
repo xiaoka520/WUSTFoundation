@@ -13,6 +13,36 @@ struct HTTPTransportTests {
         return URLSession(configuration: config)
     }
 
+    @Test func retryAfterRespectsReadBudgetAndNeverReplaysMutations() async throws {
+        let url = URL(string: "https://example.invalid/query")!
+        let request = URLRequest(url: url)
+        let http = HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil,
+                                   headerFields: ["Retry-After": "Thu, 01 Jan 1970 00:00:03 GMT"])!
+        #expect(RequestReplayPolicy.readOnly.retryDelay(for: http, now: Date(timeIntervalSince1970: 1)) == 2)
+        for (policy, value, count) in [(RequestReplayPolicy.readOnly, "0", 2), (.never, "0", 1),
+                                        (.readOnly, "60", 1), (.readOnly, "-1", 1)] {
+            let source = session(status: 429, headers: ["Retry-After": value])
+            defer { source.invalidateAndCancel() }
+            let result = try await HTTPTransport().send(request, using: source, replay: policy, maximumResponseBytes: 16)
+            #expect(result.http.statusCode == 429)
+            #expect(NetworkProtocol.state.count == count)
+        }
+    }
+
+    @Test func cancellingServerBackoffDoesNotIssueAnotherRequest() async throws {
+        let source = session(status: 503, headers: ["Retry-After": "5"])
+        defer { source.invalidateAndCancel() }
+        let request = URLRequest(url: URL(string: "https://example.invalid/query")!)
+        let task = Task {
+            try await HTTPTransport().send(request, using: source, replay: .readOnly)
+        }
+        for _ in 0..<100 where NetworkProtocol.state.count == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(NetworkProtocol.state.count == 1)
+    }
+
     @Test func ordinaryTransportReportsRetryAndRedactsHeaders() async throws {
         let events = Mutex<[WUSTDiagnosticEvent]>([])
         let id = UUID()

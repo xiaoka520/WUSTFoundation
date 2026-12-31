@@ -31,7 +31,7 @@ public enum GradeError: Error, Equatable, Sendable, LocalizedError {
         case .tableNotFound: return "未找到成绩表格。"
         case .invalidTableStructure: return "成绩表格结构不符合预期，未返回可能错位的数据。"
         case .unsupportedPagination: return "检测到成绩分页，本版尚未支持该分页结构。"
-        case .selectionNotReflected: return "返回成绩的开课学期与请求不一致。"
+        case .selectionNotReflected: return "返回成绩的学期或课程名称与查询条件不一致。"
         }
     }
 }

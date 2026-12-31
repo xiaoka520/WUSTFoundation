@@ -145,7 +145,7 @@ public struct LaundryPaymentPreparationError: Error, Sendable, CustomStringConve
         "订单已创建，但未能完成预支付准备。请先检查订单状态，避免重复下单。"
     }
 }
-private extension KeyedDecodingContainer {
+extension KeyedDecodingContainer {
     func laundryID(forKey key: Key) throws -> String {
         if let value = try? decode(String.self, forKey: key) { return value }
         return String(try decode(Int64.self, forKey: key))

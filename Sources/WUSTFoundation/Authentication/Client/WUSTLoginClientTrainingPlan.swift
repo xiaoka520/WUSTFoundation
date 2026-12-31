@@ -12,6 +12,15 @@ extension WUSTLoginClient {
         }
     }
 
+    /// Use this when a student may have multiple undergraduate plans.
+    public func fetchTrainingPlans() async throws -> [TrainingPlan] {
+        do {
+            return try await withUndergraduateSessionCore(authenticationFailure: Self.isTrainingPlanAuthenticationFailure) { cookie, session in
+                try await TrainingPlanService().fetchTrainingPlansCore(cookie: cookie, using: session)
+            }
+        } catch { throw WUSTOperation.trainingPlan.outward(error) }
+    }
+
     private nonisolated static func isTrainingPlanAuthenticationFailure(_ error: any Error) -> Bool {
         guard let error = error as? TrainingPlanError else { return false }
         return error == .authenticationRequired

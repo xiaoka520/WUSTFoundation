@@ -14,11 +14,14 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(String.self, forKey: .id)
-        orderType = try container.decode(Int.self, forKey: .orderType)
-        orderStatus = try container.decode(Int.self, forKey: .orderStatus)
+        id = try container.laundryID(forKey: .id)
+        guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: container, debugDescription: "Empty order ID")
+        }
+        orderType = try container.laundryInteger(forKey: .orderType)
+        orderStatus = try container.laundryInteger(forKey: .orderStatus)
         payPrice = try container.optionalAmount(forKey: .payPrice)
-        do { createdAt = try Self.parseTime(container.decodeIfPresent(String.self, forKey: .createTime)) }
+        do { createdAt = try Self.parseTime(container.optionalLaundryID(forKey: .createTime)) }
         catch {
             // The provider also returns placeholder dates. Keep the order without inventing a date.
             ParsingDiagnostics.recordFallback(error)
@@ -35,6 +38,7 @@ public struct LaundryOrder: Decodable, Identifiable, Sendable {
     }
     static func parseTime(_ value: String?) throws -> Date? {
         guard let value, !value.isEmpty else { return nil }
+        if let date = OrderTimestamp.parse(value) { return date }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
@@ -68,6 +72,16 @@ public struct LaundryOrderSnapshot: Sendable {
 
 
 extension KeyedDecodingContainer {
+    func laundryInteger(forKey key: Key) throws -> Int {
+        if let text = try? decode(String.self, forKey: key) {
+            guard let value = Int(text) else {
+                throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Invalid integer")
+            }
+            return value
+        }
+        return try decode(Int.self, forKey: key)
+    }
+
     func optionalAmount(forKey key: Key) throws -> Decimal? {
         guard contains(key), try !decodeNil(forKey: key) else { return nil }
         if let text = try? decode(String.self, forKey: key) {
@@ -77,5 +91,18 @@ extension KeyedDecodingContainer {
             }
         }
         return try decode(Decimal.self, forKey: key)
+    }
+}
+
+
+enum OrderTimestamp {
+    static func parse(_ text: String) -> Date? {
+        if [10, 13].contains(text.utf8.count), text.utf8.allSatisfy({ (48...57).contains($0) }),
+           let epoch = Int64(text) {
+            return Date(timeIntervalSince1970: Double(epoch) / (text.utf8.count == 13 ? 1000 : 1))
+        }
+        guard text.contains("T") else { return nil }
+        return (try? Date(text, strategy: .iso8601))
+            ?? (try? Date(text, strategy: .iso8601.time(includingFractionalSeconds: true)))
     }
 }

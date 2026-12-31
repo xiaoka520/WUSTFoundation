@@ -1,34 +1,17 @@
 import Testing
 @testable import WUSTFoundation
 
-private enum TimetableHTML {
-    static let term = AcademicTerm(id: "sample-term", name: "示例学期")
-    static let weekdays = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
-
-    static func course(
-        name: String = "示例课程",
-        time: String = "1-2,4(周)[01-02节]",
-        location: String? = "示例教室"
-    ) -> String {
-        let place = location.map { "<font title='教室'>\($0)</font>" } ?? ""
-        return "\(name)<br><font title='周次(节次)'>\(time)</font>\(place)"
-    }
-
-    static func page(cells: [String], weekdays: [String] = TimetableHTML.weekdays) -> String {
-        let headers = weekdays.map { "<th>\($0)</th>" }.joined()
-        let contents = cells.map {
-            "<td><div class='kbcontent'>\($0)</div><div class='kbcontent sykb2'>隐藏的简化课表副本</div></td>"
-        }.joined()
-        return "<table id='kbtable'><tbody><tr><th></th>\(headers)</tr><tr><th>第一大节</th>\(contents)</tr><tr><th>备注</th><td colspan='7'>示例备注</td></tr></tbody></table>"
-    }
-
-    static func parse(_ cells: [String]) throws -> Timetable {
-        try TimetableParser().parse(from: page(cells: cells), term: term, maxWeek: 30, maxSection: 12)
-    }
-}
-
 @Suite
 struct TimetableParserTests {
+    @Test func internshipKeepsCampusParityAndNoncontiguousPeriods() throws {
+        let block = TimetableHTML.course(name: "毕业实习", time: "1-6、9（单周）[1-3-5节]", location: "跨校区 校外实践基地 A区")
+        let result = try TimetableHTML.parse([block, "", "", "", "", "", ""])
+        let meeting = try #require(result.meetings.first)
+        #expect(meeting.weeks == [1, 3, 5, 9])
+        #expect(meeting.sections == [1, 3, 5])
+        #expect(meeting.location == "跨校区 校外实践基地 A区")
+    }
+
     @Test func emptyCellsPreserveSundayPositionAndExcludeSimplifiedCopies() throws {
         var cells = Array(repeating: "", count: 7)
         cells[6] = TimetableHTML.course(time: "1-15(周)[12节]")

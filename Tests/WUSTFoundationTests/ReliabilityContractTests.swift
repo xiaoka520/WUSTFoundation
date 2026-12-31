@@ -58,12 +58,7 @@ struct ReliabilityContractTests {
             #expect(trace.map(CampusCardError.httpStatus(status)).reason == .http(status))
         }
         #expect(trace.map(URLError(.httpTooManyRedirects)).code == .redirect)
-        let pages: [(String, WUSTFailureReason)] = [
-            ("<form id=\"pwdFromId\"></form>", .loginPage), ("<html>系统维护中</html>", .maintenance),
-            ("<html>网关验证</html>", .gateway), ("<html>服务器异常</html>", .http(500)),
-            ("<h1>Other</h1>", .unexpectedContent), (" \r\n", .empty)
-        ]
-        for (body, failure) in pages {
+        for (body, failure) in CompatibilitySamples.unexpectedPages {
             #expect(throws: failure) { try ParsingDiagnostics.validate(Data(body.utf8), expecting: .json) }
         }
         #expect(throws: WUSTFailureReason.unexpectedContent) {

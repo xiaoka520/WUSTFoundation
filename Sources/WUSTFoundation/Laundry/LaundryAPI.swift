@@ -71,20 +71,14 @@ struct LaundryAPI: Sendable {
             )
         }
         if method != "GET" { request.httpBody = Data(encoded.utf8) }
-        let (data, response) = try await session.data(for: request, delegate: RejectLaundryRedirects())
+        let (data, response) = try await HTTPTransport().bounded(request, limit: 8_000_000, using: session, delegate: RejectLaundryRedirects())
         let observedAt = Date()
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw LaundryQueryError.responseFailure(.nonHTTPResponse) }
         guard http.url == url else { throw LaundryQueryError.responseFailure(.unexpectedRedirect) }
         guard http.statusCode == 200 else { throw LaundryQueryError.unexpectedStatusCode(http.statusCode) }
-        let envelope: Envelope<Payload>
-        do {
-            envelope = try JSONDecoder().decode(Envelope<Payload>.self, from: data)
-        } catch DecodingError.dataCorrupted(let context) where context.codingPath.isEmpty {
-            throw LaundryQueryError.responseFailure(.invalidJSON)
-        } catch is DecodingError {
-            throw LaundryQueryError.responseFailure(.invalidFields)
-        }
+        // Preserve the decoding category and coding path until the public operation boundary.
+        let envelope = try JSONDecoder().decode(Envelope<Payload>.self, from: data)
         guard envelope.code == 0 else { throw LaundryQueryError.rejected(envelope.code) }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -98,7 +92,7 @@ struct LaundryAPI: Sendable {
         let data: Payload?
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            code = try container.decode(Int.self, forKey: .code)
+            code = try container.laundryInteger(forKey: .code)
             data = code == 0 ? try container.decodeIfPresent(Payload.self, forKey: .data) : nil
         }
         private enum CodingKeys: String, CodingKey { case code, data }

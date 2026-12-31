@@ -290,7 +290,20 @@ public struct SmartLaundryDiscovery: Sendable {
         return numeric.doubleValue
     }
     func integer(_ value: Any?) -> Int? {
-        number(value).flatMap(Int.init(exactly:))
+        if let text = value as? String { return Int(text) }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        if let integer = Int(number.stringValue) { return integer }
+        guard abs(number.doubleValue) < 9_007_199_254_740_992 else { return nil }
+        return Int(exactly: number.doubleValue)
+    }
+    func boolean(_ value: Any?) -> Bool? {
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
+        if let text = value as? String, let flag = Bool(text.lowercased()) { return flag }
+        switch integer(value) {
+        case 0: return false
+        case 1: return true
+        default: return nil
+        }
     }
     private func counts(_ available: Any?, _ capacity: Any?, _ idleKey: StaticString,
                         _ totalKey: StaticString) throws -> (idle: Int, total: Int) {
@@ -442,23 +455,28 @@ extension SmartLaundryDiscovery {
     private func orderSnapshot(_ row: Object, summary: Object = [:]) throws -> SmartLaundryOrder {
         guard let id = orderField(row["orderId"]) else { throw WUSTOperation.laundryOrder.issue(.missing, "orderId") }
         func field(_ key: String) -> String? { orderField(row[key]) ?? orderField(summary[key]) }
-        let created = try field("createAt").map { text in
-            if let date = try? Date(text, strategy: .iso8601) { return date }
-            do { return try Date(text, strategy: .iso8601.time(includingFractionalSeconds: true)) }
-            catch { throw WUSTOperation.laundryOrder.issue(.format, "createAt") }
+        var created: Date?
+        if let raw = row["createAt"] ?? summary["createAt"], !(raw is NSNull) {
+            guard let text = orderField(raw), let date = OrderTimestamp.parse(text) else {
+                throw WUSTOperation.laundryOrder.badField(raw, "createAt", expected: String.self)
+            }
+            created = date
         }
         var paused: Bool?
         if let flag = row["isPauseStatus"] ?? summary["isPauseStatus"], !(flag is NSNull) {
-            if let value = flag as? Bool { paused = value }
-            else if let value = integer(flag) { paused = value != 0 }
-            else if let text = flag as? String, let value = Bool(text.lowercased()) { paused = value }
-            else { throw WUSTOperation.laundryOrder.issue(.type, "isPauseStatus") }
+            guard let value = boolean(flag) else { throw WUSTOperation.laundryOrder.badField(flag, "isPauseStatus", expected: String.self) }
+            paused = value
+        }
+        func optionalInteger(_ raw: Any?, _ key: StaticString) throws -> Int? {
+            guard let raw, !(raw is NSNull) else { return nil }
+            guard let value = integer(raw) else { throw WUSTOperation.laundryOrder.badField(raw, key, expected: String.self) }
+            return value
         }
         return SmartLaundryOrder(id: id, storeName: field("storeName"), deviceID: field("deviceId"),
                           deviceNo: field("deviceNo"), deviceTypeName: field("deviceTypeName"),
-                          status: integer(row["status"]), statusRemark: orderField(row["statusRemark"]),
+                          status: try optionalInteger(row["status"], "status"), statusRemark: orderField(row["statusRemark"]),
                           createdAt: created, isPaused: paused,
-                          remainingSeconds: integer(row["remainTime"]).flatMap { $0 >= 0 ? $0 : nil },
+                          remainingSeconds: try optionalInteger(row["remainTime"], "remainTime").flatMap { $0 >= 0 ? $0 : nil },
                           observedAt: Date())
     }
 }

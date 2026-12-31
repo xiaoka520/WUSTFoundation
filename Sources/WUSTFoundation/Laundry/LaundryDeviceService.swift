@@ -198,18 +198,32 @@ public struct LaundryDeviceService: Sendable {
         return (direction == "南" ? 0 : 1, String(buildingAndMachine))
     }
     private struct WasherStatus: Decodable {
-        let goodsId: Int
+        let goodsId: String
         let goodsName: String
-        let deviceWorkStatus: Int
+        let deviceWorkStatus: Int?
         let expectEndTime: String?
         let endUseTimeValue: String?
+        enum CodingKeys: String, CodingKey { case goodsId, goodsName, deviceWorkStatus, expectEndTime, endUseTimeValue }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            goodsId = try fields.laundryID(forKey: .goodsId)
+            guard !goodsId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw DecodingError.dataCorruptedError(forKey: .goodsId, in: fields, debugDescription: "Empty device ID")
+            }
+            goodsName = try fields.decode(String.self, forKey: .goodsName)
+            if fields.contains(.deviceWorkStatus), try !fields.decodeNil(forKey: .deviceWorkStatus) {
+                deviceWorkStatus = try fields.laundryInteger(forKey: .deviceWorkStatus)
+            } else { deviceWorkStatus = nil }
+            expectEndTime = try fields.decodeIfPresent(String.self, forKey: .expectEndTime)
+            endUseTimeValue = try fields.decodeIfPresent(String.self, forKey: .endUseTimeValue)
+        }
         var washer: LaundryWasher {
             let running = deviceWorkStatus == 20
             let clock = expectEndTime.flatMap { time in
                 time.range(of: #"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"#, options: .regularExpression) == nil ? nil : time
             }
             return LaundryWasher(
-                id: String(goodsId), name: goodsName, workStatus: deviceWorkStatus,
+                id: goodsId, name: goodsName, workStatus: deviceWorkStatus,
                 expectedEndTime: running ? clock : nil,
                 remainingTimeText: running && endUseTimeValue != "" ? endUseTimeValue : nil
             )

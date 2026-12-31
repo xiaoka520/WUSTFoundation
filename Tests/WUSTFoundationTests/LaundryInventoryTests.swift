@@ -30,6 +30,21 @@ import WUSTFoundation
     #expect(devices.map(\.expectedEndTime) == [nil, "11:14", nil, nil])
     #expect(devices.map(\.remainingTimeText) == [nil, "35秒", nil, nil])
 }
+@Test func inventoryReportsMalformedStateWithoutLeakingValues() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [InventoryProtocol.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    let service = LaundryDeviceService(session: session)
+    await #expect {
+        try await service.fetchWasherStatus(shopID: "malformed")
+    } throws: { error in
+        guard let failure = error as? WUSTFailure else { return false }
+        return failure.reason == .format && failure.fieldPath == ["data", "items", "?", "deviceWorkStatus"]
+            && !String(reflecting: failure).contains("sentinel")
+    }
+}
+
 private final class InventoryProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -47,6 +62,13 @@ private final class InventoryProtocol: URLProtocol, @unchecked Sendable {
             }
         }
         let fields = String(decoding: body, as: UTF8.self).split(separator: "&")
+        if fields.contains("shopId=malformed"), let url = request.url {
+            let data = CompatibilitySamples.invalidState
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(data.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         guard let url = request.url, fields.contains("shopId=saved"),
               fields.contains("goodsPage=1") || fields.contains("goodsPage=2") else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -63,7 +85,7 @@ private final class InventoryProtocol: URLProtocol, @unchecked Sendable {
             #expect(fields.contains("orgId=0"))
             #expect(!fields.contains { $0.hasPrefix("token=") })
             items = fields.contains("goodsPage=1") ? """
-            [{"goodsId":2,"goodsName":"南楼1-2","deviceWorkStatus":20,"expectEndTime":"11:14","endUseTimeValue":"35秒"},
+            [{"goodsId":"2","goodsName":"南楼1-2","deviceWorkStatus":"20","expectEndTime":"11:14","endUseTimeValue":"35秒"},
              {"goodsId":1,"goodsName":"南楼1-1","deviceWorkStatus":10,"expectEndTime":null,"endUseTimeValue":""}]
             """ : """
             [{"goodsId":1,"goodsName":"南楼1-1","deviceWorkStatus":10},
@@ -76,7 +98,7 @@ private final class InventoryProtocol: URLProtocol, @unchecked Sendable {
         }
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(#"{"code":0,"data":{"goodsPage":2,"items":\#(items)}}"#.utf8))
+        client?.urlProtocol(self, didLoad: Data(#"{"code":"0","data":{"goodsPage":2,"items":\#(items)}}"#.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 }

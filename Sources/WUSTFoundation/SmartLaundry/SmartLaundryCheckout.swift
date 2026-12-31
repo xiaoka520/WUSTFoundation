@@ -94,12 +94,12 @@ extension SmartLaundryDiscovery {
               let name = orderField(data["storeName"]), let type = integer(data["deviceTypeId"]),
               let modes = data["deviceWashModel"] as? [Object] else { throw WUSTOperation.laundryDiscovery.issue(.type, "deviceWashModel") }
         guard [1, 2, 8, 9, 11, 12].contains(type),
-              !flag(data["isForceDetergent"]), !flag(data["isForceDisinfectant"]) else {
+              allowsWhenFalse(data["isForceDetergent"]), allowsWhenFalse(data["isForceDisinfectant"]) else {
             throw SmartLaundryCheckoutError.unsupported
         }
         var ids = Set<Int>()
         let programs: [SmartLaundryProgram] = modes.compactMap { mode in
-            guard !flag(mode["hide"]), let key = integer(mode["workModelId"]), key > 0,
+            guard allowsWhenFalse(mode["hide"]), let key = integer(mode["workModelId"]), key > 0,
                   let label = orderField(mode["workModelName"]), let price = integer(mode["basePrice"]),
                   price >= 0, ids.insert(key).inserted else { return nil }
             let promo = integer(mode["promotionPrice"]).flatMap { $0 > 0 ? $0 : nil }
@@ -108,12 +108,13 @@ extension SmartLaundryDiscovery {
         }
         let existing = orderField(result["orderId"]).flatMap { $0 == "0" ? nil : $0 }
         return SmartLaundryWasher(deviceID: id, deviceNo: no, storeID: storeID, storeName: name, deviceTypeID: type,
-                           programs: programs, canOrder: flag(result["createOrderEnabled"]) && existing == nil,
+                           programs: programs, canOrder: boolean(result["createOrderEnabled"]) == true && existing == nil,
                            reason: result["reason"] as? String, existingOrderID: existing,
                            bluetooth: WasherTarget(scan: result, program: data, api: self))
     }
-    private func flag(_ value: Any?) -> Bool {
-        (value as? Bool) == true || integer(value) == 1 || (value as? String)?.lowercased() == "true"
+    // Absent restrictions are optional. An unrecognized restriction cannot authorize a payment.
+    private func allowsWhenFalse(_ value: Any?) -> Bool {
+        value == nil || boolean(value) == false
     }
     public func createWasherOrder(washer: SmartLaundryWasher, program: SmartLaundryProgram,
                                   credential: SmartLaundryCredential) async throws -> String {
@@ -152,8 +153,8 @@ extension SmartLaundryDiscovery {
                 let options = try await request("payment/methods", query: ["orderId": orderID, "include": "alipay"],
                                                 credential: credential)
                 let channels = (options["data"] as? Object)?["channels"] as? [Object] ?? []
-                let eligible = channels.filter { !flag($0["needUpgrade"]) && !flag($0["needOAuth"]) }
-                let channel = eligible.first { $0["channel"] as? String == "alipay" && !flag($0["jumpToAliMini"]) }
+                let eligible = channels.filter { allowsWhenFalse($0["needUpgrade"]) && allowsWhenFalse($0["needOAuth"]) }
+                let channel = eligible.first { $0["channel"] as? String == "alipay" && allowsWhenFalse($0["jumpToAliMini"]) }
                     ?? eligible.first { $0["channel"] as? String == "alipayF2F" }
                 selectedChannel = channel?["channel"] as? String
                 branch = integer(channel?["branchType"])
@@ -191,8 +192,9 @@ extension SmartLaundryDiscovery {
         }
     }
     private func amountFen(_ value: Any?) -> Int? {
-        guard let text = (value as? String) ?? (value as? NSNumber)?.stringValue,
-              text.range(of: #"^[0-9]+(\.[0-9]{1,2})?$"#, options: .regularExpression) != nil,
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
+        guard let text = (value as? String) ?? (value as? NSNumber)?.stringValue, text.utf8.count <= 24,
+              text.range(of: #"^[0-9]+(\.[0-9]{1,2})?\z"#, options: .regularExpression) != nil,
               let yuan = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
         return Int(NSDecimalNumber(decimal: yuan * 100).stringValue)
     }
@@ -203,12 +205,25 @@ extension SmartLaundryDiscovery {
 
     func prepareWalletPaymentCore(bill: SmartLaundryBill, credential: SmartLaundryCredential) async throws -> SmartLaundryWalletAction {
         guard let channel = bill.channel else { throw SmartLaundryCheckoutError.unavailable }
+        // A bill may have stayed open while another device completed or cancelled it.
+        let current = try await orderDetail(id: bill.orderID, credential: credential, includePrice: true)
+        guard orderField(current["deviceId"]) == bill.deviceID,
+              orderField(current["orderNo"]) == bill.orderNumber,
+              integer(current["deviceWashModelId"]) == bill.programID,
+              amountFen(current["payPrice"]) == bill.amountFen else { throw SmartLaundryCheckoutError.mismatch }
+        guard isPending(current) else { return .checkStatus }
+        try Task.checkCancellation()
         var query = ["orderId": bill.orderID, "channel": channel, "payVersion": "1"]
         if channel == "alipayF2F" { query["alipayF2FNoAds"] = "true" }
         if let branch = bill.branch { query["branchType"] = String(branch) }
-        let result = try await request("payment/arguments", query: query, credential: credential)
+        let result: Object
+        do { result = try await request("payment/arguments", query: query, credential: credential) }
+        catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
+            try Task.checkCancellation()
+            return .checkStatus
+        }
         guard let data = result["data"] as? Object else { throw SmartLaundryCheckoutError.uncertain }
-        if flag(data["skipPay"]) || flag(data["jumpToQuery"]) { return .checkStatus }
+        if !allowsWhenFalse(data["skipPay"]) || !allowsWhenFalse(data["jumpToQuery"]) { return .checkStatus }
         if channel == "alipayF2F" {
             guard let raw = data["url"] as? String, let url = washerCashier(raw, bill: bill) else {
                 throw SmartLaundryCheckoutError.mismatch
@@ -217,6 +232,7 @@ extension SmartLaundryDiscovery {
         }
         guard let info = ((data["payInfo"] as? Object)?["orderInfo"] ?? data["orderInfo"]) as? String,
               !info.isEmpty, let fields = URLComponents(string: "?" + info)?.queryItems,
+              Set(fields.map { $0.name.lowercased() }).count == fields.count,
               fields.contains(where: { $0.name == "sign" && $0.value?.isEmpty == false }),
               let json = fields.first(where: { $0.name == "biz_content" })?.value,
               let business = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? Object,
