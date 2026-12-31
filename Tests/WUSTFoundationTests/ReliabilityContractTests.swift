@@ -97,6 +97,8 @@ struct ReliabilityContractTests {
 extension ReliabilityContractTests {
     @Test func serviceFailuresKeepTheirRecoveryBoundary() async throws {
         let cases: [(WUSTOperation, any Error, WUSTErrorCode, WUSTRecoveryAction)] = [
+            (.educgLogin, EducgLoginError.expired, .challengeExpired, .authenticateService),
+            (.educgTasks, EducgError.loginRequired, .expired, .authenticateService),
             (.registerPasskey, LocalPasskeyAuthenticator.Failure.keyUnavailable, .localKeyUnavailable, .none),
             (.login, AuthServerPasskeyError.unavailable, .passkeyUnavailable, .none),
             (.login, AuthServerPasskeyError.invalidAssertion, .format, .none),

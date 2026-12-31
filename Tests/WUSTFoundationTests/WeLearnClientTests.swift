@@ -17,7 +17,7 @@ struct WeLearnClientTests {
         let exported = try await client.sessionSnapshot()
         #expect(exported.cookies.first?.value == "sample")
         try await client.clearSession()
-        await #expect(throws: WeLearnLoginError.invalidStep) { _ = try await client.sessionSnapshot() }
+        await #expect { _ = try await client.sessionSnapshot() } throws: { ($0 as? WUSTFailure)?.code == .staleStep }
     }
     @Test func restoreRejectsInvalidCookiesAndDistinguishesFailures() async throws {
         func snapshot(_ domain: String, expires: Date? = nil) throws -> WeLearnSessionSnapshot {

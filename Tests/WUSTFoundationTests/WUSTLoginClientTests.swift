@@ -1017,19 +1017,19 @@ struct WUSTLoginClientTests {
             $0.studentID = "another-account"
             if stage == "renewal" { $0.blankPageRedirect = true; $0.teachingCASStatus = 200 }
         }
-        await #expect(throws: WUSTLoginClientError.studentIDMismatch) {
+        await #expect {
             switch stage {
             case "renewal": _ = try await client.ensureSession()
             case "terms": _ = try await client.fetchAcademicTerms()
             default: _ = try await client.fetchIdentityQRCode()
             }
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .accountMismatch }
         #expect(server.count("/authserver/login") == (stage == "renewal" ? 1 : 0))
         #expect(server.count("/jsxsd/xskb/xskb_list.do") == 0)
         #expect(server.count("/authserver/identityQrCode/getExIdentityQrCodePhoto.htl") == 0)
-        await #expect(throws: WUSTLoginClientError.notAuthenticated) {
+        await #expect {
             try await client.withSchoolSession { _ in true }
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .expired }
     }
 
     @Test func boundClientRejectsWrongMaintenanceProfileWithoutDiscardingGoodJar() async throws {

@@ -37,7 +37,7 @@ struct UtilityTests {
         try await client.startDispensing(device, payment: .wallet, credential: token)
         await #expect {
             try await client.startDispensing(device, payment: .paymentAgreement, credential: token)
-        } throws: { ($0 as? WUSTFailure)?.code == .denied }
+        } throws: { ($0 as? WUSTFailure)?.code == .agreementRequired }
         try await client.endDispensing(device, credential: token)
     }
     @Test func authenticationFailureDetails() async throws {

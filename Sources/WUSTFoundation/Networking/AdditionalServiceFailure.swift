@@ -17,7 +17,7 @@ extension WUSTOperation {
         case CampusShuttleError.authenticationRequired, GradeError.authenticationRequired, LaundryAuthError.loginRequired,
              StudentInfoServiceError.authenticationRequired, StudentAvatarError.authenticationRequired,
              TeachingEvaluationError.authenticationRequired, LibraryError.authenticationRequired,
-             EducgLoginError.expired, EducgError.loginRequired, NoticeError.authenticationRequired,
+             EducgError.loginRequired, NoticeError.authenticationRequired,
              ExamError.authenticationRequired, PTAError.loginRequired, ChaoxingInboxError.authenticationRequired,
              TrainingPlanError.authenticationRequired, CreditProgressError.authenticationRequired,
              TimetableError.authenticationRequired, UtilityClient.Failure.rejected(-99): return .business(.expired)
@@ -37,7 +37,7 @@ extension WUSTOperation {
              CreditProgressError.unexpectedRedirect, LibraryError.unexpectedRedirect: return .redirect
         case ManualSliderCaptchaError.operationInProgress: return .business(.busy)
         case ManualSliderCaptchaError.verificationRequired: return .business(.captchaRequired)
-        case ManualSliderCaptchaError.expired: return .authentication(.challengeExpired)
+        case EducgLoginError.expired, ManualSliderCaptchaError.expired: return .authentication(.challengeExpired)
         case ManualSliderCaptchaError.invalidGesture, ManualSliderCaptchaError.invalidImage: return .authentication(.sliderRejected)
         case ManualSliderCaptchaError.webComponentUnavailable: return .business(.unavailable)
         case LaundryDeviceStartError.ambiguousQRCodes: return .business(.ambiguous)

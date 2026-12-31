@@ -171,10 +171,10 @@ struct LaundryDeviceStartTests {
         let fixture = LaundryStartFixture(payTypes: [13, 27])
         let service = fixture.service()
         let options = try await service.fetchOptions(qrCode: LaundryQRCode(nqt: "code"), credential: credential)
-        await #expect(throws: LaundryDeviceStartError.unsupportedPaymentMethod) {
+        await #expect {
             try await service.prepareStart(options: options, modeID: "789",
                                            paymentMethod: LaundryPaymentMethod(rawValue: 99), credential: credential)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .input }
         #expect(fixture.records.count == 3)
         let prepared = try await service.prepareStart(options: options, modeID: "789",
                                                      paymentMethod: LaundryPaymentMethod(rawValue: 1501), credential: credential)
@@ -185,8 +185,11 @@ struct LaundryDeviceStartTests {
         let fixture = LaundryStartFixture(scenario: .tradeTimeout)
         let service = fixture.service()
         let promotion = LaundryPromotion(organizationID: "456", oldPromotionID: "888")
-        await #expect(throws: URLError.self) {
+        await #expect {
             try await service.createTrade(goodsID: "123", modeID: "789", promotions: [promotion], credential: credential)
+        } throws: {
+            guard let failure = $0 as? WUSTFailure else { return false }
+            return failure.reason == .network(.timedOut) && failure.recovery == .checkResult
         }
         #expect(fixture.records.count == 1)
         let form = try #require(fixture.records.first?.fields["promotions"])

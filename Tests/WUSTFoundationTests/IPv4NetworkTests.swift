@@ -18,9 +18,9 @@ struct IPv4NetworkTests {
     @Test func IPv6OptInKeepsCallerProxyAndDefaultDoesNotOverwriteIt() throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = ["HTTPSProxy": "127.0.0.1", "HTTPSPort": 1]
-        #expect(throws: WUSTNetworkError.conflictingProxyConfiguration) {
+        #expect {
             _ = try WUSTLoginClient(username: "synthetic", sessionConfiguration: configuration)
-        }
+        } throws: { ($0 as? WUSTFailure)?.reason == .configuration(.conflictingProxyConfiguration) }
         _ = try WUSTLoginClient(username: "synthetic", sessionConfiguration: configuration, allowsIPv6: true)
     }
 

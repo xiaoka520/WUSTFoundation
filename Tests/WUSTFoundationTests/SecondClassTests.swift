@@ -35,9 +35,9 @@ struct SecondClassTests {
         configuration.protocolClasses = [SecondClassProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        await #expect(throws: remainsUnauthorized ? SecondClassError.authenticationRequired : .loginForm) {
+        await #expect {
             try await SecondClassService().fetchTranscript(using: session)
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == (remainsUnauthorized ? .expired : .siteLogin) }
         #expect(SecondClassProtocol.calls().filter { $0 == "index.do" }.count == 1)
         #expect(!SecondClassProtocol.calls().contains("getCj.do"))
     }

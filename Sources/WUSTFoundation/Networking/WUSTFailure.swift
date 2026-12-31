@@ -47,6 +47,7 @@ public enum WUSTErrorCode: String, CaseIterable, Sendable {
     case siteLogin = "session.004", teachingUnavailable = "session.005"
     case codeRequired = "auth.011", otpLimit = "auth.012", cardPassword = "card.008"
     case sliderRejected = "auth.008"
+    case proxyConflict = "net.005", ipv4Unavailable = "net.006"
     case network = "net.001", timeout = "net.002", redirect = "net.003", tooLarge = "net.004"
     case http = "http.001", unauthorized = "http.401", forbidden = "http.403", limited = "http.429"
     case server = "http.500", maintenance = "service.001", loginPage = "service.002", gateway = "service.003"
@@ -85,6 +86,7 @@ public enum WUSTFailureReason: Sendable, Equatable {
     }
     case business(Business)
     case authentication(Authentication), campusCard(CampusCard)
+    case configuration(WUSTNetworkError)
     case network(URLError.Code), http(Int), redirect, tooLarge, maintenance, gateway, loginPage
     case empty, unexpectedContent, missing, null, type, format, inconsistent, saveFailed, unexpected
 
@@ -137,6 +139,8 @@ public enum WUSTFailureReason: Sendable, Equatable {
             case .missingBalance: .missingBalance
             case .rejected: .rejected
             }
+        case .configuration(.conflictingProxyConfiguration): .proxyConflict
+        case .configuration(.ipv4TransportUnavailable): .ipv4Unavailable
         case .network(let code): code == .timedOut ? .timeout : .network
         case .http(401): .unauthorized
         case .http(403): .forbidden
@@ -198,7 +202,7 @@ public struct WUSTFailure: WUSTError, Equatable {
     public var code: WUSTErrorCode { reason.code }
     public var stage: WUSTFailureStage {
         switch reason {
-        case .network: .transport
+        case .configuration, .network: .transport
         case .saveFailed, .business(.storageUnavailable): .persistence
         case .missing, .null, .type, .format: .decoding
         case .authentication, .campusCard, .business, .inconsistent: .business
@@ -207,7 +211,7 @@ public struct WUSTFailure: WUSTError, Equatable {
     }
     public var category: WUSTErrorCategory {
         switch reason {
-        case .network: .network
+        case .configuration, .network: .network
         case .authentication, .gateway, .loginPage, .campusCard(.accessExpired), .campusCard(.refreshRejected), .campusCard(.noRefresh): .authentication
         case .saveFailed, .business(.storageUnavailable): .storage
         case .business(.localKeyUnavailable), .business(.passkeyUnavailable),
@@ -250,7 +254,7 @@ public struct WUSTFailure: WUSTError, Equatable {
     public var requiresUserInteraction: Bool {
         switch recovery {
         case .enterCode, .verifyInBrowser, .authenticateService: true
-        default: code == .frozen || code == .input || code == .passwordRejected || code == .agreementRequired || code == .cardPassword
+        default: code == .frozen || code == .input || code == .passwordRejected || code == .agreementRequired || code == .cardPassword || code == .proxyConflict
         }
     }
 }
@@ -269,6 +273,8 @@ extension WUSTErrorCode {
         case .codeRequired: "需要输入验证码才能继续登录。"
         case .otpLimit: "动态码验证次数已达上限，请改用其他可用方式。"
         case .cardPassword: "一卡通密码验证失败。"
+        case .proxyConflict: WUSTNetworkError.conflictingProxyConfiguration.localizedDescription
+        case .ipv4Unavailable: WUSTNetworkError.ipv4TransportUnavailable.localizedDescription
         case .network: "网络连接失败。"
         case .timeout: "请求超时。"
         case .redirect: "服务返回了非预期跳转。"

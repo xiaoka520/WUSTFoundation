@@ -91,6 +91,7 @@ extension ParsingDiagnostics {
             let reason: WUSTFailureReason
             switch error {
             case let value as WUSTFailureReason: reason = value
+            case let value as WUSTNetworkError: reason = .configuration(value)
             case let value as URLError:
                 reason = value.code == .httpTooManyRedirects ? .redirect : .network(value.code)
             case DecodingError.keyNotFound(let key, let context): keys = context.codingPath + [key]; reason = .missing

@@ -79,10 +79,10 @@ struct ShuttlePasskeySessionTests {
         let client = try client()
         // Landing pages alone have no authenticated cookies in this fixture: both services must
         // be visited in the right order, but they must still fail final identity validation.
-        await #expect(throws: UndergraduateAuthServiceError.teachingCookieNotReceived) {
+        await #expect {
             try await client.loginWithPasskey(binding: .init(userID: "fixture-user", deviceID: "fixture-device"),
                 destination: destination, authenticate: { try Self.assertion($0) })
-        }
+        } throws: { ($0 as? WUSTFailure)?.code == .incomplete }
         let teaching = SchoolLoginDestination.teaching.serviceURL.absoluteString
         let target = destination.serviceURL.absoluteString
         #expect(ShuttlePasskeyProtocol.services == [target])

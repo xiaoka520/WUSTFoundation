@@ -106,10 +106,12 @@ struct ChaoxingInboxTests {
         let result = try await client.fetchChaoxingAssignmentResult()
         #expect(result.incompleteReason == nil)
         #expect(result.notices.map(\.title) == ["作业:第二页", "作业：练习", "作业:英语朗读 5-5"])
-        for pages in [[tail], [first, #"{"status":false}"#], [first, first],
-                      [first, #"{"status":true,"notices":null}"#], [first, #"{"status":true,"notices":[]}"#]] {
+        for (index, pages) in [[tail], [first, #"{"status":false}"#], [first, first],
+                      [first, #"{"status":true,"notices":null}"#], [first, #"{"status":true,"notices":[]}"#]].enumerated() {
             InboxProtocol.reset(pages)
-            await #expect { try await client.fetchChaoxingAssignmentResult() } throws: { ($0 as? WUSTFailure)?.code == .format }
+            await #expect { try await client.fetchChaoxingAssignmentResult() } throws: {
+                ($0 as? WUSTFailure)?.code == (index == 1 ? .denied : .format)
+            }
         }
     }
     @Test func prepareOnlyVisitsSSO() async throws {
