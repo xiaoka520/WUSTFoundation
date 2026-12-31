@@ -97,14 +97,9 @@ extension SmartLaundryDiscovery {
               allowsWhenFalse(data["isForceDetergent"]), allowsWhenFalse(data["isForceDisinfectant"]) else {
             throw SmartLaundryCheckoutError.unsupported
         }
-        var ids = Set<Int>()
-        let programs: [SmartLaundryProgram] = modes.compactMap { mode in
-            guard allowsWhenFalse(mode["hide"]), let key = integer(mode["workModelId"]), key > 0,
-                  let label = orderField(mode["workModelName"]), let price = integer(mode["basePrice"]),
-                  price >= 0, ids.insert(key).inserted else { return nil }
-            let promo = integer(mode["promotionPrice"]).flatMap { $0 > 0 ? $0 : nil }
-            return SmartLaundryProgram(id: key, name: label, minutes: integer(mode["time"]).flatMap { $0 > 0 ? $0 : nil },
-                                priceFen: promo ?? price)
+        let programs = try parsePrograms(modes)
+        if let raw = result["orderId"], !(raw is NSNull), orderField(raw) == nil {
+            throw WUSTOperation.laundryDiscovery.badField(raw, "orderId", expected: String.self)
         }
         let existing = orderField(result["orderId"]).flatMap { $0 == "0" ? nil : $0 }
         return SmartLaundryWasher(deviceID: id, deviceNo: no, storeID: storeID, storeName: name, deviceTypeID: type,
@@ -112,6 +107,35 @@ extension SmartLaundryDiscovery {
                            reason: result["reason"] as? String, existingOrderID: existing,
                            bluetooth: WasherTarget(scan: result, program: data, api: self))
     }
+    func parsePrograms(_ modes: [Object]) throws -> [SmartLaundryProgram] {
+        var ids = Set<Int>()
+        let operation = WUSTOperation.laundryDiscovery
+        return try modes.compactMap { mode in
+            if let hidden = mode["hide"] {
+                guard let flag = boolean(hidden) else { throw operation.badField(hidden, "hide", expected: String.self) }
+                if flag { return nil }
+            }
+            guard let key = integer(mode["workModelId"]), key > 0 else {
+                throw operation.badField(mode["workModelId"], "workModelId", expected: Int.self)
+            }
+            guard ids.insert(key).inserted else { throw operation.issue(.inconsistent, "workModelId") }
+            guard let label = orderField(mode["workModelName"]) else {
+                throw operation.badField(mode["workModelName"], "workModelName", expected: String.self)
+            }
+            guard var price = integer(mode["basePrice"]), price >= 0 else {
+                throw operation.badField(mode["basePrice"], "basePrice", expected: Int.self)
+            }
+            if let raw = mode["promotionPrice"], !(raw is NSNull) {
+                guard let promo = integer(raw), promo >= 0 else {
+                    throw operation.badField(raw, "promotionPrice", expected: String.self)
+                }
+                if promo > 0 { price = promo }
+            }
+            return SmartLaundryProgram(id: key, name: label,
+                minutes: integer(mode["time"]).flatMap { $0 > 0 ? $0 : nil }, priceFen: price)
+        }
+    }
+
     // Absent restrictions are optional. An unrecognized restriction cannot authorize a payment.
     private func allowsWhenFalse(_ value: Any?) -> Bool {
         value == nil || boolean(value) == false

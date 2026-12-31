@@ -190,3 +190,16 @@ private final class CheckoutProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 }
+
+@Test func malformedPromotionOrDuplicateModeCannotSelectAnotherPrice() throws {
+    let api = checkoutService()
+    var mode: [String: Any] = ["workModelId": "1", "workModelName": "示例", "basePrice": "300"]
+    #expect(try api.parsePrograms([mode]).first?.priceFen == 300)
+    #expect(throws: WUSTFailure.self) { try api.parsePrograms([mode, mode]) }
+    for invalid in [true, "invalid", -1, 2.5] as [Any] {
+        mode["promotionPrice"] = invalid
+        #expect { try api.parsePrograms([mode]) } throws: {
+            ($0 as? WUSTFailure)?.fieldPath == ["promotionPrice"]
+        }
+    }
+}
