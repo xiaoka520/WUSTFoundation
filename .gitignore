@@ -11,3 +11,5 @@ DerivedData/
 .swiftpm/xcode/xcshareddata/
 /TestData/
 /default.profraw
+
+/Documentation/Reliability.md
