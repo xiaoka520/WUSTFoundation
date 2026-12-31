@@ -507,6 +507,15 @@ private struct Utility: Decodable {
 }
 private struct Config: Decodable {
     let location: [String: CampusCardScalar]?
+    private enum Keys: CodingKey { case location }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        // Unused levels such as unit are null even after a successful binding.
+        // Only location components are optional. Required monetary fields stay strict.
+        location = try fields.decodeIfPresent([String: CampusCardScalar?].self, forKey: .location)?
+            .compactMapValues { $0 }
+    }
 }
 
 private struct Account: Decodable {
