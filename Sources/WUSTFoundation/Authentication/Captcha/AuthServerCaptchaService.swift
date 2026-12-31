@@ -179,7 +179,7 @@ public struct AuthServerCaptchaService: Sendable {
         if body != nil { request.setValue("application/x-www-form-urlencoded;charset=UTF-8", forHTTPHeaderField: "Content-Type") }
         diagnostics?(.requestProfile(name: "Safari-compatible/18.0"))
         diagnostics?(.request(endpoint: path, cookieCount: session.configuration.httpCookieStorage?.cookies?.count ?? 0))
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: session)
         if let http = response as? HTTPURLResponse {
             diagnostics?(.httpResponse(endpoint: path, status: http.statusCode,
                                        expectedHost: http.url?.host == request.url?.host,

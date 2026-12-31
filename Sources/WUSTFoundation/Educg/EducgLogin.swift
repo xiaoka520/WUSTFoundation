@@ -31,7 +31,7 @@ public actor EducgLogin {
         let account = account.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !account.isEmpty else { throw EducgLoginError.incomplete }
         let client = EducgClient(cookies: [], account: account)
-        let (data, response) = try await client.session.data(from: EducgClient.loginURL)
+        let (data, response) = try await HTTPTransport().bounded(URLRequest(url: EducgClient.loginURL), limit: HTTPTransport.pageLimit, using: client.session)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let html = String(data: data, encoding: .utf8) else { throw EducgError.requestFailed }
         let form = try EducgLoginForm(html: html)
@@ -40,7 +40,7 @@ public actor EducgLogin {
         }
         var request = URLRequest(url: URL(string: "https://course.educg.net/cgjiaoyan")!)
         request.setValue(EducgClient.loginURL.absoluteString, forHTTPHeaderField: "Referer")
-        let (image, result) = try await client.session.data(for: request)
+        let (image, result) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: client.session)
         guard (result as? HTTPURLResponse)?.statusCode == 200,
               result.mimeType?.hasPrefix("image/") == true, !image.isEmpty
         else { throw EducgError.requestFailed }
@@ -57,7 +57,7 @@ public actor EducgLogin {
         guard let form, let account = client.account else { throw EducgLoginError.expired }
         self.form = nil
         let request = try form.request(account: account, password: password, code: code)
-        let (data, response) = try await client.session.data(for: request)
+        let (data, response) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: client.session)
         guard let http = response as? HTTPURLResponse else { throw EducgError.requestFailed }
         if http.statusCode == 401 || http.url?.path == EducgClient.loginURL.path {
             throw EducgLoginError.rejected

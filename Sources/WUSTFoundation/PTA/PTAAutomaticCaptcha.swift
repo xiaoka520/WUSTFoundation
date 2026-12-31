@@ -161,7 +161,7 @@ public final class PTAAutomaticCaptcha: NSObject, WKScriptMessageHandler {
             let config = URLSessionConfiguration.ephemeral
             let session = URLSession(configuration: config)
             defer { session.invalidateAndCancel() }
-            let (data, response) = try await session.data(for: URLRequest(url: url, timeoutInterval: 8))
+            let (data, response) = try await HTTPTransport().bounded(URLRequest(url: url, timeoutInterval: 8), limit: 8_000_000, using: session)
             guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 8_000_000,
                   let source = CGImageSourceCreateWithData(data as CFData, nil),
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

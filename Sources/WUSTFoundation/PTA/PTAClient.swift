@@ -223,7 +223,7 @@ public final class PTAClient: Sendable {
             req.setValue("application/json;charset=UTF-8", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONEncoder().encode(login)
         }
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await HTTPTransport().bounded(req, limit: HTTPTransport.pageLimit, using: session)
         guard let http = response as? HTTPURLResponse else { throw PTAError.requestFailed }
         let decoder = JSONDecoder()
         let code = (try? decoder.decode(Failure.self, from: data))?.error.code

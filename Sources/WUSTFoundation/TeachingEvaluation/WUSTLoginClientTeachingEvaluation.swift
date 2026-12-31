@@ -81,7 +81,7 @@ extension WUSTLoginClient {
                 request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
                 request.setValue("https://bkjx.wust.edu.cn", forHTTPHeaderField: "Origin")
             }
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: session)
             guard let http = response as? HTTPURLResponse, let final = http.url else { throw TeachingEvaluationError.invalidPage }
             if http.statusCode == 401 || ["auth.wust.edu.cn", "atrust.wust.edu.cn"].contains(final.host ?? "")
                 || AuthServerNavigation.redirectsToAuthentication(data: data, url: final) {

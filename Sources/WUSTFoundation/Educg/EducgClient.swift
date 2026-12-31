@@ -90,7 +90,7 @@ public final class EducgClient: Sendable {
             request.setValue(Self.homeURL.absoluteString, forHTTPHeaderField: "Referer")
             request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: session)
         guard let http = response as? HTTPURLResponse, let final = http.url, Self.allowed(final)
         else { throw EducgError.requestFailed }
         if http.statusCode == 401 || final.path == Self.loginURL.path { throw EducgError.loginRequired }

@@ -32,7 +32,7 @@ struct CampusShuttleService: Sendable {
         request.timeoutInterval = 30
         AuthServerRequestHeaders.apply(to: &request, ajax: false)
         let delegate = PortalSSORedirectDelegate(portal: portal)
-        let (_, response) = try await session.data(for: request, delegate: delegate)
+        let (_, response) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: session, delegate: delegate)
         LoginSessionDiagnostic.record(.shuttlePortalSSOResponse, using: session, response: response, diagnostics: diagnostics)
         guard let http = response as? HTTPURLResponse, let url = http.url else { throw WUSTOperation.shuttle.issue(.unexpectedContent, "http") }
         if http.statusCode == 401 || (300..<400).contains(http.statusCode) ||
@@ -109,7 +109,7 @@ struct CampusShuttleService: Sendable {
     private func fetch<Value: Decodable>(
         _ request: URLRequest, from portal: CampusShuttlePortal, using session: URLSession, stage: LoginSessionDiagnostic.Stage
     ) async throws -> Value {
-        let (data, response) = try await session.data(for: request, delegate: CampusShuttleRedirectDelegate())
+        let (data, response) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: session, delegate: CampusShuttleRedirectDelegate())
         LoginSessionDiagnostic.record(stage, using: session, response: response, diagnostics: diagnostics)
         guard let http = response as? HTTPURLResponse, let url = http.url,
               portal.contains(url) else { throw WUSTOperation.shuttle.issue(.redirect, "portal") }

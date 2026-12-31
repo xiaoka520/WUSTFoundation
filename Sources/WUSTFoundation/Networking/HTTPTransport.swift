@@ -3,6 +3,9 @@ import Foundation
 /// Stateless: sessions and their Cookie jars always belong to the caller/account.
 /// No authentication recovery, business-code parsing, or implicit mutation replay.
 struct HTTPTransport: Sendable {
+    /// Shared ceiling for ordinary HTML and JSON pages. Downloads use their own limits.
+    static let pageLimit = 8 * 1024 * 1024
+
     func send(_ request: URLRequest, using session: URLSession,
               replay: RequestReplayPolicy = .never,
               redirect: HTTPRedirectPolicy = .follow,

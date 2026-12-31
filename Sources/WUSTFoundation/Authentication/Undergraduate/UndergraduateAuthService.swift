@@ -129,7 +129,7 @@ public struct UndergraduateAuthService {
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
         LoginSessionDiagnostic.record(.sessionCheckRequest, using: session, url: url, diagnostics: diagnostics)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: session)
         LoginSessionDiagnostic.record(.sessionCheckResponse, using: session, response: response, body: data, diagnostics: diagnostics)
 
         guard let httpResponse = response as? HTTPURLResponse else {

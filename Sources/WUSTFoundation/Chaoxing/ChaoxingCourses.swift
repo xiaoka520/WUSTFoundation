@@ -76,7 +76,7 @@ struct ChaoxingCourses {
             request.setValue(Self.two + "/visit/interaction", forHTTPHeaderField: "Referer")
             request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         }
-        let (data, response) = try await session.data(for: request, delegate: CourseRedirects())
+        let (data, response) = try await HTTPTransport().bounded(request, limit: HTTPTransport.pageLimit, using: session, delegate: CourseRedirects())
         guard let http = response as? HTTPURLResponse else { throw WUSTOperation.inbox.issue(.unexpectedContent, "http") }
         if http.statusCode == 401 || (300..<400).contains(http.statusCode) &&
             (http.value(forHTTPHeaderField: "Location").flatMap(URL.init(string:))?.host == "passport2.chaoxing.com") {
