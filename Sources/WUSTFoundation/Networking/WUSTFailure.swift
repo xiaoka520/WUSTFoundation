@@ -42,6 +42,7 @@ public enum WUSTRecoveryAction: Sendable {
 
 /// Wire identifiers are independent of Swift type names. Never recycle a retired value.
 public enum WUSTErrorCode: String, CaseIterable, Sendable {
+    case localKeyUnavailable = "auth.014", passkeyUnavailable = "auth.015", agreementRequired = "business.005"
     case captchaRequired = "auth.013", ambiguous = "data.010", staleSession = "session.006"
     case siteLogin = "session.004", teachingUnavailable = "session.005"
     case codeRequired = "auth.011", otpLimit = "auth.012", cardPassword = "card.008"
@@ -77,6 +78,7 @@ public enum WUSTFailureReason: Sendable, Equatable {
     public enum CampusCard: Sendable { case accessExpired, noRefresh, refreshRejected, missingBalance, rejected }
     public enum Business: Sendable {
         case expired, accountMismatch, busy, input, denied, unavailable, unconfirmed
+        case localKeyUnavailable, passkeyUnavailable, agreementRequired
         case captchaRequired, ambiguous, staleSession
         case siteLogin, teachingUnavailable, codeRequired, otpLimit, cardPassword
         case partial, noRoom, noReading, invalidImage, passwordRejected, staleStep, storageUnavailable
@@ -90,6 +92,9 @@ public enum WUSTFailureReason: Sendable, Equatable {
         switch self {
         case .business(let reason):
             switch reason {
+            case .localKeyUnavailable: .localKeyUnavailable
+            case .passkeyUnavailable: .passkeyUnavailable
+            case .agreementRequired: .agreementRequired
             case .captchaRequired: .captchaRequired
             case .ambiguous: .ambiguous
             case .staleSession: .staleSession
@@ -205,7 +210,8 @@ public struct WUSTFailure: WUSTError, Equatable {
         case .network: .network
         case .authentication, .gateway, .loginPage, .campusCard(.accessExpired), .campusCard(.refreshRejected), .campusCard(.noRefresh): .authentication
         case .saveFailed, .business(.storageUnavailable): .storage
-        case .business(.captchaRequired), .business(.staleSession), .business(.siteLogin), .business(.teachingUnavailable), .business(.codeRequired), .business(.otpLimit), .business(.cardPassword),
+        case .business(.localKeyUnavailable), .business(.passkeyUnavailable),
+             .business(.captchaRequired), .business(.staleSession), .business(.siteLogin), .business(.teachingUnavailable), .business(.codeRequired), .business(.otpLimit), .business(.cardPassword),
              .business(.expired), .business(.accountMismatch), .business(.staleStep): .authentication
         case .business(.ambiguous), .business(.partial), .business(.invalidImage): .data
         case .business: .business
@@ -244,7 +250,7 @@ public struct WUSTFailure: WUSTError, Equatable {
     public var requiresUserInteraction: Bool {
         switch recovery {
         case .enterCode, .verifyInBrowser, .authenticateService: true
-        default: code == .frozen || code == .input || code == .passwordRejected
+        default: code == .frozen || code == .input || code == .passwordRejected || code == .agreementRequired || code == .cardPassword
         }
     }
 }
@@ -252,6 +258,9 @@ public struct WUSTFailure: WUSTError, Equatable {
 extension WUSTErrorCode {
     var message: String {
         switch self {
+        case .localKeyUnavailable: "本机无法使用该通行密钥。"
+        case .passkeyUnavailable: "当前无法使用通行密钥登录。"
+        case .agreementRequired: "免密协议未生效，请检查签约状态。"
         case .captchaRequired: "需要完成图形验证。"
         case .ambiguous: "存在多个匹配项，请重新选择。"
         case .staleSession: "本次会话已被替换，请重新加载。"

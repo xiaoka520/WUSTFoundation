@@ -97,6 +97,10 @@ struct ReliabilityContractTests {
 extension ReliabilityContractTests {
     @Test func serviceFailuresKeepTheirRecoveryBoundary() async throws {
         let cases: [(WUSTOperation, any Error, WUSTErrorCode, WUSTRecoveryAction)] = [
+            (.registerPasskey, LocalPasskeyAuthenticator.Failure.keyUnavailable, .localKeyUnavailable, .none),
+            (.login, AuthServerPasskeyError.unavailable, .passkeyUnavailable, .none),
+            (.login, AuthServerPasskeyError.invalidAssertion, .format, .none),
+            (.utilityChange, UtilityClient.Failure.rejected(-87), .agreementRequired, .none),
             (.registerPasskey, PasskeyRegistrationError.completionUncertain, .unconfirmed, .checkResult),
             (.registerPasskey, PasskeyRegistrationError.unexpectedStatusCode(403), .forbidden, .none),
             (.recoverPassword, AuthServerPasswordRecoveryError.additionalIdentityVerificationRequired, .gateway, .verifyInBrowser),

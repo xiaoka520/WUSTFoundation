@@ -50,7 +50,7 @@ extension WUSTOperation {
         case UndergraduateAuthServiceError.studentRecordNotFound: return .business(.unavailable)
         case WUSTLoginClientError.teachingSessionUnavailable: return .business(.teachingUnavailable)
         case WUSTLoginClientError.invalidConfiguration, SliderCaptchaError.invalidAttempts,
-             AuthServerPasskeyError.invalidBinding, SmartLaundryCheckoutError.invalidCode: return .business(.input)
+             SmartLaundryCheckoutError.invalidCode: return .business(.input)
         case AuthServerLoginError.reAuthRequired, is WUSTLoginClient.OTPNotConfiguredError: return .business(.codeRequired)
         case WUSTLoginClient.OTPVerificationError.attemptsExhausted: return .business(.otpLimit)
         case WUSTLoginClient.OTPVerificationError.rejectedByServer,
@@ -61,6 +61,7 @@ extension WUSTOperation {
         case CampusCardError.passwordCheckFailed: return .business(.cardPassword)
         case CampusCardError.loginFailed: return .authentication(.credentials)
         case CampusCardCaptchaRecognitionError.invalidImage: return .business(.invalidImage)
+        case AuthServerPasskeyError.invalidBinding, AuthServerPasskeyError.unavailable: return .business(.passkeyUnavailable)
         case AuthServerPasskeyError.unexpectedRedirect: return .redirect
         case AuthServerPasskeyError.responseTooLarge: return .tooLarge
         case AuthServerPasskeyError.invalidAssertion, AuthServerPasskeyError.invalidChallenge,
@@ -74,7 +75,7 @@ extension WUSTOperation {
         case SmartLaundryBluetoothError.unsupported, SmartLaundryBluetoothError.connection, SmartLaundryBluetoothError.notFound,
              SmartLaundryBluetoothError.unavailable, SmartLaundryCheckoutError.unsupported, SmartLaundryCheckoutError.unavailable,
              CampusCardCaptchaRecognitionError.modelUnavailable, CampusCardCaptchaRecognitionError.invalidModel,
-             AuthServerPasskeyError.unavailable, ZhihuishuLoginError.encryptionFailed, SliderCaptchaError.encryptionFailed,
+             ZhihuishuLoginError.encryptionFailed, SliderCaptchaError.encryptionFailed,
              UndergraduateAuthServiceError.cookieStorageUnavailable: return .business(.unavailable)
         case YuketangError.schoolLoginRequired, YuketangError.platformLoginRequired: return .business(.expired)
         case YuketangError.invalidCallback: return .redirect

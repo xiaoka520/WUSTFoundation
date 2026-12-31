@@ -27,6 +27,8 @@ extension WUSTOperation {
         case LaundryAuthError.accountMismatch: return .business(.accountMismatch)
         case TeachingEvaluationError.staleSession: return .business(.staleSession)
         case TeachingEvaluationError.writeUnconfirmed: return .business(.unconfirmed)
+        case LocalPasskeyAuthenticator.Failure.keyUnavailable: return .business(.localKeyUnavailable)
+        case UtilityClient.Failure.rejected(-88), UtilityClient.Failure.rejected(-87): return .business(.agreementRequired)
         case LocalPasskeyAuthenticator.Failure.storage: return .business(.storageUnavailable)
         case GradeError.responseTooLarge, ExamError.responseTooLarge, TimetableError.responseTooLarge,
              NoticeError.documentTooLarge, TrainingPlanError.contentTooLarge, StudentAvatarError.imageTooLarge: return .tooLarge
@@ -59,7 +61,7 @@ extension WUSTOperation {
              NoticeError.listNotFound, NoticeError.titleNotFound, NoticeError.bodyNotFound,
              TrainingPlanError.planNotFound, CreditProgressError.tableNotFound: return .missing
         case LibraryError.casServiceNotRegistered, TeachingEvaluationError.unavailable,
-             LocalPasskeyAuthenticator.Failure.keyUnavailable, LocalPasskeyAuthenticator.Failure.unsupportedAlgorithm,
+             LocalPasskeyAuthenticator.Failure.unsupportedAlgorithm,
              EducgError.requestFailed, EducgLoginError.encryptionFailed, PTAError.requestFailed,
              ChaoxingCourseError.requestFailed: return .business(.unavailable)
         case PTAError.loginRejected, EducgLoginError.rejected: return .authentication(.credentials)
