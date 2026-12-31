@@ -15,7 +15,9 @@ public struct LaundryOrderService: Sendable {
             fields: ["page": String(page), "pageSize": "10"], credential: credential
         )
         guard let payload = response.data, payload.total >= 0 else { throw LaundryQueryError.responseFailure(.invalidOrders) }
-        let nextPage = !payload.items.isEmpty && page * 10 < payload.total ? page + 1 : nil
+        guard let bounds = PageBounds(page: page, size: 10, total: payload.total),
+              payload.items.count == bounds.expected else { throw WUSTOperation.deviceRead.issue(.inconsistent, "items") }
+        let nextPage = bounds.next
         return LaundryOrderPage(total: payload.total, items: payload.items, nextPage: nextPage)
     }
     public func fetchOrderDetail(
@@ -64,7 +66,8 @@ public struct LaundryOrderService: Sendable {
             let result = try await fetchOrdersCore(credential: credential, page: current)
             let newOrders = result.items.filter { seenIDs.insert($0.id).inserted }
             orders += newOrders.filter(\.isRunningWasher)
-            page = newOrders.isEmpty ? nil : result.nextPage
+            guard newOrders.count == result.items.count else { throw WUSTOperation.deviceRead.issue(.inconsistent, "items.id") }
+            page = result.nextPage
         }
         var snapshots: [LaundryOrderSnapshot] = []
         for order in orders {
@@ -88,6 +91,12 @@ public struct LaundryOrderService: Sendable {
     private struct OrderPagePayload: Decodable {
         let total: Int
         let items: [LaundryOrder]
+        private enum CodingKeys: CodingKey { case items, total }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            items = try fields.decode([LaundryOrder].self, forKey: .items)
+            total = try fields.laundryInteger(forKey: .total)
+        }
     }
     private struct OrderDetailPayload: Decodable {
         let order: LaundryOrder

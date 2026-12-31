@@ -49,3 +49,12 @@ extension CompatibilitySamples {
          "TaskID": id, "EndDateStr": deadline]
     }
 }
+
+extension CompatibilitySamples {
+    static func notices(_ links: String) -> String {
+        """
+        <ul><li><a href="/info/1000/123.htm">示例</a><time>2026-01-02</time></li></ul>
+        <nav aria-label="分页"><span aria-current="page">1</span>\(links)</nav>
+        """
+    }
+}

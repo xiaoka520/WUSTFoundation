@@ -73,20 +73,14 @@ public struct LaundryOrderSnapshot: Sendable {
 
 extension KeyedDecodingContainer {
     func laundryInteger(forKey key: Key) throws -> Int {
-        if let text = try? decode(String.self, forKey: key) {
-            guard let value = Int(text) else {
-                throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Invalid integer")
-            }
-            return value
-        }
-        return try decode(Int.self, forKey: key)
+        try decode(FlexibleInteger.self, forKey: key).value
     }
 
     func optionalAmount(forKey key: Key) throws -> Decimal? {
         guard contains(key), try !decodeNil(forKey: key) else { return nil }
         if let text = try? decode(String.self, forKey: key) {
-            do { return try JSONDecoder().decode(Decimal.self, from: Data(text.utf8)) }
-            catch {
+            if let amount = JSONScalar.decimal(text) { return amount }
+            else {
                 throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Invalid amount")
             }
         }

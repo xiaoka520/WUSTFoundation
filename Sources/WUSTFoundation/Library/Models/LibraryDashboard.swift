@@ -91,14 +91,11 @@ struct LibraryPageParser: Sendable {
                   let totalPages = try field(fields, "totalPage", minimum: 0),
                   let total = try field(fields, "total", minimum: 0) else { throw LibraryError.payloadFailure(.invalidPageFields) }
             guard currentPage == requestedPage, pageSize == requestedSize else { throw LibraryError.payloadFailure(.pageMismatch) }
-            let fullPages = total / pageSize
-            let remainder = total % pageSize
-            let pageCount = fullPages + (remainder == 0 ? 0 : 1)
-            guard totalPages == pageCount || (total == 0 && totalPages == 1) else {
+            guard let bounds = PageBounds(page: currentPage, size: pageSize, total: total),
+                  totalPages == bounds.pages || (total == 0 && totalPages == 1) else {
                 throw LibraryError.payloadFailure(.inconsistentPageCount)
             }
-            let expectedCount = currentPage <= fullPages ? pageSize : (currentPage == pageCount ? remainder : 0)
-            guard items.count == expectedCount else { throw LibraryError.payloadFailure(.inconsistentItemCount) }
+            guard items.count == bounds.expected else { throw LibraryError.payloadFailure(.inconsistentItemCount) }
             return LibraryPage(currentPage: currentPage, pageSize: pageSize,
                                totalPages: totalPages, totalItems: total, items: items)
         default:

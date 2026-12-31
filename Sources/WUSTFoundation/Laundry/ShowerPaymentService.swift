@@ -12,6 +12,13 @@ public enum ShowerPaymentError: Error, Sendable, LocalizedError {
 public struct ShowerSettlement: Decodable, Sendable {
     public let orderID: String?
     public let orderStatus: Int?
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        orderID = try fields.optionalLaundryID(forKey: .orderID)
+        if fields.contains(.orderStatus), try !fields.decodeNil(forKey: .orderStatus) {
+            orderStatus = try fields.laundryInteger(forKey: .orderStatus)
+        } else { orderStatus = nil }
+    }
     public var isPaid: Bool { orderStatus == 2 || orderStatus == 3 }
     private enum CodingKeys: String, CodingKey { case orderID = "orderId", orderStatus }
 }
@@ -31,7 +38,11 @@ public struct ShowerPaymentService: Sendable {
         orders = LaundryOrderService(session: session)
     }
     public func createSettlement(preOrderNo: String, credential: LaundryCredential) async throws -> ShowerSettlement {
-        do { return try await createSettlementCore(preOrderNo: preOrderNo, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.order(preOrderNo), for: credential) {
+                try await createSettlementCore(preOrderNo: preOrderNo, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.showerPayment.outward(error) }
     }
 
@@ -42,7 +53,11 @@ public struct ShowerPaymentService: Sendable {
         return result
     }
     public func prepareCampusCardPayment(orderID: String, credential: LaundryCredential) async throws -> CampusCardPayment {
-        do { return try await prepareCampusCardPaymentCore(orderID: orderID, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.order(orderID), for: credential) {
+                try await prepareCampusCardPaymentCore(orderID: orderID, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.showerPayment.outward(error) }
     }
 

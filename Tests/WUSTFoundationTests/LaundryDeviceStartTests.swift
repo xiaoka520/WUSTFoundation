@@ -305,3 +305,16 @@ private final class LaundryStartProtocol: URLProtocol, @unchecked Sendable {
         return data
     }
 }
+
+@Test func sameAccountCannotSubmitTwoPaymentsDuringTokenRefresh() async throws {
+    let original = LaundryCredential(userID: "one", firstVerifiedAt: .now, lastVerifiedAt: .now, token: "old")
+    let refreshed = LaundryCredential(userID: "one", firstVerifiedAt: .now, lastVerifiedAt: .now, token: "new")
+    try await LaundryMutations.shared.perform(.order("111"), for: original) {
+        await #expect {
+            try await ShowerPaymentService().prepareCampusCardPayment(orderID: "111", credential: refreshed)
+        } throws: { ($0 as? WUSTFailure)?.code == .busy }
+        await #expect {
+            try await LaundryDeviceStartService().preparePayment(orderID: "111", credential: refreshed)
+        } throws: { ($0 as? WUSTFailure)?.code == .busy }
+    }
+}

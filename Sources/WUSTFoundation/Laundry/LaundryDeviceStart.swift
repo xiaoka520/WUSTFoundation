@@ -16,7 +16,7 @@ public struct LaundryScannedDevice: Decodable, Identifiable, Sendable {
         categoryCode = try c.decodeIfPresent(String.self, forKey: .categoryCode)
         categoryName = try c.decodeIfPresent(String.self, forKey: .categoryName)
         type = try c.optionalLaundryID(forKey: .type)
-        jumpToWallet = try c.decodeIfPresent(Bool.self, forKey: .jumpToWallet)
+        jumpToWallet = try c.optionalFlag(forKey: .jumpToWallet)
     }
 }
 public struct LaundryDeviceDetails: Decodable, Identifiable, Sendable {
@@ -46,9 +46,9 @@ public struct LaundryDeviceDetails: Decodable, Identifiable, Sendable {
         deviceID = try c.optionalLaundryID(forKey: .deviceID)
         communication = try c.decodeIfPresent(String.self, forKey: .communication)
         brandName = try c.decodeIfPresent(String.self, forKey: .brandName)
-        soldState = try c.decodeIfPresent(Int.self, forKey: .soldState)
-        supportAppUserFinish = try c.decodeIfPresent(Bool.self, forKey: .supportAppUserFinish)
-        payTypes = try c.decode([Int].self, forKey: .payTypes)
+        soldState = try c.optionalInteger(forKey: .soldState)
+        supportAppUserFinish = try c.optionalFlag(forKey: .supportAppUserFinish)
+        payTypes = try c.decode([FlexibleInteger].self, forKey: .payTypes).map(\.value)
     }
 }
 public struct LaundryDeviceMode: Decodable, Identifiable, Sendable {
@@ -73,7 +73,7 @@ public struct LaundryDeviceMode: Decodable, Identifiable, Sendable {
         discountPrice = try c.optionalLaundryPrice(forKey: .discountPrice)
         vipDiscountPrice = try c.optionalLaundryPrice(forKey: .vipDiscountPrice)
         unit = try c.decodeIfPresent(String.self, forKey: .unit)
-        stockState = try c.decodeIfPresent(Int.self, forKey: .stockState)
+        stockState = try c.optionalInteger(forKey: .stockState)
     }
 }
 public struct LaundryDeviceOptions: Sendable {
@@ -155,8 +155,13 @@ extension KeyedDecodingContainer {
         return try laundryID(forKey: key)
     }
     func laundryPrice(forKey key: Key) throws -> String {
-        if let value = try? decode(String.self, forKey: key) { return value }
-        return NSDecimalNumber(decimal: try decode(Decimal.self, forKey: key)).stringValue
+        let raw: String
+        if let value = try? decode(String.self, forKey: key) { raw = value }
+        else { raw = NSDecimalNumber(decimal: try decode(Decimal.self, forKey: key)).stringValue }
+        guard let number = JSONScalar.decimal(raw), number >= 0 else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Invalid price")
+        }
+        return raw
     }
     func optionalLaundryPrice(forKey key: Key) throws -> String? {
         guard contains(key), try !decodeNil(forKey: key) else { return nil }

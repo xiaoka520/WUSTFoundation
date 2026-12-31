@@ -17,7 +17,11 @@ public struct ShowerUnlockService: Sendable {
     public init() { api = LaundryAPI(profile: .showerH5) }
     init(session: URLSession) { api = LaundryAPI(profile: .showerH5, session: session) }
     public func unlock(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
-        do { return try await unlockCore(skuID: skuID, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.sku(skuID), for: credential) {
+                try await unlockCore(skuID: skuID, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.deviceChange.outward(error) }
     }
 
@@ -25,7 +29,11 @@ public struct ShowerUnlockService: Sendable {
         try await unlock(skuID: skuID, path: "goods/shower/unlock", credential: credential)
     }
     public func unlockDrinkingWater(skuID: String, credential: LaundryCredential) async throws -> ShowerUnlockReceipt {
-        do { return try await unlockDrinkingWaterCore(skuID: skuID, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.sku(skuID), for: credential) {
+                try await unlockDrinkingWaterCore(skuID: skuID, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.deviceChange.outward(error) }
     }
 
@@ -33,7 +41,11 @@ public struct ShowerUnlockService: Sendable {
         try await unlock(skuID: skuID, path: "goods/water/unlock", credential: credential)
     }
     public func endDrinkingWater(goodsID: String, credential: LaundryCredential) async throws -> Bool {
-        do { return try await endDrinkingWaterCore(goodsID: goodsID, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.device(goodsID), for: credential) {
+                try await endDrinkingWaterCore(goodsID: goodsID, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.deviceChange.outward(error) }
     }
 
@@ -41,7 +53,11 @@ public struct ShowerUnlockService: Sendable {
         try await endWater(goodsID: goodsID, path: "goods/endWater", credential: credential)
     }
     public func endShower(goodsID: String, credential: LaundryCredential) async throws -> Bool {
-        do { return try await endShowerCore(goodsID: goodsID, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.device(goodsID), for: credential) {
+                try await endShowerCore(goodsID: goodsID, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.deviceChange.outward(error) }
     }
 
@@ -119,7 +135,7 @@ public struct DrinkingWaterUsage: Decodable, Sendable {
     private enum CodingKeys: String, CodingKey { case status, amount, identify }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let status = try container.decode(Int.self, forKey: .status)
+        let status = try container.laundryInteger(forKey: .status)
         statusCode = status
         isEnded = status == 3 || status == 5
         isActive = status == 1 || status == 2 || status == 4

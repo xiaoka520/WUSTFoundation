@@ -1,7 +1,7 @@
 import Foundation
 import SwiftSoup
 
-public struct NoticeListParser {
+public struct NoticeListParser: Sendable {
     public init() {}
 
     public func parse(
@@ -63,30 +63,49 @@ public struct NoticeListParser {
         }
         guard recognizedRows > 0 else { throw NoticeError.listNotFound }
 
-        let pagination = try document.select(".p_pages").first()
         var previous: URL?
         var next: URL?
         var pageNumbers: [Int] = []
-        var currentPage = sourceURL.path == source.listURL.path ? 1 : nil
-        if let pagination {
-            if let current = try pagination.select(".p_no_d").first(), let number = Int(try current.text()) {
+        var currentPage: Int?
+        let containers = try document.select(".p_pages, .pagination, nav[aria-label=分页]").array()
+        for pagination in containers {
+            for current in try pagination.select(".p_no_d, [aria-current=page]") {
+                guard let number = Int(try current.text()), number > 0,
+                      currentPage == nil || currentPage == number else {
+                    throw WUSTOperation.notice.issue(.inconsistent, "currentPage")
+                }
                 currentPage = number
             }
-            for node in try pagination.select(".p_no, .p_no_d") {
+            for node in try pagination.select(".p_no, .p_no_d, a[href], [aria-current=page]") {
                 if let value = Int(try node.text()), value > 0 { pageNumbers.append(value) }
             }
-            for link in try pagination.select("a[href]") {
-                let title = try link.text().trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let url = NoticeURL.resolve(try link.attr("href"), relativeTo: sourceURL),
-                      NoticeURL.isList(url, source: source), url != sourceURL else { continue }
-                if ["上页", "上一页"].contains(title) { previous = url }
-                if ["下页", "下一页"].contains(title) { next = url }
-            }
         }
+        let links = try document.select(".p_pages a[href], .pagination a[href], nav[aria-label=分页] a[href], a[rel=next], a[rel=prev]")
+        for link in links {
+            if link.hasAttr("disabled") || link.hasClass("disabled") { continue }
+            if try link.attr("aria-disabled") == "true" { continue }
+            let labels = try [link.text(), link.attr("aria-label")].map { $0.filter { !$0.isWhitespace } }
+            let rel = try link.attr("rel").lowercased().split(separator: " ")
+            let forward = rel.contains("next") || labels.contains { ["下页", "下一页"].contains($0) }
+            let backward = rel.contains("prev") || labels.contains { ["上页", "上一页"].contains($0) }
+            guard forward || backward else { continue }
+            guard forward != backward,
+                  let url = NoticeURL.resolve(try link.attr("href"), relativeTo: sourceURL),
+                  NoticeURL.isList(url, source: source), url.fragment == nil, url.path != sourceURL.path,
+                  (forward ? next : previous).map({ $0 == url }) ?? true else {
+                throw WUSTOperation.notice.issue(.inconsistent, "pagination")
+            }
+            if forward { next = url } else { previous = url }
+        }
+        if sourceURL.path == source.listURL.path {
+            guard currentPage == nil || currentPage == 1 else { throw WUSTOperation.notice.issue(.inconsistent, "currentPage") }
+            currentPage = 1
+        }
+        if let next, previous == next { throw WUSTOperation.notice.issue(.inconsistent, "pagination") }
         return NoticePage(
             source: source, url: sourceURL, items: items,
             previousPageURL: previous, nextPageURL: next,
-            currentPage: currentPage, totalPages: pageNumbers.max(), filteredItemCount: filteredCount
+            currentPage: currentPage, totalPages: next == nil && currentPage == pageNumbers.max() ? currentPage : nil, filteredItemCount: filteredCount
         )
     }
 

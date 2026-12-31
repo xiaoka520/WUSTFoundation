@@ -46,7 +46,9 @@ public struct CampusCardBalanceAccount: Decodable, Sendable, Equatable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         typeCode = try fields.decode(FilterCode.self, forKey: .typeCode)
         name = try fields.decode(String.self, forKey: .typeName)
-        balance = try fields.decodeIfPresent(CampusCardScalar.self, forKey: .balance)?.number
+        let raw = try fields.decodeIfPresent(CampusCardScalar.self, forKey: .balance)
+        balance = raw?.number
+        if raw != nil, balance == nil { throw WUSTOperation.transactions.issue(.format, "balance") }
     }
 }
 
@@ -78,7 +80,7 @@ public struct CampusCardTransactionPage: Sendable, Equatable {
     public let page: Int
     public let pageSize: Int
     public var hasMore: Bool {
-        !records.isEmpty && totalCount > 0 && page <= (totalCount - 1) / pageSize
+        !records.isEmpty && PageBounds(page: page, size: pageSize, total: totalCount)?.next != nil
     }
 }
 
@@ -127,9 +129,9 @@ private struct TradeResponse: Decodable {
             if let flag = try? field.decode(Bool.self) {
                 value = flag
             } else {
-                switch try CampusCardScalar(from: decoder).text {
-                case "0": value = false
-                case "1": value = true
+                switch try CampusCardScalar(from: decoder).text?.lowercased() {
+                case "0", "false": value = false
+                case "1", "true": value = true
                 default: throw WUSTOperation.transactions.issue(.format, "flag")
                 }
             }
@@ -220,8 +222,13 @@ extension CampusCardClient {
         guard let count = result.totalCount.text.flatMap(Int.init), count >= 0 else {
             throw WUSTOperation.transactions.issue(.inconsistent, "totalCount")
         }
-        return try CampusCardTransactionPage(
-            records: result.list.map { try $0.transaction(ledger: account != nil) },
+        let records = try result.list.map { try $0.transaction(ledger: account != nil) }
+        guard let bounds = PageBounds(page: page, size: pageSize, total: count),
+              result.list.count == bounds.expected else {
+            throw WUSTOperation.transactions.issue(.inconsistent, "list")
+        }
+        return CampusCardTransactionPage(
+            records: records,
             totalCount: count, page: page, pageSize: pageSize
         )
     }

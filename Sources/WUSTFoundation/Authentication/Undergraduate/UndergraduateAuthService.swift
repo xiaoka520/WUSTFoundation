@@ -37,7 +37,7 @@ public enum UndergraduateAuthServiceError: Error, Equatable, Sendable, Localized
 
 }
 
-public struct UndergraduateAuthService {
+public struct UndergraduateAuthService: Sendable {
 
     public init() {}
 

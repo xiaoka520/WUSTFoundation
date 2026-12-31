@@ -61,7 +61,11 @@ public struct LaundryDeviceStartService: Sendable {
     }
     public func createTrade(goodsID: String, modeID: String, promotions: [LaundryPromotion] = [],
                             credential: LaundryCredential) async throws -> LaundryTrade {
-        do { return try await createTradeCore(goodsID: goodsID, modeID: modeID, promotions: promotions, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.device(goodsID), for: credential) {
+                try await createTradeCore(goodsID: goodsID, modeID: modeID, promotions: promotions, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.deviceChange.outward(error) }
     }
 
@@ -83,7 +87,11 @@ public struct LaundryDeviceStartService: Sendable {
     }
     public func preparePayment(orderID: String, method: LaundryPaymentMethod = LaundryPaymentMethod(rawValue: 1501)!,
                                credential: LaundryCredential) async throws -> LaundryPayment {
-        do { return try await preparePaymentCore(orderID: orderID, method: method, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.order(orderID), for: credential) {
+                try await preparePaymentCore(orderID: orderID, method: method, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.deviceChange.outward(error) }
     }
 
@@ -107,7 +115,7 @@ public struct LaundryDeviceStartService: Sendable {
     }
 
     func preparePaymentCore(binding: LaundryPaymentBinding, credential: LaundryCredential) async throws -> LaundryPayment {
-        try await preparePaymentCore(orderID: binding.orderID, method: binding.method, credential: credential)
+        try await preparePayment(orderID: binding.orderID, method: binding.method, credential: credential)
     }
     public func selectPaymentMethod(options: LaundryDeviceOptions,
                                     preferred: LaundryPaymentMethod? = nil) throws -> LaundryPaymentMethod {
@@ -124,14 +132,18 @@ public struct LaundryDeviceStartService: Sendable {
     }
     public func prepareStart(options: LaundryDeviceOptions, modeID: String, paymentMethod: LaundryPaymentMethod? = nil,
                              promotions: [LaundryPromotion] = [], credential: LaundryCredential) async throws -> LaundryPreparedDeviceStart {
-        do { return try await prepareStartCore(options: options, modeID: modeID, paymentMethod: paymentMethod, promotions: promotions, credential: credential) }
+        do {
+            return try await LaundryMutations.shared.perform(.device(options.device.goodsID), for: credential) {
+                try await prepareStartCore(options: options, modeID: modeID, paymentMethod: paymentMethod, promotions: promotions, credential: credential)
+            }
+        }
         catch { throw WUSTOperation.deviceChange.outward(error) }
     }
 
     func prepareStartCore(options: LaundryDeviceOptions, modeID: String, paymentMethod: LaundryPaymentMethod? = nil,
                              promotions: [LaundryPromotion] = [], credential: LaundryCredential) async throws -> LaundryPreparedDeviceStart {
         guard options.device.goodsID == options.scannedDevice.id,
-              options.modes.contains(where: { $0.skuID == modeID }),
+              options.modes.filter({ $0.skuID == modeID }).count == 1,
               promotions.allSatisfy({ $0.organizationID == options.device.organizationID }) else {
             throw LaundryDeviceStartError.invalidSelection
         }

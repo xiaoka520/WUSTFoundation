@@ -76,6 +76,13 @@ public struct SmartLaundryCredential: Codable, Sendable, CustomStringConvertible
         self.mobileID = mobileID
     }
 }
+extension LaundryMutations {
+    func perform<T: Sendable>(_ resource: Resource, for credential: SmartLaundryCredential,
+                              _ operation: @Sendable () async throws -> T) async throws -> T {
+        try await performSmart(resource, token: credential.token, operation)
+    }
+}
+
 public struct SmartLaundryDiscovery: Sendable {
     private let session: URLSession
     private let mobileID = UUID()
@@ -184,7 +191,7 @@ public struct SmartLaundryDiscovery: Sendable {
         let stores: [SmartLaundryStore]
     }
     private func storeID(_ store: Object) -> String? {
-        (store["id"] as? String) ?? (store["id"] as? Int).map(String.init)
+        orderField(store["id"])
     }
     private func nearbyPage(credential: SmartLaundryCredential, latitude: Double, longitude: Double,
                             radiusMeters: Int, page: Int, keyword: String) async throws -> RawPage {
@@ -474,22 +481,5 @@ extension SmartLaundryDiscovery {
                           createdAt: created, isPaused: paused,
                           remainingSeconds: try optionalInteger(row["remainTime"], "remainTime").flatMap { $0 >= 0 ? $0 : nil },
                           observedAt: Date())
-    }
-}
-
-/// Only active calls are retained. No result or credential is cached after completion.
-actor LaundryMutations {
-    enum Resource: Hashable, Sendable { case device(String), order(String) }
-    private struct Key: Hashable { let token: String; let resource: Resource }
-    static let shared = LaundryMutations()
-    private var active = Set<Key>()
-
-    func perform<T: Sendable>(_ resource: Resource, for credential: SmartLaundryCredential,
-                              _ operation: @Sendable () async throws -> T) async throws -> T {
-        try Task.checkCancellation()
-        let key = Key(token: credential.token, resource: resource)
-        guard active.insert(key).inserted else { throw WUSTFailureReason.business(.busy) }
-        defer { active.remove(key) }
-        return try await operation()
     }
 }

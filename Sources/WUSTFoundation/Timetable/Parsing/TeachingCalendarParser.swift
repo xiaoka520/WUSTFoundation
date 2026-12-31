@@ -1,7 +1,7 @@
 import Foundation
 import SwiftSoup
 
-public struct TeachingCalendarParser {
+public struct TeachingCalendarParser: Sendable {
     public init() {}
 
     public func parse(from html: String, referenceDate: AcademicDate) throws -> TeachingCalendar {

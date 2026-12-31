@@ -17,7 +17,7 @@ public enum StudentInfoServiceError: Error, LocalizedError {
     }
 }
 
-public struct StudentInfoService {
+public struct StudentInfoService: Sendable {
     
     public init() {}
     

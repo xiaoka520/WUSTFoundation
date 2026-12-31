@@ -1,7 +1,7 @@
 import Foundation
 import SwiftSoup
 
-public struct NoticeDetailParser {
+public struct NoticeDetailParser: Sendable {
     public init() {}
 
     public func parse(

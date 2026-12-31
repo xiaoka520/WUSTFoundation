@@ -540,11 +540,7 @@ struct CampusCardScalar: Decodable {
     }
 
     var number: Decimal? {
-        guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines),
-              raw.range(of: #"^-?[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression) != nil,
-              let number = Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX")),
-              number.isFinite else { return nil }
-        return number
+        text.flatMap { JSONScalar.decimal($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 }
 

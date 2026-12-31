@@ -38,7 +38,7 @@ public struct NoticeService: Sendable {
         guard NoticeURL.isList(url, source: source) else { throw NoticeError.unsupportedURL }
         _ = try datePolicy.resolve()
         let page = try await fetchHTML(url, using: session)
-        guard NoticeURL.isList(page.url, source: source) else { throw NoticeError.unexpectedRedirect }
+        guard page.url.path == url.path, NoticeURL.isList(page.url, source: source) else { throw NoticeError.unexpectedRedirect }
         return try NoticeListParser().parse(
             from: page.html, source: source, sourceURL: page.url,
             datePolicy: datePolicy

@@ -57,6 +57,14 @@ public struct LaundryShop: Decodable, Identifiable, Sendable {
 public struct LaundryShopPage: Decodable, Sendable {
     public let total: Int
     public let items: [LaundryShop]
+    public fileprivate(set) var currentPage: Int?
+    private enum CodingKeys: CodingKey { case total, items }
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        total = try fields.laundryInteger(forKey: .total)
+        items = try fields.decode([LaundryShop].self, forKey: .items)
+        guard total >= items.count else { throw WUSTOperation.deviceRead.issue(.inconsistent, "total") }
+    }
 }
 public struct LaundryWasher: Decodable, Identifiable, Sendable {
     public let id: String
@@ -103,7 +111,10 @@ public struct LaundryDeviceService: Sendable {
             "latitude": String(latitude), "longitude": String(longitude),
             "type": "7", "page": String(page), "pageSize": "10",
         ])
-        guard let result else { throw LaundryQueryError.responseFailure(.missingData) }
+        guard var result else { throw LaundryQueryError.responseFailure(.missingData) }
+        guard let bounds = PageBounds(page: page, size: 10, total: result.total),
+              result.items.count == bounds.expected else { throw WUSTOperation.deviceRead.issue(.inconsistent, "items") }
+        result.currentPage = page
         return result
     }
     public func fetchAvailableWashers(shopID: String, page: Int = 1) async throws -> LaundryWasherPage {
@@ -175,7 +186,8 @@ public struct LaundryDeviceService: Sendable {
             let result = try await fetch(pageNumber)
             let newDevices = result.items.filter { seenIDs.insert($0.id).inserted }
             devices.append(contentsOf: newDevices)
-            guard !newDevices.isEmpty, let next = result.nextPage, next > pageNumber else { break }
+            guard let next = result.nextPage, next > pageNumber else { break }
+            guard !newDevices.isEmpty else { throw WUSTOperation.deviceRead.issue(.inconsistent, "goodsPage") }
             pageNumber = next
         }
         return devices.sorted(by: Self.washerComesFirst)
@@ -232,5 +244,58 @@ public struct LaundryDeviceService: Sendable {
     private struct WasherPayload<Item: Decodable>: Decodable {
         let items: [Item]
         let goodsPage: Int
+        private enum CodingKeys: CodingKey { case items, goodsPage }
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            items = try fields.decode([Item].self, forKey: .items)
+            goodsPage = try fields.laundryInteger(forKey: .goodsPage)
+            guard goodsPage >= 0 else { throw WUSTOperation.deviceRead.issue(.inconsistent, "goodsPage") }
+        }
+    }
+}
+
+extension LaundryShop {
+    private enum CodingKeys: CodingKey { case id, name, distance, machineCount, freeMachine }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.laundryID(forKey: .id)
+        name = try fields.decode(String.self, forKey: .name)
+        distance = try fields.optionalInteger(forKey: .distance)
+        machineCount = try fields.optionalInteger(forKey: .machineCount)
+        freeMachine = try fields.optionalInteger(forKey: .freeMachine)
+        guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              [distance, machineCount, freeMachine].compactMap({ $0 }).allSatisfy({ $0 >= 0 }),
+              (freeMachine ?? 0) <= (machineCount ?? Int.max) else {
+            throw WUSTOperation.deviceRead.issue(.inconsistent, "shop")
+        }
+    }
+}
+
+extension LaundryWasher {
+    private enum CodingKeys: CodingKey { case id, name, workStatus, expectedEndTime, remainingTimeText }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.laundryID(forKey: .id)
+        guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw WUSTOperation.deviceRead.issue(.format, "id")
+        }
+        name = try fields.decode(String.self, forKey: .name)
+        workStatus = try fields.optionalInteger(forKey: .workStatus)
+        expectedEndTime = try fields.decodeIfPresent(String.self, forKey: .expectedEndTime)
+        remainingTimeText = try fields.decodeIfPresent(String.self, forKey: .remainingTimeText)
+    }
+
+    /// 仅解释已确认的状态码。未知值可通过 workStatus 继续读取。
+    public enum State: Sendable, Equatable { case idle, running, stopped, unknown(Int?) }
+
+    public var state: State {
+        switch workStatus {
+        case 10: .idle
+        case 20: .running
+        case 40: .stopped
+        default: .unknown(workStatus)
+        }
     }
 }

@@ -13,7 +13,7 @@ public enum StudentInfoParserError: Error, Equatable, LocalizedError {
     }
 }
 
-public struct StudentInfoParser {
+public struct StudentInfoParser: Sendable {
     private func findTable(in html: String) throws -> Element {
         let document = try SwiftSoup.parse(html)
 

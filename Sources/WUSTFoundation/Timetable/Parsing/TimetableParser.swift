@@ -1,7 +1,7 @@
 import Foundation
 import SwiftSoup
 
-public struct TimetableParser {
+public struct TimetableParser: Sendable {
     public init() {}
 
     private func readOptionalField(
