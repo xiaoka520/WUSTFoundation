@@ -1,0 +1,173 @@
+import Foundation
+
+public enum WUSTService: Sendable { case authentication, campusCard }
+public enum WUSTOperation: Sendable {
+    case login, sendCode, submitCode, balance, transactions, pickupRecords, refresh, saveSnapshot
+    public var service: WUSTService {
+        switch self {
+        case .login, .sendCode, .submitCode: .authentication
+        default: .campusCard
+        }
+    }
+}
+public enum WUSTFailureStage: Sendable { case transport, response, decoding, business, persistence }
+public enum WUSTErrorCategory: Sendable { case network, service, authentication, data, business, storage }
+public enum WUSTRecoveryAction: Sendable {
+    case retryLater, refreshSession, authenticateService, enterCode, verifyInBrowser, retrySaving, none
+}
+
+/// Wire identifiers are independent of Swift type names. Never recycle a retired value.
+public enum WUSTErrorCode: String, CaseIterable, Sendable {
+    case sliderRejected = "auth.008"
+    case network = "net.001", timeout = "net.002", redirect = "net.003", tooLarge = "net.004"
+    case http = "http.001", unauthorized = "http.401", forbidden = "http.403", limited = "http.429"
+    case server = "http.500", maintenance = "service.001", loginPage = "service.002", gateway = "service.003"
+    case empty = "data.001", unexpectedContent = "data.002", missing = "data.003", null = "data.004"
+    case type = "data.005", format = "data.006", inconsistent = "data.007"
+    case credentials = "auth.001", frozen = "auth.002", challengeExpired = "auth.003"
+    case wrongCode = "auth.004", unavailableMethod = "auth.005", sendFailed = "auth.006", incomplete = "auth.007"
+    case accessExpired = "card.001", noRefresh = "card.002", refreshRejected = "card.003"
+    case missingBalance = "card.004", rejected = "card.005", saveFailed = "storage.001"
+    case unexpected = "sdk.001"
+}
+
+public enum WUSTFailureReason: Sendable, Equatable {
+    public enum Authentication: Sendable { case sliderRejected, credentials, frozen, challengeExpired, wrongCode, unavailableMethod, sendFailed, incomplete }
+    public enum CampusCard: Sendable { case accessExpired, noRefresh, refreshRejected, missingBalance, rejected }
+    case authentication(Authentication), campusCard(CampusCard)
+    case network(URLError.Code), http(Int), redirect, tooLarge, maintenance, gateway, loginPage
+    case empty, unexpectedContent, missing, null, type, format, inconsistent, saveFailed, unexpected
+
+    public var code: WUSTErrorCode {
+        switch self {
+        case .authentication(let reason):
+            switch reason {
+            case .sliderRejected: .sliderRejected
+            case .credentials: .credentials
+            case .frozen: .frozen
+            case .challengeExpired: .challengeExpired
+            case .wrongCode: .wrongCode
+            case .unavailableMethod: .unavailableMethod
+            case .sendFailed: .sendFailed
+            case .incomplete: .incomplete
+            }
+        case .campusCard(let reason):
+            switch reason {
+            case .accessExpired: .accessExpired
+            case .noRefresh: .noRefresh
+            case .refreshRejected: .refreshRejected
+            case .missingBalance: .missingBalance
+            case .rejected: .rejected
+            }
+        case .network(let code): code == .timedOut ? .timeout : .network
+        case .http(401): .unauthorized
+        case .http(403): .forbidden
+        case .http(429): .limited
+        case .http(500...599): .server
+        case .http: .http
+        case .redirect: .redirect
+        case .tooLarge: .tooLarge
+        case .maintenance: .maintenance
+        case .gateway: .gateway
+        case .loginPage: .loginPage
+        case .empty: .empty
+        case .unexpectedContent: .unexpectedContent
+        case .missing: .missing
+        case .null: .null
+        case .type: .type
+        case .format: .format
+        case .inconsistent: .inconsistent
+        case .saveFailed: .saveFailed
+        case .unexpected: .unexpected
+        }
+    }
+}
+
+public protocol WUSTError: LocalizedError, Sendable {
+    var code: WUSTErrorCode { get }
+    var category: WUSTErrorCategory { get }
+    var recovery: WUSTRecoveryAction { get }
+    var service: WUSTService { get }
+    var operation: WUSTOperation { get }
+    var stage: WUSTFailureStage { get }
+    var diagnosticID: UUID { get }
+}
+
+public struct WUSTFailure: WUSTError {
+    public let operation: WUSTOperation
+    public let reason: WUSTFailureReason
+    public let diagnosticID: UUID
+    public let fieldPath: [String]
+    public var service: WUSTService { operation.service }
+    public var code: WUSTErrorCode { reason.code }
+    public var stage: WUSTFailureStage {
+        switch reason {
+        case .network: .transport
+        case .saveFailed: .persistence
+        case .missing, .null, .type, .format: .decoding
+        case .authentication, .campusCard, .inconsistent: .business
+        default: .response
+        }
+    }
+    public var category: WUSTErrorCategory {
+        switch reason {
+        case .network: .network
+        case .authentication, .gateway, .loginPage, .campusCard(.accessExpired), .campusCard(.refreshRejected), .campusCard(.noRefresh): .authentication
+        case .saveFailed: .storage
+        case .missing, .null, .type, .format, .inconsistent, .empty, .unexpectedContent, .campusCard(.missingBalance): .data
+        case .campusCard: .business
+        default: .service
+        }
+    }
+    public var recovery: WUSTRecoveryAction {
+        switch reason {
+        case .network(.timedOut), .network(.networkConnectionLost), .network(.notConnectedToInternet),
+             .maintenance, .http(429), .http(500), .http(502), .http(503), .http(504): .retryLater
+        case .campusCard(.accessExpired): .refreshSession
+        case .campusCard(.noRefresh), .campusCard(.refreshRejected), .authentication(.challengeExpired),
+             .authentication(.credentials): .authenticateService
+        case .authentication(.wrongCode): .enterCode
+        case .gateway, .authentication(.unavailableMethod): .verifyInBrowser
+        case .saveFailed: .retrySaving
+        default: .none
+        }
+    }
+    public var errorDescription: String? {
+        switch code {
+        case .network: "网络连接失败。"
+        case .timeout: "请求超时。"
+        case .redirect: "服务返回了非预期跳转。"
+        case .tooLarge: "响应超出大小限制。"
+        case .maintenance: "服务正在维护。"
+        case .gateway: "需要在官方页面完成验证。"
+        case .loginPage: "接口意外返回登录页。"
+        case .limited: "请求过于频繁，请稍后再试。"
+        case .unauthorized: "请求未通过身份验证。"
+        case .forbidden: "服务拒绝访问。"
+        case .server: "服务器暂时不可用。"
+        case .http: "服务返回异常状态。"
+        case .empty: "服务返回空白内容。"
+        case .unexpectedContent: "响应内容类型不符合预期。"
+        case .missing: "响应缺少必要字段。"
+        case .null: "必要字段为 null。"
+        case .type: "响应字段类型不匹配。"
+        case .format: "响应格式错误。"
+        case .inconsistent: "返回数据不一致。"
+        case .sliderRejected: "滑块校验未完成。"
+        case .credentials: "账号或密码错误。"
+        case .frozen: "账号已冻结或锁定。"
+        case .challengeExpired: "本次验证已过期。"
+        case .wrongCode: "验证码不正确。"
+        case .unavailableMethod: "当前验证方式不可用。"
+        case .sendFailed: "学校未确认发送验证码。"
+        case .incomplete: "登录未完成。"
+        case .accessExpired: "一卡通访问凭证已过期。"
+        case .noRefresh: "缺少一卡通刷新凭证。"
+        case .refreshRejected: "一卡通刷新凭证被拒绝。"
+        case .missingBalance: "未获取到有效的校园卡余额。"
+        case .rejected: "一卡通拒绝了请求。"
+        case .saveFailed: "新凭证仅在本次会话中可用，保存失败。"
+        case .unexpected: "操作未完成，请提供诊断编号。"
+        }
+    }
+}

@@ -243,6 +243,11 @@ public struct AuthServerReAuthService: Sendable {
         guard http.url?.host == Self.host, http.url?.path == Self.sendPath else {
             throw AuthServerLoginError.invalidResponse
         }
+        if ParsingDiagnostics.trace != nil {
+            try ParsingDiagnostics.validate(data, expecting: .json)
+            struct Answer: Decodable { let res: String }
+            _ = try JSONDecoder().decode(Answer.self, from: data)
+        }
         return try Self.parseSendResponse(data)
     }
 
@@ -584,11 +589,18 @@ public struct AuthServerReAuthService: Sendable {
     /// The `code` of a reAuthSubmit answer. Empty or malformed JSON is `invalidResponse`, never
     /// acceptance and never a reason to attempt the CAS follow-up.
     static func submitAnswerCode(_ data: Data) throws -> String {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let code = object["code"] as? String, !code.isEmpty else {
+        struct Answer: Decodable { let code: String }
+        do {
+            try ParsingDiagnostics.validate(data, expecting: .json)
+            let code = try JSONDecoder().decode(Answer.self, from: data).code
+            guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw WUSTFailureReason.format
+            }
+            return code
+        } catch {
+            if ParsingDiagnostics.trace != nil { throw error }
             throw AuthServerLoginError.invalidResponse
         }
-        return code
     }
 
     static func installDeviceFingerprint(_ identifier: String, using storage: HTTPCookieStorage?) {

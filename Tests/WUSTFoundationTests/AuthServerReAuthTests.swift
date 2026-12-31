@@ -33,6 +33,7 @@ private final class ReAuthServer: @unchecked Sendable {
         var rejectedSubmits = 0
         var submittedOTPCodes: [String] = []
         var sendResponse = #"{"res":"success","codeTime":60,"mobile":"138****0000"}"#
+        var otpOnly = false
         var passwordNeedsReAuth = true
         var requests: [String] = []   // "METHOD path"
         var bodies: [String: [String: String]] = [:]
@@ -43,6 +44,7 @@ private final class ReAuthServer: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         scenario.submitRedirect = location; scenario.followUpNeedsReAuth = followUpNeedsReAuth
     }
+    func offerOTPOnly() { lock.lock(); scenario.otpOnly = true; lock.unlock() }
     func setSubmitCode(_ code: String) { lock.lock(); scenario.submitCode = code; lock.unlock() }
     func rejectFirstSubmits(_ count: Int) { lock.lock(); scenario.rejectedSubmits = count; lock.unlock() }
     func submittedOTPCodes() -> [String] { lock.lock(); defer { lock.unlock() }; return scenario.submittedOTPCodes }
@@ -129,7 +131,10 @@ private final class ReAuthProtocol: URLProtocol, @unchecked Sendable {
             } else { data = Data(ReAuthServer.loginForm.utf8) }
         case ("/authserver/login", "POST"):
             finalURL = ReAuthServer.view
-            data = Data(ReAuthServer.page.utf8)
+            let otpPage = ReAuthServer.page.split(separator: "\n").filter {
+                !$0.contains("企业微信验证码") && !$0.contains("短信验证码")
+            }.joined(separator: "\n").replacingOccurrences(of: #""reAuthType":"4""#, with: #""reAuthType":"10""#)
+            data = Data((scenario.otpOnly ? otpPage : ReAuthServer.page).utf8)
         case ("/authserver/common/openSliderCaptcha.htl", _):
             let challenge = try! SliderCaptchaTests.challenge()
             data = try! JSONSerialization.data(withJSONObject: ["bigImage": challenge.bigImage, "smallImage": challenge.smallImage,
@@ -454,6 +459,27 @@ struct AuthServerReAuthTests {
         #expect(throws: AuthServerReAuthError.challengeExpired) {
             try AuthServerReAuthService.isSubmitContinuation(expired, for: challenge)
         }
+    }
+
+    @Test func P0ReliabilityManualOTP() async throws {
+        let client = try reAuthClient()
+        ReAuthServer.shared.offerOTPOnly()
+        let outcome = try await client.login(password: "synthetic-password", maxSliderAttempts: 1)
+        guard case .codeRequired(let challenge) = outcome else { Issue.record("Missing challenge"); return }
+        #expect(challenge.methods == [.otp])
+        ReAuthServer.shared.rejectFirstSubmits(1)
+        for expected in [WUSTErrorCode.wrongCode, .incomplete] {
+            // The simulated teaching landing does not install a cookie. Never claim sign-in.
+            do {
+                _ = try await client.submitCode("123456", method: .otp, for: challenge)
+                Issue.record("Missing cookie accepted")
+            } catch let failure as WUSTFailure {
+                #expect(failure.code == expected)
+            }
+        }
+        #expect(ReAuthServer.shared.submittedOTPCodes() == ["123456", "123456"])
+        #expect(!ReAuthServer.shared.requests().contains { $0.contains("getDynamicCode") })
+        #expect(ReAuthServer.shared.requests().filter { $0 == "POST /authserver/login" }.count == 1)
     }
 
     @Test func unauthorisedAndMalformedAnswersFailClosed() async throws {

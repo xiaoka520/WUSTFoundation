@@ -145,7 +145,10 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
 
     /// One on-demand exchange after loginRequired. Persist the returned pair together.
     public func renewed() async throws -> Self {
-        guard let refresh = snapshot.refreshToken else { throw CampusCardError.loginRequired }
+        guard let refresh = snapshot.refreshToken else {
+            if ParsingDiagnostics.trace != nil { throw WUSTFailureReason.campusCard(.noRefresh) }
+            throw CampusCardError.loginRequired
+        }
         try Task.checkCancellation()
         let next: CampusCardSessionSnapshot = try await CampusCardHTTP(session: session)
             .post("auth/updateToken", ["refreshToken": refresh])
@@ -155,6 +158,18 @@ public struct CampusCardClient: Sendable, CustomStringConvertible, CustomDebugSt
 
     /// Independent of dormitory binding. A missing or masked balance is never zero.
     public func cardBalance() async throws -> Decimal {
+        if ParsingDiagnostics.trace != nil {
+            enum BalanceKey: String, CodingKey, CaseIterable { case resultData, user, balance }
+            struct RequiredInfo: Decodable {
+                struct User: Decodable { let balance: CampusCardScalar }
+                let user: User
+            }
+            let info: RequiredInfo = try await post("user/info")
+            guard let amount = info.user.balance.number else {
+                throw DecodingError.dataCorrupted(.init(codingPath: BalanceKey.allCases, debugDescription: "Invalid amount"))
+            }
+            return amount
+        }
         let info: UserInfo = try await post("user/info")
         guard let value = info.user?.balance?.number else { throw CampusCardError.missingBalance }
         return value
@@ -375,7 +390,18 @@ struct CampusCardHTTP: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
-        let response = try await HTTPTransport().send(request, using: session, redirect: .reject)
+        let trace = ParsingDiagnostics.trace
+        let start = DispatchTime.now().uptimeNanoseconds
+        let reads = ["user/info", "user/tradeListType", "user/tradeListConfig", "user/tradeListByPage",
+                     "user/balanceTradeList", "card/pickupList"]
+        let readOnly = trace?.operation.service == .campusCard && trace?.retry == 0 && reads.contains(path)
+        let response = try await HTTPTransport().send(request, using: session, replay: readOnly ? .readOnly : .never,
+                                                      redirect: .reject, maximumResponseBytes: trace == nil ? nil : 8_000_000)
+        if let trace {
+            trace.report(start: start, status: response.http.statusCode, expected: .json,
+                         actual: ParsingDiagnostics.shape(response.data), mime: response.http.mimeType)
+            if response.http.statusCode == 200 { try ParsingDiagnostics.validate(response.data, expecting: .json) }
+        }
         switch response.http.statusCode {
         case 401: throw CampusCardError.loginRequired
         case 200: break
@@ -398,7 +424,8 @@ struct CampusCardHTTP: Sendable {
                 data = try CampusCardCipher().unwrap(wrapped)
             }
             return try decoder.decode(T.self, from: data)
-        } catch is DecodingError {
+        } catch let error as DecodingError {
+            if ParsingDiagnostics.trace != nil { throw error }
             throw CampusCardError.invalidResponse
         }
     }
@@ -454,7 +481,11 @@ struct CampusCardScalar: Decodable {
         if let string = try? value.decode(String.self) {
             text = string
         } else {
-            text = (try? value.decode(Decimal.self)).map { NSDecimalNumber(decimal: $0).stringValue }
+            if ParsingDiagnostics.trace != nil {
+                text = NSDecimalNumber(decimal: try value.decode(Decimal.self)).stringValue
+            } else {
+                text = (try? value.decode(Decimal.self)).map { NSDecimalNumber(decimal: $0).stringValue }
+            }
         }
     }
 

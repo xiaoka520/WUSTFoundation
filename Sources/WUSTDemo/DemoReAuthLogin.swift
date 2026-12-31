@@ -8,6 +8,42 @@ import WUSTFoundation
 /// Priority: stored OTP > SMS > Enterprise WeChat. Every code is sent only after the user
 /// explicitly confirms. Seeds, URIs and codes are never printed.
 enum DemoReAuthLogin {
+    static func enterCode(_ challenge: WUSTCodeChallenge, client: WUSTLoginClient) async throws -> WUSTLoginResult {
+        for (index, method) in challenge.methods.enumerated() {
+            log("\(index + 1)  \(method.displayName)")
+        }
+        if challenge.methods.contains(.otp) { log("b  绑定或导入令牌") }
+        log("请选择验证方式，直接回车取消。")
+        let choice = readLine()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if choice == "b", challenge.methods.contains(.otp) { return try await bindOrImportOTP(client: client) }
+        guard let index = Int(choice), index > 0, index <= challenge.methods.count else {
+            await client.cancelReAuthLogin()
+            throw CancellationError()
+        }
+        let method = challenge.methods[index - 1]
+        if method != .otp {
+            log("输入 y 发送验证码，其他输入取消。")
+            guard readLine()?.lowercased() == "y" else {
+                await client.cancelReAuthLogin()
+                throw CancellationError()
+            }
+            if case .cooldown = try await client.requestCode(method, for: challenge) {
+                log("发送受限，可输入已收到的验证码。")
+            }
+        }
+        while true {
+            let code = try await DemoPasswordInput.readCode(label: method.displayName)
+            do { return try await client.submitCode(code, method: method, for: challenge) }
+            catch let failure as WUSTFailure where failure.recovery == .enterCode {
+                log("验证码错误，输入 y 重新输入。")
+                guard readLine()?.lowercased() == "y" else {
+                    await client.cancelReAuthLogin()
+                    throw CancellationError()
+                }
+            }
+        }
+    }
+
     /// Runs the password login and, if the server demands secondary verification, completes
     /// it on the same client. Any other error propagates unchanged.
     static func run(label: String, client: WUSTLoginClient,

@@ -222,8 +222,11 @@ struct WUSTDemo {
                     guard let password else { throw DemoError.missingInput }
                     try await preparation.value
                     log("正在通过新版接口登录，复用已准备的滑块……")
-                    return try await DemoReAuthLogin.run(label: "新版自动登录", client: client) {
-                        try await client.loginWithAuthServer(password: password, maxSliderAttempts: 1, diagnostics: diagnostics)
+                    let outcome = try await client.login(password: password, maxSliderAttempts: 1, sliderDiagnostics: diagnostics)
+                    switch outcome {
+                    case .authenticated(let result): return result
+                    case .codeRequired(let challenge):
+                        return try await DemoReAuthLogin.enterCode(challenge, client: client)
                     }
                 } catch {
                     preparation.cancel()

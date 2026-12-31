@@ -111,6 +111,7 @@ public struct AuthServerLoginService: Sendable {
                                                html: nil, captcha: nil, createdAt: createdAt)
         }
         guard initial.url?.host == loginURL.host else { throw AuthServerLoginError.responseFailure(.unexpectedHost) }
+        if ParsingDiagnostics.trace != nil { try ParsingDiagnostics.validate(data, expecting: .html) }
         let html = try Self.decodePage(data)
         _ = try Self.passwordForm(html: html, loginURL: loginURL)
         let captcha = prepareAutomaticCaptcha
@@ -168,6 +169,7 @@ public struct AuthServerLoginService: Sendable {
                                                html: nil)
         }
         guard initial.url?.host == loginURL.host else { throw AuthServerLoginError.responseFailure(.unexpectedHost) }
+        if ParsingDiagnostics.trace != nil { try ParsingDiagnostics.validate(data, expecting: .html) }
         let html = try Self.decodePage(data)
         _ = try Self.passwordForm(html: html, loginURL: loginURL)
         return ManualAuthServerLoginPreparation(loginURL: loginURL, service: service, html: html)
@@ -197,7 +199,17 @@ public struct AuthServerLoginService: Sendable {
         delegate: URLSessionTaskDelegate? = nil
     ) async throws -> (Data, URLResponse) {
         do {
-            return try await HTTPTransport().bounded(request, limit: limit, using: session, delegate: delegate)
+            let start = DispatchTime.now().uptimeNanoseconds
+            let result = try await HTTPTransport().bounded(request, limit: limit, using: session, delegate: delegate)
+            if let trace = ParsingDiagnostics.trace, let http = result.1 as? HTTPURLResponse {
+                let expectsJSON = request.url?.path == AuthServerReAuthService.submitPath || request.url?.path == AuthServerReAuthService.sendPath
+                trace.report(start: start, status: http.statusCode, expected: expectsJSON ? .json : nil,
+                             actual: ParsingDiagnostics.shape(result.0), mime: http.mimeType)
+                if http.statusCode == 200, ParsingDiagnostics.shape(result.0) == .html {
+                    try ParsingDiagnostics.validate(result.0, expecting: expectsJSON ? .json : .html)
+                }
+            }
+            return result
         } catch HTTPError.responseTooLarge {
             throw AuthServerLoginError.responseFailure(.responseTooLarge)
         }

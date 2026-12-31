@@ -11,6 +11,7 @@ struct HTTPTransport: Sendable {
         while true {
             try Task.checkCancellation()
             let result: (Data, URLResponse)
+            let started = ParsingDiagnostics.trace == nil ? 0 : DispatchTime.now().uptimeNanoseconds
             let gate = HTTPRedirectGate(policy: redirect)
             do {
                 // A size limit is enforced while the body streams in, so an oversized or
@@ -25,6 +26,9 @@ struct HTTPTransport: Sendable {
                 try gate.checkRefused()
             } catch let error as URLError where replay == .readOnly && !retried &&
                 [URLError.timedOut, .networkConnectionLost].contains(error.code) {
+                if let trace = ParsingDiagnostics.trace {
+                    trace.report(start: started, failure: trace.map(error), retries: 1)
+                }
                 retried = true
                 try await Task.sleep(nanoseconds: 150_000_000)
                 continue

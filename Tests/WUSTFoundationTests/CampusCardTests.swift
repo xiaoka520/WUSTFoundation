@@ -325,6 +325,68 @@ struct CampusCardTests {
         await #expect(throws: CampusCardError.invalidResponse) { try await cyclic.electricityLocations() }
     }
 
+    @Test func P0ReliabilityRefresh() async throws {
+        let events = Mutex<[WUSTDiagnosticEvent]>([])
+        let warnings = Mutex<[WUSTFailure]>([])
+        let client = CampusCardClient(snapshot: .init(accessToken: "expired", refreshToken: "first"), session: session)
+        let reads = CampusCardReadSession(client: client, diagnostics: { event in
+            events.withLock { $0.append(event) }
+        }, save: { _ in throw URLError(.cannotWriteToFile) }, onPersistenceFailure: { warning in
+            warnings.withLock { $0.append(warning) }
+        })
+        async let first = reads.cardBalance()
+        async let second = reads.cardBalance()
+        let values = try await [first, second]
+        #expect(values == [16, 16])
+        #expect(try await reads.cardBalance() == 16)
+        #expect(events.withLock { $0.filter { $0.operation == .refresh && $0.status == 200 }.count } == 1)
+        #expect(warnings.withLock { $0.map(\.code) } == [.saveFailed])
+        await reads.close()
+        await #expect(throws: CancellationError.self) { try await reads.cardBalance() }
+    }
+
+    @Test func P0ReliabilityCloseDuringRefresh() async throws {
+        let arrived = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let original = CampusCardClient(snapshot: .init(accessToken: "expired", refreshToken: "first"), session: session)
+        let old = CampusCardReadSession(client: original, diagnostics: { event in
+            if event.operation == .refresh && event.status == 200 {
+                arrived.signal()
+                if release.wait(timeout: .now() + 5) == .timedOut { Issue.record("Refresh barrier timed out") }
+            }
+        }, save: { _ in Issue.record("Saved after logout") }, onPersistenceFailure: { _ in Issue.record("Unexpected save") })
+        let request = Task { try await old.cardBalance() }
+        let ready = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: arrived.wait(timeout: .now() + 5) == .success)
+            }
+        }
+        await old.close()
+        release.signal()
+        #expect(ready)
+        await #expect(throws: CancellationError.self) { try await request.value }
+        #expect(await old.snapshot == nil)
+        let other = CampusCardReadSession(client: CampusCardClient(token: "valid", session: session),
+                                          onPersistenceFailure: { _ in Issue.record("Unexpected save") })
+        #expect(try await other.cardBalance() == 0)
+    }
+
+    @Test func P0ReliabilityClassification() async throws {
+        for (token, expected) in [("maintenance", WUSTErrorCode.maintenance), ("finder", .missing),
+                                  ("invalid", .format), ("wrong-type", .type), ("empty-body", .empty)] {
+            let client = CampusCardClient(token: token, session: session)
+            let reads = CampusCardReadSession(client: client, onPersistenceFailure: { _ in Issue.record("Unexpected save") })
+            do {
+                _ = try await reads.cardBalance()
+                Issue.record("Invalid balance accepted")
+            } catch let failure as WUSTFailure {
+                #expect(failure.code == expected)
+                #expect(failure.recovery != .authenticateService)
+                if token == "finder" { #expect(failure.fieldPath == ["resultData", "user", "balance"]) }
+            }
+        }
+    }
+
     @Test func expiredSessionAndUnboundRoom() async {
         let expired = CampusCardClient(token: "expired", session: session)
         await #expect(throws: CampusCardError.loginRequired) { try await expired.cardBalance() }
@@ -349,6 +411,9 @@ private final class CardProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
         }
+        if token == "maintenance" { return reply(Data("<html>系统维护中</html>".utf8)) }
+        if token == "empty-body" { return reply(Data("  ".utf8)) }
+        if token == "wrong-type" { return reply(Data(#"{"success":true,"resultData":{"user":{"balance":true}}}"#.utf8)) }
         if token == "expired" { return reply(Data(), status: 401) }
         if url.path == "/server/home/imgCode" {
             #expect(request.httpMethod == "GET" && token == nil)

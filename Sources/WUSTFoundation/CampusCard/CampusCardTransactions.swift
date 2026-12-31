@@ -145,6 +145,7 @@ private struct TradeResponse: Decodable {
 
         func transaction(ledger: Bool) throws -> CampusCardTransaction {
             guard var amount = amt.number else { throw CampusCardError.invalidResponse }
+            if ParsingDiagnostics.trace != nil, let balance, balance.number == nil { throw WUSTFailureReason.format }
             if ledger {
                 guard let incoming = self.in?.value else { throw CampusCardError.invalidResponse }
                 amount = incoming ? abs(amount) : -abs(amount)

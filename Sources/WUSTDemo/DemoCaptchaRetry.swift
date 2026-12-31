@@ -49,6 +49,9 @@ enum DemoCaptchaRetry {
     }
 
     private static func retryReason(_ error: any Error) -> String? {
+        if let failure = error as? WUSTFailure, failure.code == .sliderRejected {
+            return failure.errorDescription
+        }
         if let error = error as? SliderCaptchaError {
             switch error {
             case .invalidAttempts: return nil
