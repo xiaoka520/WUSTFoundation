@@ -1,8 +1,5 @@
 import Foundation
 import CoreGraphics
-import CoreImage
-import ImageIO
-import Vision
 /// 生活设备登录验证码图片或识别结果无效。
 public enum UtilityCaptchaRecognitionError: LocalizedError, Sendable {
     /// 无法读取图形验证码，请刷新重试。
@@ -17,6 +14,10 @@ public enum UtilityCaptchaRecognitionError: LocalizedError, Sendable {
         }
     }
 }
+#if !os(watchOS)
+import CoreImage
+import ImageIO
+import Vision
 /// 读取生活设备登录页中的图片验证码。
 public struct UtilityCaptchaRecognizer: Sendable {
     /// 创建用于识别生活设备登录图片验证码的本机组件。
@@ -101,3 +102,4 @@ public struct UtilityCaptchaRecognizer: Sendable {
         return output
     }
 }
+#endif

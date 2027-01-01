@@ -184,6 +184,17 @@ public final class LocalPasskeyAuthenticator {
                 "clientDataJSON": AuthServerPasskeyService.encode(clientData)], "clientExtensionResults": [String: String]()])
     }
 
+    /// 检查指定同步凭证能否在本机读取和加载。不会注册、签名或联网。
+    public func hasSynchronizedCredential(id: Data) throws -> Bool {
+        guard usesSynchronizedKey, synchronizesCredentials, !id.isEmpty,
+              let stored = try record(id: id), stored.id == id,
+              ["auth.wust.edu.cn", "wust.edu.cn"].contains(stored.rp) else { return false }
+        let context = LAContext()
+        defer { context.invalidate() }
+        _ = try signingKey(for: stored, context: context)
+        return true
+    }
+
     /// 使用本机凭证响应指定认证请求。断言只能交给发起挑战的服务。
     public func assert(_ request: AuthServerPasskeyRequest) async throws -> AuthServerPasskeyAssertion {
         do { return try await assertCore(request) }

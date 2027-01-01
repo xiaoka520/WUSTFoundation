@@ -1,3 +1,4 @@
+#if !os(watchOS)
 import Foundation
 import Vision
 
@@ -106,3 +107,4 @@ public struct VisionCaptchaSolver {
         return try calculateAnswer(from: expression)
     }
 }
+#endif

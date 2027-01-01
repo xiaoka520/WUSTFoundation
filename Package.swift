@@ -9,6 +9,7 @@ let package = Package(
         .iOS(.v15),
         .macOS(.v15),
         .visionOS(.v1),
+        .watchOS(.v11),
     ],
     products: [
         // Products define the executables and libraries a package produces, making them visible to other packages.
@@ -27,11 +28,15 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "WUSTCaptchaResources",
+            resources: [.copy("EducgCaptcha.mlpackage"), .copy("CampusCardCaptcha.mlpackage")]
+        ),
+        .target(
             name: "WUSTFoundation",
             dependencies: [
+                .target(name: "WUSTCaptchaResources", condition: .when(platforms: [.iOS, .macOS, .visionOS])),
                 .product(name: "SwiftSoup", package: "SwiftSoup")
             ],
-            resources: [.copy("Educg/Resources/EducgCaptcha.mlpackage"), .copy("CampusCard/Resources/CampusCardCaptcha.mlpackage")],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency")
             ],

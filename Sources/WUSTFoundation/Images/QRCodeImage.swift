@@ -1,4 +1,11 @@
 import Foundation
+#if os(watchOS)
+enum QRCodeImage {
+    static func payloads(in data: Data) throws -> [String] {
+        throw CocoaError(.featureUnsupported)
+    }
+}
+#else
 import ImageIO
 #if targetEnvironment(simulator)
 import CoreImage
@@ -44,3 +51,4 @@ enum QRCodeImage {
         #endif
     }
 }
+#endif

@@ -22,6 +22,8 @@ public enum EducgCaptchaRecognitionError: LocalizedError, Sendable, Equatable {
         }
     }
 }
+#if !os(watchOS)
+import WUSTCaptchaResources
 /// 希冀验证码识别结果，仍需服务端核验。
 public struct EducgCaptchaRecognition: Sendable {
     /// 识别出的验证码，仅供当前登录尝试使用。
@@ -116,10 +118,10 @@ private final class EducgCaptchaModelStore: @unchecked Sendable {
         if let cached = cpuOnly ? cpu : automatic { return cached }
         let url: URL
         if let compiledURL { url = compiledURL }
-        else if let bundled = Bundle.module.url(forResource: "EducgCaptcha", withExtension: "mlmodelc") {
+        else if let bundled = CaptchaResources.bundle.url(forResource: "EducgCaptcha", withExtension: "mlmodelc") {
             compiledURL = bundled
             url = bundled
-        } else if let package = Bundle.module.url(forResource: "EducgCaptcha", withExtension: "mlpackage") {
+        } else if let package = CaptchaResources.bundle.url(forResource: "EducgCaptcha", withExtension: "mlpackage") {
             let compiled = try MLModel.compileModel(at: package)
             compiledURL = compiled
             url = compiled
@@ -141,3 +143,4 @@ private final class EducgCaptchaModelStore: @unchecked Sendable {
         return model
     }
 }
+#endif
