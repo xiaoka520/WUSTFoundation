@@ -44,7 +44,6 @@ public struct CampusCardLogin: Sendable {
         return Self(imageData: data, id: id, http: http)
     }
 
-    #if !os(watchOS)
     /// Recognize only this challenge. No credentials are submitted by recognition.
     public func recognizedCaptcha() async throws -> String {
         do { return try await recognizedCaptchaCore() }
@@ -74,7 +73,6 @@ public struct CampusCardLogin: Sendable {
         return try await login(account: account, password: password, captcha: code)
     }
 
-    #endif
 
     /// A single explicit submission using the campus card password, never the CAS session.
     public func login(account: String, password: String, captcha: String) async throws -> CampusCardClient {

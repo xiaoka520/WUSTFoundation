@@ -1,4 +1,4 @@
-#if canImport(SwiftUI) && !os(watchOS)
+#if canImport(SwiftUI)
 import SwiftUI
 import ImageIO
 
@@ -90,6 +90,14 @@ public struct CampusCardNativeLoginView: View {
         }
     }
 
+    @ViewBuilder private func captchaLayout<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        #if os(watchOS)
+        VStack(content: content)
+        #else
+        HStack(content: content)
+        #endif
+    }
+
     private var defaultForm: some View {
         Form {
             Section("一卡通登录") {
@@ -102,7 +110,7 @@ public struct CampusCardNativeLoginView: View {
                         let digits = CampusCardLogin.passwordInput(value)
                         if value != digits { password = digits }
                     }
-                HStack {
+                captchaLayout {
                     TextField("图形验证码", text: $captcha).disableAutocorrection(true)
                     Button {
                         run(submit: false)

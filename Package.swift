@@ -28,12 +28,16 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "WUSTCardResources", resources: [.copy("CampusCardCaptcha.mlmodelc")]
+        ),
+        .target(
             name: "WUSTCaptchaResources",
             resources: [.copy("EducgCaptcha.mlpackage"), .copy("CampusCardCaptcha.mlpackage")]
         ),
         .target(
             name: "WUSTFoundation",
             dependencies: [
+                .target(name: "WUSTCardResources", condition: .when(platforms: [.watchOS])),
                 .target(name: "WUSTCaptchaResources", condition: .when(platforms: [.iOS, .macOS, .visionOS])),
                 .product(name: "SwiftSoup", package: "SwiftSoup")
             ],
