@@ -290,7 +290,9 @@ public final class LocalPasskeyAuthenticator {
 
     private func authenticationContext(reason: String) async throws -> LAContext {
         let context = LAContext()
+        #if !os(watchOS)
         context.touchIDAuthenticationAllowableReuseDuration = 0
+        #endif
         if verificationMode.requiresUserVerification {
             do {
                 try await authorize(context, reason: reason)
